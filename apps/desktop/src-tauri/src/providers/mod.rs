@@ -14,6 +14,27 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingEffort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+impl ThinkingEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
@@ -294,6 +315,7 @@ pub struct Adapter {
     controls: tempfile::TempDir,
     codex_wire_schema: Option<Value>,
     unwrap_response: bool,
+    supports_effort: bool,
 }
 pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
     fn infer_type(value: &Value) -> &'static str {
@@ -595,7 +617,34 @@ impl Adapter {
             controls,
             codex_wire_schema: (provider == Provider::Codex).then_some(wire_schema),
             unwrap_response,
+            supports_effort: help.contains("--effort"),
         })
+    }
+    pub fn configure_inference(
+        &mut self,
+        model: Option<&str>,
+        effort: Option<ThinkingEffort>,
+    ) -> Result<()> {
+        if let Some(model) = model.filter(|m| !m.is_empty()) {
+            self.args.extend(["--model".into(), model.into()]);
+        }
+        if let Some(effort) = effort {
+            if self.provider == Provider::Codex {
+                self.args.extend([
+                    "-c".into(),
+                    format!("model_reasoning_effort=\"{}\"", effort.as_str()),
+                ]);
+            } else if self.supports_effort {
+                self.args
+                    .extend(["--effort".into(), effort.as_str().into()]);
+            } else {
+                return Err(Error::new(
+                    "incompatible",
+                    "This CLI does not support thinking effort. Select Provider default in Settings or update the CLI.",
+                ));
+            }
+        }
+        Ok(())
     }
     pub fn set_schema(&mut self, schema: &Value) -> Result<()> {
         let schema_path = self.controls.path().join("output-schema.json");

@@ -78,6 +78,7 @@ pub struct AiRequest {
     pub request_id: String,
     pub provider: Provider,
     pub model: Option<String>,
+    pub thinking_effort: Option<crate::providers::ThinkingEffort>,
     pub action: Action,
     pub doc_id: Option<String>,
     pub snapshot: String,
@@ -186,6 +187,7 @@ impl AppState {
             request_id,
             provider,
             model: None,
+            thinking_effort: None,
             action: Action::Probe,
             doc_id: None,
             snapshot: "connection-probe".into(),
@@ -342,6 +344,7 @@ impl AppState {
             request.context = json!({});
             request.intent = "Synthetic connection challenge".into();
             request.model = None;
+            request.thinking_effort = None;
         }
         if request.action == Action::Autocomplete {
             if request
@@ -492,6 +495,7 @@ impl AppState {
             Some(CacheKey {
                 provider: request.provider,
                 model: request.model.clone().unwrap_or_default(),
+                thinking_effort: request.thinking_effort,
                 skill_hash: approved.map(|s| s.skill_hash.clone()).unwrap_or_default(),
                 doc_id: request.doc_id.clone().ok_or_else(|| {
                     Error::new("completion", "Completion requires an open document")
@@ -631,11 +635,7 @@ impl AppState {
                 vec![],
             ));
         }
-        if let Some(model) = &request.model
-            && !model.is_empty()
-        {
-            adapter.args.extend(["--model".into(), model.clone()]);
-        }
+        adapter.configure_inference(request.model.as_deref(), request.thinking_effort)?;
         let per_turn = match request.action {
             Action::Autocomplete => {
                 if request.manual {

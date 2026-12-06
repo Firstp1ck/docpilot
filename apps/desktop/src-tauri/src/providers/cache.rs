@@ -9,6 +9,7 @@ use std::{
 pub struct CacheKey {
     pub provider: Provider,
     pub model: String,
+    pub thinking_effort: Option<super::ThinkingEffort>,
     pub skill_hash: String,
     pub doc_id: String,
     pub block_id: String,
@@ -59,6 +60,7 @@ mod tests {
         let key = CacheKey {
             provider: Provider::Claude,
             model: "m".into(),
+            thinking_effort: None,
             skill_hash: "s".into(),
             doc_id: "d".into(),
             block_id: "b".into(),

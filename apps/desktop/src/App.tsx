@@ -9,6 +9,7 @@ import {
   type SkillState,
 } from "./api";
 import { EditorWorkspace } from "./components/EditorWorkspace";
+import { InferenceSettings } from "./components/InferenceSettings";
 import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
 import { SkillManager } from "./components/SkillManager";
@@ -342,6 +343,7 @@ function AppShell() {
                       </select>
                     </label>
                   </div>
+                  <InferenceSettings provider={provider} />
                   <p className="automatic-disclosure">
                     {t("app.autoDisclosure", {
                       provider: providerNames[provider],

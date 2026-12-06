@@ -105,10 +105,12 @@ export type Action =
   | "skill_draft"
   | "scratch"
   | "probe";
+export type ThinkingEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export interface AiRequest {
   requestId: string;
   provider: Provider;
   model?: string | null;
+  thinkingEffort?: ThinkingEffort | null;
   action: Action;
   docId?: string | null;
   snapshot: string;

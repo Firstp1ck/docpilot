@@ -34,9 +34,9 @@ import {
   scopeTargets,
   type InlineContext,
 } from "../editor/InlineContext";
-import type { SuperDocVisualHandle } from "superdoc";
+import { defineSuperDocExtension, type SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
-import { usePreferences } from "../preferences";
+import { inferenceParams, usePreferences } from "../preferences";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -100,7 +100,9 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t, trackAiChanges } = usePreferences();
+  const { t, trackAiChanges, inference } = usePreferences();
+  const aiProfile = inference[provider].ai;
+  const continuationProfile = inference[provider].continuation;
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -153,6 +155,11 @@ export function EditorWorkspace({
     composing = useRef(false);
   popupOpen.current = popup;
   const [undoRevision, setUndoRevision] = useState<string>();
+  const undoRevisionRef = useRef<string | undefined>(undefined);
+  function recordUndoRevision(revision?: string) {
+    undoRevisionRef.current = revision;
+    setUndoRevision(revision);
+  }
   const editor = useRef<SuperDocRef>(null),
     core = useRef<EditorCore | undefined>(undefined),
     completion = useRef<AutocompleteController | undefined>(undefined),
@@ -160,6 +167,16 @@ export function EditorWorkspace({
     pulseTimer = useRef<number | undefined>(undefined),
     pulseParity = useRef(0),
     highlightBlockIds = useRef<string[]>([]);
+  const continuationExtension = useMemo(
+    () =>
+      defineSuperDocExtension({
+        id: "docpilot-continuation-lifecycle",
+        activate(ctx) {
+          ctx.onMutation({}, (event) => completion.current?.onMutation(event));
+        },
+      }),
+    [],
+  );
   const unsavedRef = useRef(false),
     modifiedRef = useRef(false),
     mutating = useRef(false),
@@ -190,6 +207,8 @@ export function EditorWorkspace({
     references.root,
     references.consentedProvider,
     connectionReady,
+    aiProfile,
+    continuationProfile,
   ]);
   useEffect(() => {
     let live = true;
@@ -211,7 +230,7 @@ export function EditorWorkspace({
     setAnswer(undefined);
     setCoverage(undefined);
     setSuggestion(undefined);
-    setUndoRevision(undefined);
+    recordUndoRevision(undefined);
     setCompletionNotice("");
     setCompletionPending(false);
     manualRequest.current = undefined;
@@ -232,6 +251,8 @@ export function EditorWorkspace({
     references.root,
     references.consentedProvider,
     connectionReady,
+    aiProfile,
+    continuationProfile,
   ]);
   useEffect(() => {
     if (!visible) {
@@ -299,6 +320,7 @@ export function EditorWorkspace({
     const sessionId = identity.current.docId;
     if (!instance || !sessionId || !skillHash || !consentRef.current) return;
     const epoch = switchEpoch.current;
+    const completionCore = core.current;
     completion.current = new AutocompleteController(
       instance,
       sessionId,
@@ -316,6 +338,7 @@ export function EditorWorkspace({
             "autocomplete",
             "Continue at the caret with a short plain-text suffix.",
           ),
+          ...inferenceParams(continuationProfile),
           docId: sessionId,
           snapshot: crypto.randomUUID(),
           manual,
@@ -348,8 +371,21 @@ export function EditorWorkspace({
         setSuggestion(value);
         if (value) setPassive(false);
       },
-      `${provider}:default`,
+      JSON.stringify([provider, inferenceParams(continuationProfile)]),
       setCompletionNotice,
+      (notice) => {
+        if (completionCore) completionCore.publicationBlocked = true;
+        if (core.current === completionCore) setError(notice);
+      },
+      (baselineRevision, restoredRevision) => {
+        if (core.current !== completionCore) return;
+        completionCore?.rebaseAfterPreviewRollback(
+          baselineRevision,
+          restoredRevision,
+        );
+        if (undoRevisionRef.current === baselineRevision)
+          recordUndoRevision(restoredRevision);
+      },
     );
   }
   function load(next: OpenedDocument) {
@@ -422,6 +458,7 @@ export function EditorWorkspace({
     completion.current?.invalidate();
     task.cancel();
     try {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
       const bytes = modifiedRef.current
         ? [...(await exportDocx(editor.current))]
         : opened.bytes;
@@ -486,6 +523,7 @@ export function EditorWorkspace({
     setError("");
     const epoch = switchEpoch.current;
     await task.run(async (id, valid) => {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
       const fullSnapshot = await core.current!.snapshot();
       const snapshot = core.current!.restrictSnapshot(
         fullSnapshot,
@@ -502,6 +540,7 @@ export function EditorWorkspace({
         );
       const request = {
         ...newRequest(provider, mode, instructionText),
+        ...inferenceParams(aiProfile),
         requestId: id,
         docId: opened.session.id,
         snapshot: snapshot.id,
@@ -582,6 +621,7 @@ export function EditorWorkspace({
     setError("");
     completion.current?.invalidate();
     try {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
       const selected = review.proposal.ops.filter(
         (op) => !targets || targets.includes(op.target),
       );
@@ -593,7 +633,7 @@ export function EditorWorkspace({
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
-      setUndoRevision(
+      recordUndoRevision(
         (await core.current.doc.blocks.list({ limit: 1 })).revision,
       );
       const remaining = review.proposal.ops.filter(
@@ -657,9 +697,10 @@ export function EditorWorkspace({
     completion.current?.invalidate();
     setReview(undefined);
     try {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
       if (
         (await core.current.doc.blocks.list({ limit: 1 })).revision !==
-        undoRevision
+        undoRevisionRef.current
       )
         throw new Error(
           "The document changed after the DocPilot edit. Use the editor history to undo manually.",
@@ -668,7 +709,7 @@ export function EditorWorkspace({
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
-      setUndoRevision(undefined);
+      recordUndoRevision(undefined);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -733,14 +774,13 @@ export function EditorWorkspace({
     !popupEdited;
   const canFollowCursorRef = useRef(canFollowCursor);
   canFollowCursorRef.current = canFollowCursor;
-  async function capture(
-    mode: "explicit" | "passive" | "follow" = "explicit",
-  ) {
+  async function capture(mode: "explicit" | "passive" | "follow" = "explicit") {
     const instance = editor.current?.getInstance();
     if (!instance || !readyRef.current || composing.current) return;
     const generation = ++captureEpoch.current;
     if (mode === "explicit") setContext(undefined);
     try {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
       const next = await captureInline(instance);
       if (
         generation !== captureEpoch.current ||
@@ -867,8 +907,7 @@ export function EditorWorkspace({
         const applied = await instance.ui.selection.applyAndWait(
           savedContext.target,
         );
-        if (!applied.ok)
-          throw new Error(t("editor.continuationNeedsCaret"));
+        if (!applied.ok) throw new Error(t("editor.continuationNeedsCaret"));
       }
       const caret = await controller.capture();
       if (!caret) throw new Error(t("editor.continuationNeedsCaret"));
@@ -883,7 +922,8 @@ export function EditorWorkspace({
       setPassive(false);
       await controller.trigger();
     } catch (error) {
-      if (generation === overlayEpoch.current) setCompletionNotice(message(error));
+      if (generation === overlayEpoch.current)
+        setCompletionNotice(message(error));
     } finally {
       if (manualRequest.current === generation) {
         manualRequest.current = undefined;
@@ -1157,7 +1197,9 @@ export function EditorWorkspace({
         Math.min(rect?.left ?? window.innerWidth - width - 24, right - width),
       );
       const targetLeft =
-        rect && pageRect ? Math.min(rect.left, pageRect.left) : (rect?.left ?? 0);
+        rect && pageRect
+          ? Math.min(rect.left, pageRect.left)
+          : (rect?.left ?? 0);
       const targetRight =
         rect && pageRect
           ? Math.max(rect.right, pageRect.right)
@@ -1187,7 +1229,11 @@ export function EditorWorkspace({
         rect &&
         rect.top >= topClearance &&
         availableBelow >= minAnchoredHeight &&
-        !overlapsComment(left, rect.bottom + 8, Math.min(height, availableBelow))
+        !overlapsComment(
+          left,
+          rect.bottom + 8,
+          Math.min(height, availableBelow),
+        )
       )
         setPosition({
           left,
@@ -1231,7 +1277,10 @@ export function EditorWorkspace({
         } else {
           const dockLeft = Math.max(
             12,
-            Math.min(((host?.left ?? 0) + right - width) / 2, right - width - 12),
+            Math.min(
+              ((host?.left ?? 0) + right - width) / 2,
+              right - width - 12,
+            ),
           );
           const candidates = [dockLeft, Math.max(12, right - width - 12), 12];
           const bottomLeft =
@@ -1240,7 +1289,9 @@ export function EditorWorkspace({
                 !overlapsComment(x, bottomDockY, dockHeight) &&
                 !overlapsTarget(x, bottomDockY, dockHeight),
             ) ??
-            candidates.find((x) => !overlapsComment(x, bottomDockY, dockHeight)) ??
+            candidates.find(
+              (x) => !overlapsComment(x, bottomDockY, dockHeight),
+            ) ??
             dockLeft;
           const topLeft =
             candidates.find(
@@ -1611,10 +1662,7 @@ export function EditorWorkspace({
         {completionPending && (
           <div role="status" className="workspace-notice">
             <span>{t("editor.continuationWorking")}</span>
-            <button
-              className="text-button"
-              onClick={cancelContinuation}
-            >
+            <button className="text-button" onClick={cancelContinuation}>
               {t("editor.cancel")}
             </button>
           </div>
@@ -1710,7 +1758,8 @@ export function EditorWorkspace({
               (e.relatedTarget as HTMLElement | null)?.closest(
                 ".inline-ai-actions, .production-suggestion",
               )
-            ) return;
+            )
+              return;
             completion.current?.invalidate();
             setPassive(false);
             captureEpoch.current++;
@@ -1796,6 +1845,7 @@ export function EditorWorkspace({
             ref={editor}
             document={file}
             documentMode="editing"
+            extensions={[continuationExtension]}
             user={reviewer}
             ui={editorUI}
             zoom={editorZoom}
@@ -1822,7 +1872,7 @@ export function EditorWorkspace({
                   setReview(undefined);
                   setAnswer(undefined);
                   setCoverage(undefined);
-                  setUndoRevision(undefined);
+                  recordUndoRevision(undefined);
                   setPassive(false);
                   setContext(undefined);
                   if (popupOpen.current) setPopupEdited(true);
@@ -1865,9 +1915,13 @@ export function EditorWorkspace({
               !context?.collapsed
                 ? t("editor.continuationNeedsCaret")
                 : !consent
-                  ? t("editor.warnAllowSharing", { provider: providerNames[provider] })
+                  ? t("editor.warnAllowSharing", {
+                      provider: providerNames[provider],
+                    })
                   : !connectionReady
-                    ? t("editor.warnTestConnection", { provider: providerNames[provider] })
+                    ? t("editor.warnTestConnection", {
+                        provider: providerNames[provider],
+                      })
                     : t("editor.suggestContinuation")
             }
             disabled={
@@ -2204,13 +2258,17 @@ export function EditorWorkspace({
                         covered: coverage.covered,
                         total: coverage.total,
                       })}{" "}
-                      {coverage.covered < coverage.total && t("editor.partialReview")}
+                      {coverage.covered < coverage.total &&
+                        t("editor.partialReview")}
                     </p>
                     <p>{t("editor.humanProtected")}</p>
                     {review && (
                       <p>
-                        {scopeLabel} · {t("editor.eligibleTargets", {
-                          count: review.snapshot.targets.filter((t) => t.allowed.length).length,
+                        {scopeLabel} ·{" "}
+                        {t("editor.eligibleTargets", {
+                          count: review.snapshot.targets.filter(
+                            (t) => t.allowed.length,
+                          ).length,
                         })}
                       </p>
                     )}
@@ -2322,9 +2380,7 @@ export function EditorWorkspace({
                         <span>
                           {t("editor.beforeStyle", { style: target.style })}
                         </span>
-                        <p>
-                          {target.text || t("editor.emptyParagraphParen")}
-                        </p>
+                        <p>{target.text || t("editor.emptyParagraphParen")}</p>
                       </div>
                       <div className="after">
                         <span>{t("editor.proposed")}</span>
@@ -2433,7 +2489,7 @@ export function EditorWorkspace({
             zIndex: 1000,
           }}
         >
-          <p>{suggestion.suffix}</p>
+          <span className="sr-only">{suggestion.suffix}</span>
           <div className="actions">
             <button
               onMouseDown={(e) => e.preventDefault()}
@@ -2443,7 +2499,7 @@ export function EditorWorkspace({
                   .catch((e) => setError(message(e)))
               }
             >
-              {t("editor.insertSuggestion")}
+              {t("editor.insertSuggestion")} ↵
             </button>
             <button
               className="secondary"

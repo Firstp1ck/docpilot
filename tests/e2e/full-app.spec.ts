@@ -2221,3 +2221,235 @@ test("instruction citation can be edited and updated inline without leaving the 
   await expect(quote).toContainText("Explain in one sentence.");
   await expect(page.locator(".answer")).toBeVisible();
 });
+
+test("inference settings persist separately by purpose and provider and reach writing requests", async ({ page }) => {
+  await activate(page, true);
+  await settings(page, "AI provider");
+  const ai = page.getByRole("group", { name: "AI edits & questions", exact: true });
+  const cont = page.getByRole("group", { name: "Continuation", exact: true });
+  await ai.getByRole("textbox", { name: "Model", exact: true }).fill("writing-model");
+  await ai.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("high");
+  await cont.getByRole("textbox", { name: "Model", exact: true }).fill("quick-model");
+  await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
+  await shot(page, "inference-settings");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("codex");
+  await expect(ai.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("");
+  await ai.getByRole("textbox", { name: "Model", exact: true }).fill("codex-writing");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("claude");
+  await page.reload();
+  await expect(ai.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("writing-model");
+  await expect(ai.getByRole("combobox", { name: "Thinking effort", exact: true })).toHaveValue("high");
+  await expect(cont.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("quick-model");
+  await expect(cont.getByRole("combobox", { name: "Thinking effort", exact: true })).toHaveValue("low");
+  await back(page);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    const requests: unknown[] = [];
+    Object.assign(window, { inferenceRequests: requests });
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_completion" || command === "request_proposal") requests.push(args[0]);
+      return call(command, ...args);
+    };
+  });
+  await continuation(page);
+  await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests[0]?.request)).toMatchObject({ model: "quick-model", thinkingEffort: "low" });
+  await page.keyboard.press("Escape");
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify this paragraph.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Review AI changes" })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests.at(-1)?.request)).toMatchObject({ model: "writing-model", thinkingEffort: "high" });
+  await expect(page.locator(".docpilot-continuation-ghost")).toHaveCount(0);
+
+});
+
+test("inference settings remain usable in German dark mode on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await activate(page, true);
+  await settings(page, "AI provider");
+  const cont = page.getByRole("group", { name: "Continuation", exact: true });
+  await cont.getByRole("textbox", { name: "Model", exact: true }).fill("quick-model");
+  await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "Appearance", exact: true }).selectOption("dark");
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  const germanContinuation = page.getByRole("group", { name: "Fortsetzung", exact: true });
+  await expect(germanContinuation.getByRole("textbox", { name: "Modell", exact: true })).toHaveValue("quick-model");
+  await expect(germanContinuation.getByRole("combobox", { name: "Denkaufwand", exact: true })).toHaveValue("low");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, "inference-settings-dark-de-mobile");
+});
+
+test("grey continuation is inline, dismisses on typing, stays out of saves and accepts once", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+Space");
+  const suggestion = page.getByRole("status", { name: "Continuation suggestion" });
+  await expect(suggestion).toBeVisible();
+  const ghost = page.locator(".production-editor .docpilot-continuation-ghost").filter({ hasText: "Continue carefully." }).first();
+  await expect(ghost).toBeVisible();
+  await expect(ghost).toHaveCSS("color", "rgb(138, 146, 153)");
+  await expect(page.getByLabel("Changes since checkpoint", { exact: true })).toHaveCount(0);
+  await shot(page, "inline-continuation-middle");
+  await page.keyboard.press("Escape");
+  await expect(suggestion).toHaveCount(0);
+  await expect(body).not.toContainText("Continue carefully.");
+  await page.keyboard.press("Control+Space");
+  await expect(suggestion).toBeVisible();
+  await page.keyboard.insertText("Z");
+  await expect(suggestion).toHaveCount(0);
+  await expect(body).not.toContainText("Continue carefully.");
+  await page.keyboard.press("Control+Space");
+  await expect(suggestion).toBeVisible();
+  const unaccepted = await save(page, "inline-unaccepted");
+  expect(unaccepted.result.finalParagraphs.at(-1)).toBe("CZheck the value");
+  expect(unaccepted.result.finalParagraphs.join("\n")).not.toContain("Continue carefully.");
+  await continuation(page);
+  await expect(suggestion).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(suggestion).toHaveCount(0);
+  await expect(page.locator(".production-editor .docpilot-continuation-ghost")).toHaveCount(0);
+  const storedCheckpoint = async (name: string) => {
+    await checkpoint(page);
+    await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working checkpoint saved");
+    const bytes = await page.evaluate(async () => {
+      const path = "/src/api/index.ts";
+      const { api } = await import(path);
+      const sessions = await api.call("list_sessions");
+      return (await api.call("resume_document", { sessionId: sessions[0].id })).bytes;
+    });
+    const path = `${appEvidence}/${name}.docx`;
+    await writeFile(path, Buffer.from(bytes));
+    execFileSync(resolve(root, "apps/desktop/src-tauri/target/debug/docx-validate"), [path, resolve(root, "tests/fixtures/docx/human-review.docx")]);
+    return { result: oracle(path) };
+  };
+  const accepted = await storedCheckpoint("inline-accepted");
+  expect(accepted.result.finalParagraphs.at(-1)).toBe("CZheck the value Continue carefully.");
+  await body.focus();
+  await page.keyboard.press("Control+z");
+  const undone = await storedCheckpoint("inline-undo");
+  expect(undone.result.finalParagraphs.at(-1)).toBe("CZheck the value");
+});
+
+test("caret navigation dismisses grey continuation and preserves the new typing position", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+Space");
+  const suggestion = page.getByRole("status", { name: "Continuation suggestion" });
+  await expect(suggestion).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(suggestion).toHaveCount(0);
+  await page.keyboard.insertText("Z");
+  const output = await save(page, "inline-caret-navigation");
+  expect(output.result.finalParagraphs.at(-1)).toBe("ZCheck the value");
+});
+
+test("dismissed continuation preserves pending AI review and DocPilot undo", async ({ page }) => {
+  await activate(page, true);
+  await setTrackChanges(page, false);
+  await open(page);
+  await capturePreviewRuntime(page);
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify the last ordinary paragraph.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await continuation(page);
+  const suggestion = page.getByRole("status", { name: "Continuation suggestion" });
+  await expect(suggestion).toBeVisible();
+  await page.keyboard.press("Escape");
+  await compose(page);
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await continuation(page);
+  await expect(suggestion).toBeVisible();
+  await holdPreviewRollback(page);
+  await page.getByRole("button", { name: "Undo DocPilot edit", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { releasePreviewRollback?: () => void }).releasePreviewRollback)).toBe("function");
+  await page.evaluate(() => (window as unknown as { releasePreviewRollback: () => void }).releasePreviewRollback());
+  await expect(page.getByRole("button", { name: "Save Reviewed Copy", exact: true })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const output = await save(page, "inline-preserves-ai-review-undo");
+  expect(output.result.finalParagraphs).toEqual(["reviewed value", "Check the value", "Check the value"]);
+});
+
+async function capturePreviewRuntime(page: Page) {
+  await page.evaluate(async () => {
+    const path = "/src/editor/EditorCore.ts";
+    const { EditorCore } = await import(path);
+    const snapshot = EditorCore.prototype.snapshot;
+    EditorCore.prototype.snapshot = async function () {
+      Object.assign(window, { previewRuntime: { doc: this.doc, instance: this.instance } });
+      return snapshot.call(this);
+    };
+  });
+}
+async function holdPreviewRollback(page: Page) {
+  await page.evaluate(() => {
+    const state = window as unknown as { previewRuntime: { doc: { mutations: { rollbackTemporary: (input: unknown) => Promise<unknown> } } }; releasePreviewRollback?: () => void };
+    const mutations = state.previewRuntime.doc.mutations;
+    const rollback = mutations.rollbackTemporary.bind(mutations);
+    mutations.rollbackTemporary = async (input: unknown) => {
+      await new Promise<void>((resolve) => { state.releasePreviewRollback = resolve; });
+      return rollback(input);
+    };
+  });
+}
+
+test("saving waits for grey preview cleanup even after AI becomes unavailable", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" KEEP");
+  await capturePreviewRuntime(page);
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify the last ordinary paragraph.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await continuation(page);
+  await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+  await holdPreviewRollback(page);
+  await settings(page, "Reference sharing");
+  await page.getByRole("button", { name: "Select Reference Directory", exact: true }).click();
+  await back(page);
+  await page.evaluate(() => {
+    const state = window as unknown as { previewRuntime: { instance: { export: (...args: unknown[]) => Promise<unknown> } }; previewExportAttempted: boolean };
+    const instance = state.previewRuntime.instance;
+    const original = instance.export.bind(instance);
+    state.previewExportAttempted = false;
+    instance.export = async (...args) => { state.previewExportAttempted = true; return original(...args); };
+  });
+  await checkpoint(page);
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText("Saving checkpoint");
+  expect(await page.evaluate(() => (window as unknown as { previewExportAttempted: boolean }).previewExportAttempted)).toBe(false);
+  await page.evaluate(() => (window as unknown as { releasePreviewRollback: () => void }).releasePreviewRollback());
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working checkpoint saved");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const bytes = await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const sessions = await api.call("list_sessions");
+    return (await api.call("resume_document", { sessionId: sessions[0].id })).bytes;
+  });
+  const path = `${appEvidence}/inline-disabled-ai-checkpoint.docx`;
+  await writeFile(path, Buffer.from(bytes));
+  expect(oracle(path).finalParagraphs.at(-1)).toBe("Check the value KEEP");
+});

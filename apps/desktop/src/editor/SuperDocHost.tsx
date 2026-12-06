@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { defineSuperDocExtension } from 'superdoc';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SuperDocEditor, type SuperDocRef } from '@superdoc/react';
 import 'superdoc/style.css';
 import { EditorCore, type EditorSnapshot } from './EditorCore';
@@ -29,6 +30,7 @@ export function SuperDocHost() {
   const [generation, setGeneration] = useState(0);
   const core = useRef<EditorCore | undefined>(undefined);
   const completion = useRef<AutocompleteController | undefined>(undefined);
+  const continuationExtension=useMemo(()=>defineSuperDocExtension({id:'docpilot-continuation-lifecycle',activate(ctx){ctx.onMutation({},event=>completion.current?.onMutation(event));}}),[]);
   const [suggestion, setSuggestion] = useState<Suggestion>();
   const [delay, setDelay] = useState(0);
   const delayRef = useRef(delay); delayRef.current = delay;
@@ -82,6 +84,8 @@ export function SuperDocHost() {
     setExporting(true);
     setError('');
     try {
+      completion.current?.invalidate();
+      await AutocompleteController.settledFor(ref.current.getInstance());
       const bytes = await exportDocx(ref.current);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: DOCX }));
       const link = document.createElement('a');
@@ -128,11 +132,11 @@ export function SuperDocHost() {
         if(e.ctrlKey&&e.code==='Space'){e.preventDefault();void completion.current?.trigger();return;}
         completion.current?.invalidate();
       }}>
-      {file && <SuperDocEditor key={generation} ref={ref} document={file} documentMode="editing" user={user}
+      {file && <SuperDocEditor key={generation} ref={ref} document={file} documentMode="editing" user={user} extensions={[continuationExtension]}
         onReady={() => {
           const instance=ref.current!.getInstance()!;
           core.current=new EditorCore(instance,`qualification-${generation}`,'qualification-skill');
-          completion.current=new AutocompleteController(instance,`qualification-${generation}`,'qualification-skill',async()=>{await new Promise(resolve=>setTimeout(resolve,delayRef.current));return ' Continue carefully.';},setSuggestion,'fixture:default',setError);
+          completion.current=new AutocompleteController(instance,`qualification-${generation}`,'qualification-skill',async()=>{await new Promise(resolve=>setTimeout(resolve,delayRef.current));return ' Continue carefully.';},setSuggestion,'fixture:default',setError,setError,(before,after)=>{if(core.current?.instance===instance)core.current.rebaseAfterPreviewRollback(before,after);});
           setReady(true);
         }} onEditorUpdate={()=>completion.current?.input()} onContentError={event => setError(String(event.error))}
         onException={event => setError(JSON.stringify(event))} />}

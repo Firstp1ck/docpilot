@@ -40,6 +40,12 @@ export class EditorCore {
     return doc;
   }
   invalidateSnapshots() { this.snapshots.clear(); }
+  /** Rebase guards only after the engine confirms restoration of the identical preview baseline. */
+  rebaseAfterPreviewRollback(baselineRevision: string, restoredRevision: string) {
+    for (const snapshot of this.snapshots.values()) {
+      if (snapshot.revision === baselineRevision) snapshot.revision = restoredRevision;
+    }
+  }
   setSkillHash(hash: string) { this.skillHash = hash; this.snapshots.clear(); }
   private async protectedBlocks() {
     const [changes, comments] = await Promise.all([

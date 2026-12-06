@@ -11,7 +11,11 @@ import {
   type SkillState,
 } from "../api";
 import { sha256, skillLanguageOptions, starterSkill } from "../api/skill";
-import { usePreferences, type TranslationKey } from "../preferences";
+import {
+  inferenceParams,
+  usePreferences,
+  type TranslationKey,
+} from "../preferences";
 import { IconArrowLeft, IconArrowRight, IconClose } from "./icons";
 import { ProviderPanel, ProviderSelect } from "./ProviderPanel";
 import {
@@ -39,7 +43,7 @@ export function SkillWizard(
     checkingProviders?: Provider[];
   },
 ) {
-  const { t } = usePreferences();
+  const { t, inference } = usePreferences();
   const [step, setStep] = useState(0),
     [language, setLanguage] = useState<string>(skillLanguageOptions[0]),
     [notes, setNotes] = useState("");
@@ -280,6 +284,7 @@ export function SkillWizard(
                           "skill_draft",
                           "Create generalized reusable company writing and formatting rules inferred from the reference documents (tone, audience, document structure and formatting). Include valid YAML front matter (name: writing-formatting, schema_version: 1, description, language, audience) and at least twelve distinct generalized examples.",
                         ),
+                        ...inferenceParams(inference[props.provider].ai),
                         requestId: id,
                         context: {
                           language,
@@ -364,7 +369,7 @@ export function SkillReview(
     approveLabel: string;
   },
 ) {
-  const { t } = usePreferences();
+  const { t, inference } = usePreferences();
   const [scratch, setScratch] = useState(() => t("wizard.scratchDefault")),
     [result, setResult] = useState("");
   const task = useTask([
@@ -462,6 +467,7 @@ export function SkillReview(
               setOperation("scratch");
               const request = {
                 ...newRequest(props.provider, "scratch", scratch),
+                ...inferenceParams(inference[props.provider].ai),
                 requestId: id,
               };
               const response = await api.call("test_skill_scratch", {

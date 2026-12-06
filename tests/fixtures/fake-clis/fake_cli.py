@@ -5,7 +5,7 @@ import sys
 import subprocess
 import time
 
-FLAGS = '--output-format --tools --strict-mcp-config --permission-mode --disable-slash-commands --no-session-persistence --setting-sources --disable --sandbox --ephemeral --output-schema --ignore-user-config --ignore-rules --input-format --settings --print-timeout --disable-hooks --disable-plugins --disable-mcp --model --restricted --safe-mode'
+FLAGS = '--output-format --tools --strict-mcp-config --permission-mode --disable-slash-commands --no-session-persistence --setting-sources --disable --sandbox --ephemeral --output-schema --ignore-user-config --ignore-rules --input-format --settings --print-timeout --disable-hooks --disable-plugins --disable-mcp --effort --model --restricted --safe-mode'
 
 def emit(provider, payload, denied=False):
     text = json.dumps(payload)
@@ -50,6 +50,8 @@ def main(provider):
     case = context.get('fixtureCase', 'echo')
     if context.get('captureEnvelope'):
         emit(provider, {'v': 1, 'snapshot': envelope['snapshot'], 'text': json.dumps(envelope), 'sources': []}); return
+    if case == 'captureArgs':
+        emit(provider, {'v': 1, 'snapshot': envelope['snapshot'], 'text': json.dumps(argv), 'sources': []}); return
     if case == 'timeout':
         time.sleep(60); return
     if case == 'malformed':

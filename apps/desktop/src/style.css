@@ -1650,16 +1650,16 @@ body {
 }
 .production-suggestion {
   background: white;
-  padding: 15px;
+  padding: .3rem;
   border: 1px solid #b8d0c8;
   border-left: 3px solid var(--accent);
   border-radius: 7px;
-  width: min(470px, calc(100vw - 32px));
+  width: auto;
+  max-width: calc(100vw - 16px);
   box-shadow: 0 8px 30px #21343e30;
 }
-.production-suggestion p {
-  margin: 0 0 12px;
-}
+.production-suggestion .actions { margin: 0; gap: .25rem; }
+.production-suggestion button { padding: .35rem .55rem; font-size: .75rem; }
 .settings-bar {
   height: 48px;
   min-height: 48px;
@@ -2244,4 +2244,48 @@ body {
   .app-preferences {
     grid-template-columns: 1fr;
   }
+}
+
+.inference-settings { margin-block: 1.5rem; }
+.inference-settings h2 {
+  font-size: 1rem;
+  margin-bottom: .4rem;
+}
+.inference-settings > p {
+  color: var(--muted);
+  font-size: .85rem;
+  max-width: 75ch;
+}
+.inference-profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.inference-profiles fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.inference-profiles legend {
+  font-weight: 600;
+  padding-inline: .3rem;
+}
+.inference-profiles label {
+  display: grid;
+  gap: .4rem;
+  margin-bottom: .75rem;
+  font-size: .85rem;
+}
+.inference-profiles input, .inference-profiles select {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .inference-profiles { grid-template-columns: 1fr; }
+}
+.docpilot-continuation-ghost, .docpilot-continuation-ghost * {
+  color: #8a9299 !important;
+  -webkit-text-fill-color: #8a9299 !important;
+  background: transparent !important;
 }

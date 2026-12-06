@@ -1,3 +1,4 @@
+import type { Provider, ThinkingEffort } from "./api/types";
 import {
   createContext,
   useContext,
@@ -13,6 +14,21 @@ export type Locale = "en" | "de";
 const STORAGE_KEY = "docpilot-ui-prefs-v1";
 
 const en = {
+  "app.inferenceSettings": "Models & thinking effort",
+  "app.inferenceAi": "AI edits & questions",
+  "app.inferenceContinuation": "Continuation",
+  "app.model": "Model",
+  "app.effort": "Thinking effort",
+  "app.providerDefault": "Provider default",
+  "app.modelHint":
+    "Enter a model name or ID. Leave blank to use the provider default. Choices are saved separately for each provider.",
+  "app.effortHint":
+    "Lower thinking effort can make short continuations faster. Available levels depend on the model.",
+  "app.effort.low": "Low",
+  "app.effort.medium": "Medium",
+  "app.effort.high": "High",
+  "app.effort.xhigh": "Extra high",
+  "app.effort.max": "Maximum",
   // App shell & Settings
   "app.skipToContent": "Skip to content",
   "app.loadError": "Could not load DocPilot.",
@@ -305,8 +321,10 @@ const en = {
   "editor.aiActionsAria": "AI actions for selected text",
   "editor.suggestContinuation": "Suggest continuation · Ctrl+Space",
   "editor.continuationWorking": "Generating a continuation…",
-  "editor.continuationNeedsCaret": "Place a caret in ordinary body text and try again.",
-  "editor.continuationUnavailable": "Continuation is unavailable. Check the AI connection in Settings.",
+  "editor.continuationNeedsCaret":
+    "Place a caret in ordinary body text and try again.",
+  "editor.continuationUnavailable":
+    "Continuation is unavailable. Check the AI connection in Settings.",
   "editor.retryAutomatic": "Retry automatic suggestions",
   "editor.yourInstruction": "Your instruction",
   "editor.editInstruction": "Edit instruction",
@@ -348,6 +366,21 @@ const en = {
 export type TranslationKey = keyof typeof en;
 
 const de: Record<TranslationKey, string> = {
+  "app.inferenceSettings": "Modelle & Denkaufwand",
+  "app.inferenceAi": "KI-Bearbeitung & Fragen",
+  "app.inferenceContinuation": "Fortsetzung",
+  "app.model": "Modell",
+  "app.effort": "Denkaufwand",
+  "app.providerDefault": "Anbieterstandard",
+  "app.modelHint":
+    "Modellname oder ID eingeben. Leer lassen für den Anbieterstandard. Die Auswahl wird je Anbieter gespeichert.",
+  "app.effortHint":
+    "Weniger Denkaufwand kann kurze Fortsetzungen beschleunigen. Verfügbare Stufen hängen vom Modell ab.",
+  "app.effort.low": "Niedrig",
+  "app.effort.medium": "Mittel",
+  "app.effort.high": "Hoch",
+  "app.effort.xhigh": "Sehr hoch",
+  "app.effort.max": "Maximal",
   // App shell & Settings
   "app.skipToContent": "Zum Inhalt springen",
   "app.loadError": "DocPilot konnte nicht geladen werden.",
@@ -647,8 +680,10 @@ const de: Record<TranslationKey, string> = {
   "editor.aiActionsAria": "KI-Aktionen für ausgewählten Text",
   "editor.suggestContinuation": "Fortsetzung vorschlagen · Strg+Leertaste",
   "editor.continuationWorking": "Fortsetzung wird erstellt…",
-  "editor.continuationNeedsCaret": "Setzen Sie den Cursor in einen normalen Textabsatz und versuchen Sie es erneut.",
-  "editor.continuationUnavailable": "Fortsetzung nicht verfügbar. Prüfen Sie die KI-Verbindung in den Einstellungen.",
+  "editor.continuationNeedsCaret":
+    "Setzen Sie den Cursor in einen normalen Textabsatz und versuchen Sie es erneut.",
+  "editor.continuationUnavailable":
+    "Fortsetzung nicht verfügbar. Prüfen Sie die KI-Verbindung in den Einstellungen.",
   "editor.retryAutomatic": "Automatische Vorschläge erneut aktivieren",
   "editor.yourInstruction": "Ihre Anweisung",
   "editor.editInstruction": "Anweisung bearbeiten",
@@ -690,7 +725,56 @@ const de: Record<TranslationKey, string> = {
 
 const catalogs: Record<Locale, Record<TranslationKey, string>> = { en, de };
 
+export interface InferenceProfile {
+  model: string;
+  thinkingEffort: ThinkingEffort | "";
+}
+export type InferencePurpose = "ai" | "continuation";
+type InferenceProfiles = Record<
+  Provider,
+  Record<InferencePurpose, InferenceProfile>
+>;
+export const thinkingEfforts: ThinkingEffort[] = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+export function inferenceProfiles(value?: unknown): InferenceProfiles {
+  const profiles = {} as InferenceProfiles;
+  for (const provider of ["claude", "codex", "agy"] as const) {
+    profiles[provider] = {} as Record<InferencePurpose, InferenceProfile>;
+    for (const purpose of ["ai", "continuation"] as const) {
+      const profile = (value as InferenceProfiles | undefined)?.[provider]?.[
+        purpose
+      ];
+      profiles[provider][purpose] = {
+        model:
+          typeof profile?.model === "string" &&
+          profile.model.length <= 128 &&
+          !/[\u0000-\u001f\u007f]/u.test(profile.model)
+            ? profile.model
+            : "",
+        thinkingEffort: thinkingEfforts.includes(
+          profile?.thinkingEffort as ThinkingEffort,
+        )
+          ? profile!.thinkingEffort
+          : "",
+      };
+    }
+  }
+  return profiles;
+}
+export function inferenceParams(profile: InferenceProfile) {
+  return {
+    model: profile.model.trim() || undefined,
+    thinkingEffort: profile.thinkingEffort || undefined,
+  };
+}
+
 interface StoredPrefs {
+  inference: InferenceProfiles;
   theme: ThemeMode;
   locale: Locale;
   trackAiChanges: boolean;
@@ -713,12 +797,18 @@ function loadPrefs(): StoredPrefs {
             ? parsed.locale
             : "en",
         trackAiChanges: parsed.trackAiChanges !== false,
+        inference: inferenceProfiles(parsed.inference),
       };
     }
   } catch {
     // Ignore unavailable storage (e.g. restricted browser contexts).
   }
-  return { theme: "light", locale: "en", trackAiChanges: true };
+  return {
+    theme: "light",
+    locale: "en",
+    trackAiChanges: true,
+    inference: inferenceProfiles(),
+  };
 }
 
 function savePrefs(prefs: StoredPrefs) {
@@ -741,6 +831,12 @@ export function resolveTheme(theme: ThemeMode): "light" | "dark" {
 }
 
 interface PreferencesValue {
+  inference: InferenceProfiles;
+  setInference: (
+    provider: Provider,
+    purpose: InferencePurpose,
+    profile: InferenceProfile,
+  ) => void;
   theme: ThemeMode;
   resolvedTheme: "light" | "dark";
   setTheme: (theme: ThemeMode) => void;
@@ -748,10 +844,7 @@ interface PreferencesValue {
   setLocale: (locale: Locale) => void;
   trackAiChanges: boolean;
   setTrackAiChanges: (trackAiChanges: boolean) => void;
-  t: (
-    key: TranslationKey,
-    vars?: Record<string, string | number>,
-  ) => string;
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
 const PreferencesContext = createContext<PreferencesValue | null>(null);
@@ -786,6 +879,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const value = useMemo<PreferencesValue>(() => {
     const catalog = catalogs[prefs.locale];
     return {
+      inference: prefs.inference,
+      setInference: (provider, purpose, profile) =>
+        setPrefs((old) => ({
+          ...old,
+          inference: {
+            ...old.inference,
+            [provider]: { ...old.inference[provider], [purpose]: profile },
+          },
+        })),
       theme: prefs.theme,
       resolvedTheme,
       setTheme: (theme) => setPrefs((old) => ({ ...old, theme })),
@@ -804,7 +906,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         return text;
       },
     };
-  }, [prefs.theme, prefs.locale, prefs.trackAiChanges, resolvedTheme]);
+  }, [prefs, resolvedTheme]);
 
   return (
     <PreferencesContext.Provider value={value}>

@@ -640,6 +640,7 @@ fn providers_cache_is_document_scoped_bounded_and_invalidated() {
     let key = CacheKey {
         provider: Provider::Claude,
         model: "default".into(),
+        thinking_effort: None,
         skill_hash: "hash".into(),
         doc_id: "d1".into(),
         block_id: "b1".into(),
@@ -664,6 +665,7 @@ fn providers_cache_is_document_scoped_bounded_and_invalidated() {
             .is_none()
     );
     assert!(cache.get(&key).is_some());
+    assert!(cache.get(&CacheKey { thinking_effort: Some(providers::ThinkingEffort::Low), ..key.clone() }).is_none());
     assert!(
         cache
             .get(&CacheKey {
@@ -1339,7 +1341,7 @@ fn provider_state_qualification_and_status_scenarios() {
         fs::create_dir(&reference).unwrap();
         fs::write(reference.join("sample.txt"), "CONFIDENTIAL REFERENCE EVIDENCE").unwrap();
         *lock(&state.references).unwrap() = Some(References::select(&reference).unwrap());
-        let make_request = |provider, action| AiRequest { request_id: uuid::Uuid::new_v4().to_string(), provider, model: None, action, doc_id: None, snapshot: "writing-snapshot".into(), context: json!({"company":"CONFIDENTIAL DOCUMENT"}), intent: "Write company content".into(), manual: true, block_id: None, offset: None };
+        let make_request = |provider, action| AiRequest { request_id: uuid::Uuid::new_v4().to_string(), provider, model: None, thinking_effort: None, action, doc_id: None, snapshot: "writing-snapshot".into(), context: json!({"company":"CONFIDENTIAL DOCUMENT"}), intent: "Write company content".into(), manual: true, block_id: None, offset: None };
         for provider in Provider::ALL {
             let control = directory.join(format!("{}-control.json", provider.name()));
             let capture = directory.join(format!("{}-capture.json", provider.name()));
@@ -1419,7 +1421,10 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             assert!(!probe.contains("CONFIDENTIAL"));
             assert!(!probe.contains(&approved.skill_hash));
             assert!(!probe.contains("approvedSkill") && !probe.contains("skillHash") && !probe.contains("evidence"));
-            assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap().output["text"], "Company answer");
+            let mut configured = make_request(provider, Action::Chat);
+            configured.model = Some("test-model".into());
+            configured.thinking_effort = Some(providers::ThinkingEffort::Low);
+            assert_eq!(state.request(configured, None).await.unwrap().output["text"], "Company answer");
             let company: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
             assert_eq!(company["approvedSkill"], approved.content);
             assert_eq!(company["skillHash"], approved.skill_hash);
@@ -1718,4 +1723,71 @@ fn decode_strips_markdown_code_fences() {
     .to_string();
     let parsed = docpilot_lib::providers::decode(Provider::Agy, &wire).unwrap();
     assert_eq!(parsed["content"], "ok");
+}
+
+#[tokio::test]
+async fn inference_options_reach_each_cli_and_validate_request_contract() {
+    use providers::ThinkingEffort;
+    let temp = tempfile::tempdir().unwrap();
+    let approved = skill::validate(&skill_text("Write clearly."), &[]).unwrap();
+    for provider in Provider::ALL {
+        let envelope = prompt::build(
+            Action::Chat,
+            Some(&approved),
+            "s1",
+            json!({"fixtureCase":"captureArgs"}),
+            "echo",
+            json!({}),
+            false,
+        )
+        .unwrap();
+        let mut adapter = Adapter::qualify(
+            provider,
+            fake(provider),
+            temp.path(),
+            &envelope["outputSchema"],
+        )
+        .await
+        .unwrap();
+        adapter
+            .configure_inference(Some("test-model"), Some(ThinkingEffort::Low))
+            .unwrap();
+        let value = adapter
+            .execute(
+                &envelope,
+                &temp.path().join("jobs"),
+                Duration::from_secs(3),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let args: Vec<String> = serde_json::from_str(value["text"].as_str().unwrap()).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--model", "test-model"])
+        );
+        let expected = if provider == Provider::Codex {
+            ["-c", "model_reasoning_effort=\"low\""]
+        } else {
+            ["--effort", "low"]
+        };
+        assert!(
+            args.windows(2).any(|pair| pair == expected),
+            "{provider:?}: {args:?}"
+        );
+    }
+    use docpilot_lib::state::AiRequest;
+    let old = json!({"requestId":"r", "provider":"codex", "action":"chat", "snapshot":"s", "context":{}, "intent":"hi", "manual":true});
+    let request: AiRequest = serde_json::from_value(old.clone()).unwrap();
+    assert!(request.thinking_effort.is_none());
+    let mut configured = old;
+    configured["thinkingEffort"] = json!("low");
+    assert_eq!(
+        serde_json::from_value::<AiRequest>(configured.clone())
+            .unwrap()
+            .thinking_effort,
+        Some(ThinkingEffort::Low)
+    );
+    configured["thinkingEffort"] = json!("not-an-effort");
+    assert!(serde_json::from_value::<AiRequest>(configured).is_err());
 }
