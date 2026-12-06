@@ -1798,3 +1798,56 @@ test("failed guarded rollback blocks both saves and resumes the verified checkpo
     page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
   ).not.toContainText("Review the released value");
 });
+
+test("appearance and language settings switch to dark mode and German and persist across reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Appearance", { exact: true }).selectOption("dark");
+  await page.getByLabel("App language", { exact: true }).selectOption("de");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await expect(
+    page.getByRole("heading", {
+      name: "Schreib- und Formatierungs-Skill erstellen",
+    }),
+  ).toBeVisible();
+  await shot(page, "dark-de-wizard");
+  await page.getByRole("button", { name: "Weiter zu Referenzen" }).click();
+  await page.getByRole("button", { name: "Manuell schreiben" }).click();
+  await page
+    .getByRole("button", { name: "Freigeben & Skill aktivieren" })
+    .click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Eine freie Seite für Ihr nächstes Dokument",
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: ".docx öffnen" }).first().click();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "KI", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Inline-KI-Eingabe" }),
+  ).toBeVisible();
+  await shot(page, "dark-de-editor");
+  await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Einstellungen", exact: true }),
+  ).toBeVisible();
+  await shot(page, "dark-de-settings");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await expect(
+    page.getByRole("heading", { name: "Einstellungen", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Darstellung", { exact: true }).selectOption("light");
+  await page.getByLabel("App-Sprache", { exact: true }).selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true }),
+  ).toBeVisible();
+});

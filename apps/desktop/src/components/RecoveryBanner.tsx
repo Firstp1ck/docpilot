@@ -1,4 +1,5 @@
 import { filename, type Session } from "../api";
+import { usePreferences } from "../preferences";
 export function RecoveryBanner({
   sessions,
   onResume,
@@ -8,6 +9,7 @@ export function RecoveryBanner({
   onResume: (id: string) => void;
   disabled: boolean;
 }) {
+  const { t } = usePreferences();
   const warnings = sessions.filter(
     (s) =>
       s.recoveryState.state === "needs_recovery" ||
@@ -17,21 +19,23 @@ export function RecoveryBanner({
   return (
     <>
       {drafts.length > 0 && (
-        <section className="recovery feedback" aria-label="Saved drafts">
-          <strong>Saved drafts</strong>
-          <p>
-            Resume a verified working checkpoint. Edits after that checkpoint
-            are not saved.
-          </p>
+        <section
+          className="recovery feedback"
+          aria-label={t("recovery.savedDrafts")}
+        >
+          <strong>{t("recovery.savedDrafts")}</strong>
+          <p>{t("recovery.savedDraftsDesc")}</p>
           {drafts.map((session) => (
             <div className="recovery-row" key={session.id}>
-              <span>{filename(session.originalPath)} · saved checkpoint</span>
+              <span>
+                {filename(session.originalPath)} · {t("recovery.savedCheckpoint")}
+              </span>
               <button
                 className="secondary"
                 disabled={disabled}
                 onClick={() => onResume(session.id)}
               >
-                Resume Draft
+                {t("recovery.resumeDraft")}
               </button>
             </div>
           ))}
@@ -40,34 +44,34 @@ export function RecoveryBanner({
       {warnings.length > 0 && (
         <section
           className="recovery feedback warning"
-          aria-label="Draft recovery"
+          aria-label={t("recovery.draftRecovery")}
         >
-          <strong>Draft recovery</strong>
-          <p>Your original files are untouched.</p>
+          <strong>{t("recovery.draftRecovery")}</strong>
+          <p>{t("recovery.originalsUntouched")}</p>
           {warnings.map((session) => (
             <div className="recovery-row" key={session.id}>
               <span>
                 {filename(session.originalPath)} ·{" "}
                 {session.recoveryState.state.replaceAll("_", " ")}
                 {session.publishState.state === "pending"
-                  ? ` · publication pending: ${session.publishState.destination}. Resume the verified checkpoint before publishing again.`
+                  ? ` · ${t("recovery.pending", { destination: session.publishState.destination })}`
                   : ""}
                 {session.publishState.state === "conflict"
-                  ? ` · destination conflict${session.publishState.reason ? `: ${session.publishState.reason}` : ""}`
+                  ? ` · ${t("recovery.conflict")}${session.publishState.reason ? `: ${session.publishState.reason}` : ""}`
                   : ""}
                 {session.recoveryState.state === "needs_recovery"
                   ? `: ${session.recoveryState.reason}`
                   : ""}
               </span>
               {session.recoveryState.state === "needs_recovery" ? (
-                <span>Use Open .docx to reopen the untouched original.</span>
+                <span>{t("recovery.reopenHint")}</span>
               ) : (
                 <button
                   className="secondary"
                   disabled={disabled}
                   onClick={() => onResume(session.id)}
                 >
-                  Resume Draft
+                  {t("recovery.resumeDraft")}
                 </button>
               )}
             </div>

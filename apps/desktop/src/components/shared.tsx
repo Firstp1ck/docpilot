@@ -8,6 +8,7 @@ import {
   type ScanReport,
 } from "../api";
 import { skillWarnings } from "../api/skill";
+import { usePreferences } from "../preferences";
 
 export function useTask(dependencies: unknown[] = []) {
   const [busy, setBusy] = useState(false),
@@ -82,11 +83,13 @@ export function Feedback({
 }
 export function CopyButton({
   text,
-  label = "Copy command",
+  label,
 }: {
   text: string;
   label?: string;
 }) {
+  const { t } = usePreferences();
+  const effectiveLabel = label ?? t("shared.copyCommand");
   const [copied, setCopied] = useState(false),
     [copying, setCopying] = useState(false),
     [error, setError] = useState("");
@@ -103,7 +106,7 @@ export function CopyButton({
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
-      setError("Copy is unavailable. Select the text and copy it manually.");
+      setError(t("shared.copyUnavailable"));
     } finally {
       setCopying(false);
     }
@@ -115,7 +118,11 @@ export function CopyButton({
         disabled={copying}
         onClick={() => void copy()}
       >
-        {copying ? "Copying…" : copied ? "Copied" : label}
+        {copying
+          ? t("shared.copying")
+          : copied
+            ? t("shared.copied")
+            : effectiveLabel}
       </button>
       {error && <span role="alert">{error}</span>}
     </>
@@ -123,9 +130,10 @@ export function CopyButton({
 }
 
 export function MarkdownPreview({ content }: { content: string }) {
+  const { t } = usePreferences();
   // React text children escape markup, including HTML and links supplied by a model or reference file.
   return (
-    <div className="markdown" aria-label="Skill preview">
+    <div className="markdown" aria-label={t("shared.skillPreviewAria")}>
       {content.split("\n").map((line, i) => {
         if (line.startsWith("### ")) return <h4 key={i}>{line.slice(4)}</h4>;
         if (line.startsWith("## ")) return <h3 key={i}>{line.slice(3)}</h3>;
@@ -146,17 +154,23 @@ export function SkillEditor({
   warnings?: string[];
   disabled?: boolean;
 }) {
+  const { t } = usePreferences();
   const bytes = new TextEncoder().encode(content).length;
   const all = [...new Set([...warnings, ...skillWarnings(content)])];
   return (
     <>
       <div className="budget">
-        <span>{(bytes / 1024).toFixed(1)} / 12 KiB recommended</span>
-        <meter aria-label="Skill size" min={0} max={12288} value={bytes} />
+        <span>{t("shared.budget", { kb: (bytes / 1024).toFixed(1) })}</span>
+        <meter
+          aria-label={t("shared.skillSize")}
+          min={0}
+          max={12288}
+          value={bytes}
+        />
       </div>
       {all.length > 0 && (
         <div className="feedback warning" role="status">
-          <strong>Review before approval</strong>
+          <strong>{t("shared.reviewBeforeApproval")}</strong>
           <ul>
             {all.map((w) => (
               <li key={w}>{w}</li>
@@ -170,14 +184,14 @@ export function SkillEditor({
           <textarea
             disabled={disabled}
             className="code skill-input"
-            aria-label="Writing skill content"
+            aria-label={t("shared.skillContentAria")}
             value={content}
             onChange={(e) => onChange(e.target.value)}
             spellCheck={false}
           />
         </label>
         <section>
-          <h3>Preview</h3>
+          <h3>{t("shared.preview")}</h3>
           <MarkdownPreview content={content} />
         </section>
       </div>
@@ -200,13 +214,11 @@ export function ReferencePicker({
   provider: Provider;
   disabled?: boolean;
 }) {
+  const { t } = usePreferences();
   const task = useTask([provider]);
   return (
     <div className="references">
-      <p>
-        Choose a folder of sample documents to guide your skill. This is
-        optional. Your files stay read-only.
-      </p>
+      <p>{t("shared.refIntro")}</p>
       <div className="actions">
         <button
           className="secondary"
@@ -221,7 +233,7 @@ export function ReferencePicker({
             })
           }
         >
-          {task.busy ? "Scanning…" : "Select Reference Directory"}
+          {task.busy ? t("shared.scanning") : t("shared.selectRefDir")}
         </button>
         {state.root && (
           <button
@@ -239,7 +251,7 @@ export function ReferencePicker({
               })
             }
           >
-            Clear folder
+            {t("shared.clearFolder")}
           </button>
         )}
       </div>
@@ -248,13 +260,15 @@ export function ReferencePicker({
         <div className="scan-report">
           <p>
             <strong>
-              {state.report.indexedFiles} files scanned · {state.report.chunks}{" "}
-              chunks indexed
+              {t("shared.scanSummary", {
+                files: state.report.indexedFiles,
+                chunks: state.report.chunks,
+              })}
             </strong>
           </p>
           {state.report.indexedPaths && (
             <details>
-              <summary>Indexed files</summary>
+              <summary>{t("shared.indexedFiles")}</summary>
               <ul>
                 {state.report.indexedPaths.map((path) => (
                   <li key={path}>{path}</li>
@@ -264,7 +278,11 @@ export function ReferencePicker({
           )}
           {state.report.skipped.length > 0 && (
             <details open>
-              <summary>{state.report.skipped.length} files skipped</summary>
+              <summary>
+                {t("shared.skippedFiles", {
+                  count: state.report.skipped.length,
+                })}
+              </summary>
               <ul>
                 {state.report.skipped.map((s, i) => (
                   <li key={i}>
@@ -279,8 +297,7 @@ export function ReferencePicker({
           )}
           {(state.report.truncated || state.report.notice) && (
             <p className="feedback warning">
-              {state.report.notice ??
-                "The scan reached its limit. Only the files reported above are indexed."}
+              {state.report.notice ?? t("shared.scanTruncated")}
             </p>
           )}
         </div>
@@ -299,10 +316,9 @@ export function ReferencePicker({
             }
           />
           <span>
-            I allow <strong>{providerNames[provider]}</strong> to receive
-            approved excerpts from this reference folder for skill generation,
-            scratch tests and document requests. Reference text is untrusted
-            source material.
+            {t("shared.consentPrefix")}
+            <strong>{providerNames[provider]}</strong>
+            {t("shared.consentSuffix")}
           </span>
         </label>
       )}

@@ -8,6 +8,7 @@ import {
   type Provider,
   type ProviderStatus,
 } from "../api";
+import { usePreferences, type TranslationKey } from "../preferences";
 import { CopyButton, Feedback, SectionHeading, useTask } from "./shared";
 export function ProviderPanel({
   statuses,
@@ -20,6 +21,7 @@ export function ProviderPanel({
   compact?: boolean;
   checkingProviders?: Provider[];
 }) {
+  const { t } = usePreferences();
   const task = useTask();
   const [batchChecking, setBatchChecking] = useState<Provider[]>([]);
   async function checkAll() {
@@ -53,20 +55,20 @@ export function ProviderPanel({
   const checkingAny =
     task.busy || batchChecking.length > 0 || checkingProviders.length > 0;
   return (
-    <section aria-label="AI connections">
+    <section aria-label={t("providers.sectionAria")}>
       {!compact ? (
         <SectionHeading
-          title="AI connections"
-          description="Install a command-line AI tool, sign in, then check all connections at once. Your company may manage installation for you."
+          title={t("providers.title")}
+          description={t("providers.description")}
         >
           <button disabled={checkingAny} onClick={() => void checkAll()}>
-            {checkingAny ? "Checking connections…" : "Check connections"}
+            {checkingAny ? t("providers.checking") : t("providers.check")}
           </button>
         </SectionHeading>
       ) : (
         <div className="actions" style={{ marginBottom: "12px" }}>
           <button disabled={checkingAny} onClick={() => void checkAll()}>
-            {checkingAny ? "Checking connections…" : "Check connections"}
+            {checkingAny ? t("providers.checking") : t("providers.check")}
           </button>
         </div>
       )}
@@ -93,6 +95,7 @@ function ProviderCard({
   onStatus: (status: ProviderStatus) => void;
   checking?: boolean;
 }) {
+  const { t, locale } = usePreferences();
   const [route, setRoute] = useState<InstallRoute>("native"),
     [plan, setPlan] = useState<InstallPlan>(),
     [digest, setDigest] = useState(""),
@@ -124,6 +127,8 @@ function ProviderCard({
     };
   }, [status.provider, route, showInstallUi]);
   const provider = status.provider;
+  const authKey = `providers.auth.${status.authState}` as TranslationKey;
+  const healthKey = `providers.health.${status.healthState}` as TranslationKey;
   return (
     <article className="provider-card" aria-label={providerNames[provider]}>
       <div className="provider-title">
@@ -134,22 +139,22 @@ function ProviderCard({
           <h3>{providerNames[provider]}</h3>
           <span className="muted">
             {status.installedVersion
-              ? `Version ${status.installedVersion}`
-              : "Not installed"}
+              ? t("providers.version", { version: status.installedVersion })
+              : t("providers.notInstalled")}
           </span>
         </div>
       </div>
       <dl className="status-grid">
         <div>
-          <dt>Sign-in</dt>
+          <dt>{t("providers.signIn")}</dt>
           <dd>
             {checking && status.authState === "unknown"
-              ? "checking…"
-              : status.authState.replaceAll("_", " ")}
+              ? t("providers.checkingShort")
+              : t(authKey)}
           </dd>
         </div>
         <div>
-          <dt>Service</dt>
+          <dt>{t("providers.service")}</dt>
           <dd>
             <span
               className={
@@ -158,54 +163,59 @@ function ProviderCard({
                   : "badge"
               }
             >
-              {checking ? "checking…" : status.healthState.replaceAll("_", " ")}
+              {checking ? t("providers.checkingShort") : t(healthKey)}
             </span>
           </dd>
         </div>
       </dl>
       <p className="muted status-detail">
         {checking
-          ? "Checking connection…"
+          ? t("providers.checkingDetail")
           : (status.detail ??
             (status.healthState === "ready"
-              ? "Connection ready."
-              : "Sign in, then click Check connections to qualify this CLI before sending company data."))}
+              ? t("providers.readyDetail")
+              : t("providers.untestedDetail")))}
       </p>
       <p className="timestamp">
-        Last checked:{" "}
+        {t("providers.lastChecked")}{" "}
         {status.lastChecked
-          ? new Date(status.lastChecked * 1000).toLocaleString()
-          : "Never"}
+          ? new Date(status.lastChecked * 1000).toLocaleString(
+              locale === "de" ? "de-DE" : undefined,
+            )
+          : t("providers.never")}
       </p>
       {!checking &&
         status.authState !== "signed_in" &&
         status.healthState !== "ready" && (
-        <>
-          <div className="command">
-            <code>{status.authCommand}</code>
-            <CopyButton text={status.authCommand} label="Copy auth command" />
-          </div>
-          <div className="actions">
-            <button
-              className="secondary"
-              disabled={task.busy || !status.installedVersion}
-              onClick={() =>
-                void task.run(async (_, valid) => {
-                  await api.call("open_auth_terminal", { provider });
-                  if (valid())
-                    task.setNotice(
-                      api.demo
-                        ? "Demo: no terminal was opened. Use this command in the desktop app."
-                        : "Sign in in the terminal, then click Check connections.",
-                    );
-                })
-              }
-            >
-              Open Terminal
-            </button>
-          </div>
-        </>
-      )}
+          <>
+            <div className="command">
+              <code>{status.authCommand}</code>
+              <CopyButton
+                text={status.authCommand}
+                label={t("providers.copyAuth")}
+              />
+            </div>
+            <div className="actions">
+              <button
+                className="secondary"
+                disabled={task.busy || !status.installedVersion}
+                onClick={() =>
+                  void task.run(async (_, valid) => {
+                    await api.call("open_auth_terminal", { provider });
+                    if (valid())
+                      task.setNotice(
+                        api.demo
+                          ? t("providers.demoTerminalNotice")
+                          : t("providers.terminalNotice"),
+                      );
+                  })
+                }
+              >
+                {t("providers.openTerminal")}
+              </button>
+            </div>
+          </>
+        )}
       {needsUpdate && (
         <div className="actions">
           <button
@@ -218,38 +228,37 @@ function ProviderCard({
                 });
                 if (valid()) {
                   onStatus(next);
-                  task.setNotice(
-                    "Update finished. Click Check connections to verify the updated CLI.",
-                  );
+                  task.setNotice(t("providers.updateFinished"));
                 }
               })
             }
           >
-            {task.busy && !installId ? "Updating…" : "Update CLI"}
+            {task.busy && !installId
+              ? t("providers.updating")
+              : t("providers.updateCli")}
           </button>
         </div>
       )}
       {showInstallUi && (
         <details className="install" open={absent}>
           <summary>
-            {absent ? "Install CLI" : "Manual install or update route"}
+            {absent ? t("providers.installCli") : t("providers.manualInstall")}
           </summary>
-          <p className="muted">
-            Windows installation. On managed computers, ask IT to approve the
-            route.
-          </p>
+          <p className="muted">{t("providers.windowsInstallNote")}</p>
           <label>
-            Install route
+            {t("providers.installRoute")}
             <select
-              aria-label={`${providerNames[provider]} install route`}
+              aria-label={t("providers.installRouteAria", {
+                provider: providerNames[provider],
+              })}
               value={route}
               disabled={task.busy}
               onChange={(e) => setRoute(e.target.value as InstallRoute)}
             >
-              <option value="native">Native installer</option>
-              <option value="script">Verified script</option>
+              <option value="native">{t("providers.route.native")}</option>
+              <option value="script">{t("providers.route.script")}</option>
               {provider === "codex" && (
-                <option value="npm">Managed Node / npm</option>
+                <option value="npm">{t("providers.route.npm")}</option>
               )}
             </select>
           </label>
@@ -262,17 +271,14 @@ function ProviderCard({
               </div>
               {plan.requiresDigestApproval && (
                 <label>
-                  IT-approved SHA-256 digest
+                  {t("providers.digestLabel")}
                   <input
                     value={digest}
                     onChange={(e) => setDigest(e.target.value)}
-                    placeholder="Paste the approved digest"
+                    placeholder={t("providers.digestPlaceholder")}
                     spellCheck={false}
                   />
-                  <small>
-                    The script will run only when its digest matches. No
-                    execution-policy changes.
-                  </small>
+                  <small>{t("providers.digestHelp")}</small>
                 </label>
               )}
               <button
@@ -293,9 +299,7 @@ function ProviderCard({
                       );
                       if (valid()) {
                         onStatus(next);
-                        task.setNotice(
-                          "Installation finished. Sign in, then click Check connections to qualify this CLI before sending company data.",
-                        );
+                        task.setNotice(t("providers.installFinished"));
                       }
                     } finally {
                       if (valid()) setInstallId(undefined);
@@ -303,7 +307,7 @@ function ProviderCard({
                   })
                 }
               >
-                Install CLI
+                {t("providers.installCli")}
               </button>
             </>
           )}
@@ -322,12 +326,10 @@ function ProviderCard({
           onClick={() => {
             task.cancel();
             setInstallId(undefined);
-            task.setNotice(
-              "Cancellation requested. Refresh status before trying again.",
-            );
+            task.setNotice(t("providers.cancelNotice"));
           }}
         >
-          Cancel {installId ? "installation" : "connection action"}
+          {installId ? t("providers.cancelInstall") : t("providers.cancelAction")}
         </button>
       )}
       <Feedback error={task.error} notice={task.notice} />
@@ -343,11 +345,12 @@ export function ProviderSelect({
   onChange: (provider: Provider) => void;
   disabled?: boolean;
 }) {
+  const { t } = usePreferences();
   return (
     <label className="provider-select">
-      AI provider
+      {t("providers.selectLabel")}
       <select
-        aria-label="Active AI provider"
+        aria-label={t("providers.selectAria")}
         value={provider}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as Provider)}

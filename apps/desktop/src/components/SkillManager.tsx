@@ -1,21 +1,23 @@
 import { useState } from "react";
 import { api } from "../api";
+import { usePreferences } from "../preferences";
 import { SkillReview, type SkillProps } from "./SkillWizard";
 import { Feedback, SectionHeading, useTask } from "./shared";
 export function SkillManager(props: SkillProps & { onSetup: () => void }) {
+  const { t } = usePreferences();
   const [content, setContent] = useState(props.skill.active?.content ?? "");
   const task = useTask();
   return (
     <div className="page">
       <SectionHeading
-        title="Writing skill"
-        description="One approved set of writing and formatting rules, used for every AI action."
+        title={t("skillManager.title")}
+        description={t("skillManager.description")}
       ></SectionHeading>
       <div className="skill-meta">
         <div>
-          <strong>Active SHA-256</strong>
-          <code aria-label="Active skill hash">
-            {props.skill.active?.skillHash ?? "No approved skill"}
+          <strong>{t("skillManager.activeHash")}</strong>
+          <code aria-label={t("skillManager.activeHashAria")}>
+            {props.skill.active?.skillHash ?? t("skillManager.noApprovedSkill")}
           </code>
         </div>
         <button
@@ -24,9 +26,7 @@ export function SkillManager(props: SkillProps & { onSetup: () => void }) {
           onClick={() => {
             if (
               content !== props.skill.active?.content &&
-              !window.confirm(
-                "Discard the unsaved skill edits and restore the previous approved version?",
-              )
+              !window.confirm(t("skillManager.rollbackConfirm"))
             )
               return;
             void task.run(async (_, valid) => {
@@ -34,12 +34,12 @@ export function SkillManager(props: SkillProps & { onSetup: () => void }) {
               if (valid()) {
                 setContent(approved.content);
                 await props.onActivate(approved);
-                task.setNotice("Previous approved skill restored.");
+                task.setNotice(t("skillManager.rollbackNotice"));
               }
             });
           }}
         >
-          Rollback to previous approved version
+          {t("skillManager.rollback")}
         </button>
       </div>
       <Feedback error={task.error} notice={task.notice} />
@@ -49,13 +49,11 @@ export function SkillManager(props: SkillProps & { onSetup: () => void }) {
           content={content}
           onContent={setContent}
           warnings={props.skill.active?.warnings}
-          approveLabel="Save & Activate"
+          approveLabel={t("skillManager.saveActivate")}
           onRegenerate={() => {
             if (
               content !== props.skill.active?.content &&
-              !window.confirm(
-                "Discard unsaved skill edits and start a new skill draft?",
-              )
+              !window.confirm(t("skillManager.regenerateConfirm"))
             )
               return;
             props.onSetup();

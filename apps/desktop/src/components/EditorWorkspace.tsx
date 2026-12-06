@@ -35,6 +35,7 @@ import {
   type InlineContext,
 } from "../editor/InlineContext";
 import type { SelectionTarget } from "superdoc/ui";
+import { usePreferences } from "../preferences";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { CopyButton, Feedback, useTask, type ReferenceState } from "./shared";
 interface Review {
@@ -78,6 +79,7 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
+  const { t } = usePreferences();
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -654,12 +656,12 @@ export function EditorWorkspace({
     selectedCard &&
     review?.snapshot.targets.find((t) => t.handle === selectedCard.target);
   const scopeLabel = scope
-    ? "Document (bounded)"
+    ? t("editor.scope.document")
     : context?.collapsed
-      ? "This paragraph"
+      ? t("editor.scope.thisParagraph")
       : context
-        ? `Selected paragraphs (${context.ids.length})`
-        : "Choose body text";
+        ? t("editor.scope.selectedParagraphs", { count: context.ids.length })
+        : t("editor.scope.chooseBody");
   function editorFocus() {
     const instance = editor.current?.getInstance();
     if (context) instance?.ui.selection.apply(context.target);
@@ -1042,25 +1044,29 @@ export function EditorWorkspace({
               toggleMenu("file");
             }}
           >
-            File <span aria-hidden="true">⌄</span>
+            {t("editor.file")} <span aria-hidden="true">⌄</span>
             {draftSessions.length > 0 && (
               <span
                 className={warnings.length ? "draft-cue warning" : "draft-cue"}
               >
                 {warnings.length
-                  ? `Recovery (${warnings.length})`
-                  : `Drafts (${draftSessions.length})`}
+                  ? t("editor.recoveryCount", { count: warnings.length })
+                  : t("editor.draftsCount", { count: draftSessions.length })}
               </span>
             )}
           </button>
           {menu === "file" && (
-            <div className="file-menu" role="dialog" aria-label="File menu">
+            <div
+              className="file-menu"
+              role="dialog"
+              aria-label={t("editor.fileMenuAria")}
+            >
               <button
                 className="menu-action"
                 disabled={locked}
                 onClick={() => void open()}
               >
-                Open .docx
+                {t("editor.openDocx")}
               </button>
               <button
                 className="menu-action"
@@ -1070,7 +1076,7 @@ export function EditorWorkspace({
                   void save(false);
                 }}
               >
-                Save working checkpoint
+                {t("editor.saveWorkingCheckpoint")}
               </button>
               {undoRevision && (
                 <button
@@ -1081,7 +1087,7 @@ export function EditorWorkspace({
                     void undo();
                   }}
                 >
-                  Undo DocPilot edit
+                  {t("editor.undoEdit")}
                 </button>
               )}
               <RecoveryBanner
@@ -1090,7 +1096,7 @@ export function EditorWorkspace({
                 onResume={(id) => void open(id)}
               />
               {!draftSessions.length && (
-                <p className="muted">No saved drafts yet.</p>
+                <p className="muted">{t("editor.noSavedDrafts")}</p>
               )}
             </div>
           )}
@@ -1099,21 +1105,30 @@ export function EditorWorkspace({
           <strong
             tabIndex={0}
             title={
-              opened ? filename(opened.session.originalPath) : "Your document"
+              opened
+                ? filename(opened.session.originalPath)
+                : t("editor.yourDocument")
             }
           >
-            {opened ? filename(opened.session.originalPath) : "Your document"}
+            {opened
+              ? filename(opened.session.originalPath)
+              : t("editor.yourDocument")}
           </strong>
-          {opened && <span className="working-label">Working copy</span>}
+          {opened && (
+            <span className="working-label">{t("editor.workingCopy")}</span>
+          )}
         </div>
         {modified && (
-          <span className="checkpoint-status" title="Changes since checkpoint">
-            Changes since checkpoint
+          <span
+            className="checkpoint-status"
+            title={t("editor.changesSinceCheckpoint")}
+          >
+            {t("editor.changesSinceCheckpoint")}
           </span>
         )}
         <span
           role="status"
-          aria-label="Document status"
+          aria-label={t("editor.documentStatusAria")}
           className={`disk-status ${diskStatus.startsWith("Working copy opened.") ? "initial-status" : ""}`}
           tabIndex={0}
           title={diskStatus}
@@ -1126,14 +1141,14 @@ export function EditorWorkspace({
             disabled={!ready || locked || blocked}
             onClick={() => void save(false)}
           >
-            Save checkpoint
+            {t("editor.saveCheckpoint")}
           </button>
           <button
             className="reviewed-save"
             disabled={!ready || locked || blocked}
             onClick={() => void save(true)}
           >
-            Save Reviewed Copy
+            {t("editor.saveReviewedCopy")}
           </button>
           <button
             className="bar-button ai-bar-button"
@@ -1141,18 +1156,20 @@ export function EditorWorkspace({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void showComposer()}
           >
-            {cards.length ? `Review (${cards.length})` : "AI"}
+            {cards.length
+              ? t("editor.reviewCount", { count: cards.length })
+              : t("editor.ai")}
           </button>
           {undoRevision && (
             <button
               className="bar-button undo-button"
               disabled={locked}
-              title="Undo DocPilot edit"
-              aria-label="Undo DocPilot edit"
+              title={t("editor.undoEdit")}
+              aria-label={t("editor.undoEdit")}
               onClick={() => void undo()}
             >
               <span aria-hidden="true">↶</span>
-              <span className="wide-label">Undo DocPilot edit</span>
+              <span className="wide-label">{t("editor.undoEdit")}</span>
             </button>
           )}
           {api.demo && (
@@ -1164,25 +1181,23 @@ export function EditorWorkspace({
                   toggleMenu("demo");
                 }}
               >
-                Demo
+                {t("editor.demo")}
               </button>
               {menu === "demo" && (
                 <div
                   className="demo-disclosure"
                   role="dialog"
-                  aria-label="Browser demo"
+                  aria-label={t("editor.demoAria")}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setMenu(undefined);
                   }}
                 >
-                  Synthetic documents and simulated AI. Native file validation,
-                  CLI execution and disk recovery are available only in the
-                  desktop app.
+                  {t("editor.demoText")}
                   <button
                     className="text-button"
                     onClick={() => setMenu(undefined)}
                   >
-                    Close
+                    {t("editor.close")}
                   </button>
                 </div>
               )}
@@ -1190,12 +1205,12 @@ export function EditorWorkspace({
           )}
           <button
             className="bar-button settings-button"
-            title="Settings"
-            aria-label="Settings"
+            title={t("app.settings")}
+            aria-label={t("app.settings")}
             onClick={onSettings}
           >
             <span aria-hidden="true">⚙</span>
-            <span className="wide-label">Settings</span>
+            <span className="wide-label">{t("app.settings")}</span>
           </button>
         </div>
       </header>
@@ -1210,29 +1225,24 @@ export function EditorWorkspace({
           <div role="status" className="workspace-notice">
             {completionNotice}
             <button className="text-button" onClick={() => void showComposer()}>
-              AI options
+              {t("editor.aiOptions")}
             </button>
           </div>
         )}
       </div>
       {blocked && (
         <div role="alert" className="blocking-alert feedback error">
-          An AI edit could not be safely restored. Saving is blocked. Resume the
-          last verified checkpoint to recover.
+          {t("editor.blockedAlert")}
           <button
             className="secondary"
             onClick={() => {
-              if (
-                window.confirm(
-                  "Discard edits and resume the last verified checkpoint?",
-                )
-              ) {
+              if (window.confirm(t("editor.blockedConfirm"))) {
                 unsavedRef.current = false;
                 void open(opened!.session.id);
               }
             }}
           >
-            Resume verified checkpoint
+            {t("editor.resumeVerified")}
           </button>
         </div>
       )}
@@ -1245,25 +1255,21 @@ export function EditorWorkspace({
               <span />
               <span />
             </div>
-            <h1>A clear page for your next document</h1>
+            <h1>{t("editor.landingTitle")}</h1>
             <p>
-              Open a .docx file to edit, refine and review.
+              {t("editor.landingLine1")}
               <br />
-              Your original file stays untouched.
+              {t("editor.landingLine2")}
             </p>
             <button disabled={locked} onClick={() => void open()}>
-              Open .docx
+              {t("editor.openDocx")}
             </button>
             {!skill.active && (
               <button className="text-button" onClick={onSetup}>
-                Set up writing skill
+                {t("editor.setupSkill")}
               </button>
             )}
-            {api.demo && (
-              <small>
-                Browser demo opens the synthetic human-review fixture.
-              </small>
-            )}
+            {api.demo && <small>{t("editor.demoFixtureHint")}</small>}
           </div>
           <div className="landing-drafts">
             <RecoveryBanner
@@ -1273,10 +1279,10 @@ export function EditorWorkspace({
             />
             {!draftSessions.length && (
               <div className="empty-drafts">
-                <h2>Saved drafts</h2>
-                <p>Your saved working checkpoints will appear here.</p>
-                <h2>Draft recovery</h2>
-                <p>No drafts need attention.</p>
+                <h2>{t("recovery.savedDrafts")}</h2>
+                <p>{t("editor.emptyDraftsDesc")}</p>
+                <h2>{t("recovery.draftRecovery")}</h2>
+                <p>{t("editor.noDraftsAttention")}</p>
               </div>
             )}
           </div>
@@ -1284,7 +1290,7 @@ export function EditorWorkspace({
       ) : (
         <section
           ref={scrollportRef}
-          aria-label="Document editor"
+          aria-label={t("editor.editorAria")}
           className="production-editor"
           inert={locked}
           onBlurCapture={() => {
@@ -1407,7 +1413,7 @@ export function EditorWorkspace({
                   setUndoRevision(undefined);
                   setPassive(false);
                   setContext(undefined);
-                  task.setNotice("Document changed. Preview again.");
+                  task.setNotice(t("editor.docChanged"));
                   if (!savingRef.current && !popupOpen.current)
                     completion.current?.input();
                 }
@@ -1424,9 +1430,9 @@ export function EditorWorkspace({
           style={{ position: "fixed", ...pillPosition }}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void showComposer()}
-          aria-label="AI for selected text"
+          aria-label={t("editor.aiForSelectionAria")}
         >
-          ✦ AI
+          ✦ {t("editor.ai")}
         </button>
       )}
       {visible && popup && (
@@ -1436,10 +1442,10 @@ export function EditorWorkspace({
           aria-modal="false"
           aria-label={
             review
-              ? "Review AI changes"
+              ? t("editor.reviewDialogAria")
               : answer
-                ? "AI response"
-                : "Inline AI composer"
+                ? t("editor.answerDialogAria")
+                : t("editor.composerDialogAria")
           }
           className={`inline-popover ${review || answer ? "review-popover" : ""} ${position.docked ? "docked" : ""}`}
           style={{
@@ -1462,14 +1468,17 @@ export function EditorWorkspace({
           <header className="popover-header">
             <strong>
               {review
-                ? `Change ${Math.min(activeCard + 1, cards.length)} of ${cards.length}`
+                ? t("editor.changeOf", {
+                    current: Math.min(activeCard + 1, cards.length),
+                    total: cards.length,
+                  })
                 : answer
-                  ? "Response"
-                  : "Write with AI"}
+                  ? t("editor.response")
+                  : t("editor.writeWithAi")}
             </strong>
             <button
               className="text-button"
-              aria-label="Collapse AI"
+              aria-label={t("editor.collapseAi")}
               onClick={collapse}
             >
               ×
@@ -1478,12 +1487,9 @@ export function EditorWorkspace({
           <div className="popover-body">
             {!skill.active ? (
               <div>
-                <h3>Your words, your rules</h3>
-                <p>
-                  Approve a writing skill to enable AI. Manual editing and
-                  saving remain available.
-                </p>
-                <button onClick={onSetup}>Set up writing skill</button>
+                <h3>{t("editor.noSkillTitle")}</h3>
+                <p>{t("editor.noSkillDesc")}</p>
+                <button onClick={onSetup}>{t("editor.setupSkill")}</button>
               </div>
             ) : (
               <>
@@ -1492,7 +1498,7 @@ export function EditorWorkspace({
                     <div
                       className="mode-tabs"
                       role="group"
-                      aria-label="AI mode"
+                      aria-label={t("editor.aiModeAria")}
                     >
                       <button
                         className={
@@ -1504,7 +1510,7 @@ export function EditorWorkspace({
                         disabled={task.busy}
                         onClick={() => setMode("edit")}
                       >
-                        Edit
+                        {t("editor.mode.edit")}
                       </button>
                       <button
                         className={
@@ -1516,7 +1522,7 @@ export function EditorWorkspace({
                         disabled={task.busy}
                         onClick={() => setMode("chat")}
                       >
-                        Ask
+                        {t("editor.mode.ask")}
                       </button>
                     </div>
                     <div className="intent-shortcuts">
@@ -1527,12 +1533,10 @@ export function EditorWorkspace({
                           disabled={task.busy}
                           onClick={() => {
                             setMode("formatting");
-                            setPrompt(
-                              "Format headings and lists consistently using the approved skill.",
-                            );
+                            setPrompt(t("editor.formatPrompt"));
                           }}
                         >
-                          Format headings &amp; lists
+                          {t("editor.formatHeadingsLists")}
                         </button>
                       ) : (
                         <>
@@ -1542,23 +1546,23 @@ export function EditorWorkspace({
                             disabled={task.busy}
                             onClick={() => setMode("research")}
                           >
-                            Research with references
+                            {t("editor.researchWithRefs")}
                           </button>
                           {!references.root && (
                             <button
                               className="text-button"
                               onClick={reviewSharing}
                             >
-                              Choose a reference folder
+                              {t("editor.chooseRefFolder")}
                             </button>
                           )}
                         </>
                       )}
                     </div>
                     <label className="scope-options">
-                      Text to send
+                      {t("editor.textToSend")}
                       <select
-                        aria-label="Text to send"
+                        aria-label={t("editor.textToSend")}
                         disabled={task.busy}
                         value={scope ? "document" : "selection"}
                         onChange={(e) =>
@@ -1567,30 +1571,34 @@ export function EditorWorkspace({
                       >
                         <option value="selection">
                           {context?.collapsed
-                            ? "This paragraph"
+                            ? t("editor.scope.thisParagraph")
                             : context
-                              ? `Selected paragraphs (${context.ids.length})`
-                              : "Choose body text"}
+                              ? t("editor.scope.selectedParagraphs", {
+                                  count: context.ids.length,
+                                })
+                              : t("editor.scope.chooseBody")}
                         </option>
-                        <option value="document">Document (bounded)</option>
+                        <option value="document">
+                          {t("editor.scope.document")}
+                        </option>
                       </select>
                     </label>
                     {context?.excerpt && !scope && (
                       <p className="selection-excerpt">
-                        Selected excerpt: “{context.excerpt}”
-                        <small>
-                          Edit previews include the full affected paragraphs.
-                        </small>
+                        {t("editor.selectedExcerpt", {
+                          excerpt: context.excerpt,
+                        })}
+                        <small>{t("editor.selectedExcerptHint")}</small>
                       </p>
                     )}
                     <label>
-                      Instruction
+                      {t("editor.instruction")}
                       <textarea
                         ref={promptRef}
-                        aria-label="AI instruction"
+                        aria-label={t("editor.instructionAria")}
                         value={prompt}
                         onChange={(e) => setPrompt(e.target.value)}
-                        placeholder="Describe the change or ask a question…"
+                        placeholder={t("editor.instructionPlaceholder")}
                         rows={3}
                         disabled={task.busy || locked}
                       />
@@ -1603,7 +1611,7 @@ export function EditorWorkspace({
                           disabled={locked}
                           onChange={(e) => setTracked(e.target.checked)}
                         />
-                        Track AI Changes
+                        {t("editor.trackChanges")}
                       </label>
                     )}
                     {context && (
@@ -1623,52 +1631,52 @@ export function EditorWorkspace({
                             })
                             .then((result) => {
                               if (!result.success)
-                                task.setNotice(
-                                  "Paragraph could not be revealed. Choose a fresh body selection.",
-                                );
+                                task.setNotice(t("editor.paragraphRevealError"));
                             })
                             .catch((e) => task.setNotice(message(e)));
                         }}
                       >
-                        Show paragraph
+                        {t("editor.showParagraph")}
                       </button>
                     )}
                     <p className="privacy-note">
-                      {scopeLabel} → {providerNames[provider]} · Active skill{" "}
-                      {skillHash.slice(0, 12)}.
+                      {scopeLabel} → {providerNames[provider]} ·{" "}
+                      {t("editor.privacyActiveSkill", {
+                        hash: skillHash.slice(0, 12),
+                      })}
                       {references.root
-                        ? " Indexed reference excerpts may also be sent after approval."
-                        : " No reference excerpts."}
+                        ? t("editor.privacyWithRefs")
+                        : t("editor.privacyNoRefs")}
                     </p>
                     {!connectionReady && (
                       <div className="feedback warning">
-                        Test the {providerNames[provider]} connection before
-                        sending document text.
+                        {t("editor.warnTestConnection", {
+                          provider: providerNames[provider],
+                        })}
                         <button className="text-button" onClick={onSettings}>
-                          AI connection settings
+                          {t("editor.aiConnectionSettings")}
                         </button>
                       </div>
                     )}
                     {!consent && (
                       <div className="feedback warning">
-                        Allow reference sharing with {providerNames[provider]}{" "}
-                        to use AI with this folder
+                        {t("editor.warnAllowSharing", {
+                          provider: providerNames[provider],
+                        })}
                         <button className="text-button" onClick={reviewSharing}>
-                          Review sharing
+                          {t("editor.reviewSharing")}
                         </button>
                       </div>
                     )}
                     <details className="completion-options">
-                      <summary>
-                        Continuation &amp; automatic suggestions
-                      </summary>
+                      <summary>{t("editor.continuationTitle")}</summary>
                       <p>
-                        Suggestions send up to 1,500 preceding and 300 following
-                        characters and your approved skill to{" "}
-                        {providerNames[provider]}.{" "}
+                        {t("editor.continuationDesc", {
+                          provider: providerNames[provider],
+                        })}{" "}
                         {references.root
-                          ? "Matching reference sharing consent is required."
-                          : "No reference folder is selected."}
+                          ? t("editor.continuationRefs")
+                          : t("editor.continuationNoRefs")}
                       </p>
                       <button
                         className="secondary small"
@@ -1682,7 +1690,7 @@ export function EditorWorkspace({
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => void manualContinuation()}
                       >
-                        Suggest continuation · Ctrl+Space
+                        {t("editor.suggestContinuation")}
                       </button>
                       {completion.current?.manualOnly && (
                         <button
@@ -1692,7 +1700,7 @@ export function EditorWorkspace({
                             setCompletionNotice("");
                           }}
                         >
-                          Retry automatic suggestions
+                          {t("editor.retryAutomatic")}
                         </button>
                       )}
                       {completionNotice && (
@@ -1703,18 +1711,16 @@ export function EditorWorkspace({
                 )}
                 {(review || answer) && (
                   <div className="instruction-summary">
-                    <strong>Your instruction</strong>
+                    <strong>{t("editor.yourInstruction")}</strong>
                     <p>{prompt}</p>
                     <button
                       className="text-button"
                       onClick={changeInstruction}
                       disabled={locked}
                     >
-                      Change instruction
+                      {t("editor.changeInstruction")}
                     </button>
-                    <small>
-                      Changing the instruction discards this preview.
-                    </small>
+                    <small>{t("editor.changeInstructionHint")}</small>
                     {review && (
                       <label className="check">
                         <input
@@ -1723,7 +1729,7 @@ export function EditorWorkspace({
                           disabled={locked}
                           onChange={(e) => setTracked(e.target.checked)}
                         />
-                        Track AI Changes
+                        {t("editor.trackChanges")}
                       </label>
                     )}
                   </div>
@@ -1736,33 +1742,38 @@ export function EditorWorkspace({
                         : "coverage"
                     }
                   >
-                    {coverage.covered} of {coverage.total} document blocks
-                    inspected.{" "}
+                    {t("editor.blocksInspected", {
+                      covered: coverage.covered,
+                      total: coverage.total,
+                    })}{" "}
                     {coverage.covered < coverage.total
-                      ? "Partial review."
-                      : "Human revisions and unsupported paragraphs are protected."}{" "}
+                      ? t("editor.partialReview")
+                      : t("editor.humanProtected")}{" "}
                     {scopeLabel}
                     {review
-                      ? ` · ${review.snapshot.targets.filter((t) => t.allowed.length).length} eligible targets`
+                      ? ` · ${t("editor.eligibleTargets", { count: review.snapshot.targets.filter((t) => t.allowed.length).length })}`
                       : ""}
                   </p>
                 )}
                 <Feedback error={task.error} />
                 {task.error && (
                   <button className="text-button" onClick={onSettings}>
-                    AI connection settings
+                    {t("editor.aiConnectionSettings")}
                   </button>
                 )}
                 {answer && (
                   <section className="answer">
-                    <h3>Response</h3>
+                    <h3>{t("editor.response")}</h3>
                     <p>{answer.text}</p>
-                    <CopyButton text={answer.text} label="Copy response" />
+                    <CopyButton
+                      text={answer.text}
+                      label={t("editor.copyResponse")}
+                    />
                     <Citations sources={answer.sources} />
                   </section>
                 )}
                 {review && selectedCard && target && (
-                  <section aria-label="Proposed changes">
+                  <section aria-label={t("editor.proposedChangesAria")}>
                     <div className="review-navigation">
                       <button
                         className="secondary small"
@@ -1776,7 +1787,7 @@ export function EditorWorkspace({
                           );
                         }}
                       >
-                        Previous
+                        {t("editor.previous")}
                       </button>
                       <button
                         className="secondary small"
@@ -1790,14 +1801,14 @@ export function EditorWorkspace({
                           );
                         }}
                       >
-                        Next
+                        {t("editor.next")}
                       </button>
                       <button
                         className="text-button"
                         aria-expanded={allChanges}
                         onClick={() => setAllChanges(!allChanges)}
                       >
-                        All changes ({cards.length})
+                        {t("editor.allChanges", { count: cards.length })}
                       </button>
                     </div>
                     {allChanges && (
@@ -1818,8 +1829,12 @@ export function EditorWorkspace({
                                   void showTarget(row);
                                 }}
                               >
-                                Paragraph {row.ordinal + 1} ·{" "}
-                                {row.text.slice(0, 72) || "Empty paragraph"}
+                                {t("editor.paragraphNum", {
+                                  num: row.ordinal + 1,
+                                })}{" "}
+                                ·{" "}
+                                {row.text.slice(0, 72) ||
+                                  t("editor.emptyParagraph")}
                               </button>
                             </li>
                           );
@@ -1827,19 +1842,25 @@ export function EditorWorkspace({
                       </ol>
                     )}
                     <article className="proposal" key={selectedCard.id}>
-                      <h4>Paragraph {target.ordinal + 1}</h4>
+                      <h4>
+                        {t("editor.paragraphNum", { num: target.ordinal + 1 })}
+                      </h4>
                       <button
                         className="text-button small"
                         onClick={() => void showTarget()}
                       >
-                        Show paragraph
+                        {t("editor.showParagraph")}
                       </button>
                       <div className="before">
-                        <span>Before · {target.style}</span>
-                        <p>{target.text || "(Empty paragraph)"}</p>
+                        <span>
+                          {t("editor.beforeStyle", { style: target.style })}
+                        </span>
+                        <p>
+                          {target.text || t("editor.emptyParagraphParen")}
+                        </p>
                       </div>
                       <div className="after">
-                        <span>Proposed</span>
+                        <span>{t("editor.proposed")}</span>
                         {selectedCard.ops.map((op, i) => (
                           <OperationPreview
                             key={i}
@@ -1864,14 +1885,14 @@ export function EditorWorkspace({
                       disabled={locked}
                       onClick={() => void accept([selectedCard.target])}
                     >
-                      Accept
+                      {t("editor.accept")}
                     </button>
                     <button
                       className="secondary"
                       disabled={locked}
                       onClick={() => reject()}
                     >
-                      Reject
+                      {t("editor.reject")}
                     </button>
                   </div>
                   <div className="actions">
@@ -1880,14 +1901,14 @@ export function EditorWorkspace({
                       disabled={locked}
                       onClick={() => void accept()}
                     >
-                      Accept all ({cards.length})
+                      {t("editor.acceptAll", { count: cards.length })}
                     </button>
                     <button
                       className="text-button small"
                       disabled={locked}
                       onClick={() => reject(true)}
                     >
-                      Reject all ({cards.length})
+                      {t("editor.rejectAll", { count: cards.length })}
                     </button>
                   </div>
                 </>
@@ -1908,25 +1929,23 @@ export function EditorWorkspace({
                       onClick={() => void run()}
                     >
                       {task.busy
-                        ? "Working…"
+                        ? t("wizard.working")
                         : mode === "edit" || mode === "formatting"
-                          ? "Preview changes"
-                          : "Ask"}
+                          ? t("editor.previewChanges")
+                          : t("editor.mode.ask")}
                     </button>
                     {task.busy ? (
                       <button
                         className="secondary"
                         onClick={() => {
                           task.cancel();
-                          task.setNotice(
-                            "Request cancelled. Late results will be ignored.",
-                          );
+                          task.setNotice(t("editor.cancelledNotice"));
                         }}
                       >
-                        Cancel
+                        {t("editor.cancel")}
                       </button>
                     ) : (
-                      <small>Ctrl+Enter to send</small>
+                      <small>{t("editor.ctrlEnterHint")}</small>
                     )}
                   </div>
                 )
@@ -1938,7 +1957,7 @@ export function EditorWorkspace({
       {visible && suggestion && !popup && (
         <div
           role="status"
-          aria-label="Continuation suggestion"
+          aria-label={t("editor.continuationAria")}
           className="suggestion production-suggestion"
           style={{
             position: "fixed",
@@ -1957,14 +1976,14 @@ export function EditorWorkspace({
                   .catch((e) => setError(message(e)))
               }
             >
-              Insert suggestion
+              {t("editor.insertSuggestion")}
             </button>
             <button
               className="secondary"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => completion.current?.invalidate()}
             >
-              Dismiss suggestion
+              {t("editor.dismissSuggestion")}
             </button>
           </div>
         </div>
@@ -1974,10 +1993,11 @@ export function EditorWorkspace({
 }
 
 function Citations({ sources }: { sources: Chunk[] }) {
+  const { t } = usePreferences();
   if (!sources.length) return null;
   return (
     <details className="citations" open>
-      <summary>Sources for this proposal</summary>
+      <summary>{t("editor.sourcesTitle")}</summary>
       {sources.map((source) => (
         <div key={source.id}>
           <strong>
@@ -1990,6 +2010,7 @@ function Citations({ sources }: { sources: Chunk[] }) {
   );
 }
 function OperationPreview({ op, before }: { op: EditOp; before: string }) {
+  const { t } = usePreferences();
   switch (op.op) {
     case "replaceText":
       return <p>{op.text}</p>;
@@ -1997,14 +2018,14 @@ function OperationPreview({ op, before }: { op: EditOp; before: string }) {
       return (
         <div>
           <p>{before}</p>
-          <p>New paragraph · {op.style}</p>
+          <p>{t("editor.newParagraph", { style: op.style })}</p>
           <p>{op.text}</p>
         </div>
       );
     case "setParagraphStyle":
       return (
         <div>
-          <p>Paragraph style: {op.style}</p>
+          <p>{t("editor.paragraphStyle", { style: op.style })}</p>
           <h3>{before}</h3>
         </div>
       );

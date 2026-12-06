@@ -11,6 +11,7 @@ import {
   type SkillState,
 } from "../api";
 import { sha256, skillLanguageOptions, starterSkill } from "../api/skill";
+import { usePreferences, type TranslationKey } from "../preferences";
 import { ProviderPanel, ProviderSelect } from "./ProviderPanel";
 import {
   Feedback,
@@ -37,6 +38,7 @@ export function SkillWizard(
     checkingProviders?: Provider[];
   },
 ) {
+  const { t } = usePreferences();
   const [step, setStep] = useState(0),
     [language, setLanguage] = useState<string>(skillLanguageOptions[0]),
     [notes, setNotes] = useState("");
@@ -66,7 +68,18 @@ export function SkillWizard(
   const connected = props.statuses.some(
     (s) => s.provider === props.provider && s.healthState === "ready",
   );
-  const steps = ["Connect AI", "Reference folder & style", "Review & approve"];
+  const steps = [
+    t("wizard.step.connect"),
+    t("wizard.step.references"),
+    t("wizard.step.review"),
+  ];
+  const optionLabel = (option: (typeof skillLanguageOptions)[number]) => {
+    const key: TranslationKey =
+      option === "Match reference documents"
+        ? "wizard.langOption.match"
+        : (`wizard.langOption.${option}` as TranslationKey);
+    return t(key);
+  };
   function goToStep(next: number) {
     if (next === 2 && !content.trim()) {
       setContent(starterSkill(language, notes));
@@ -76,16 +89,16 @@ export function SkillWizard(
   return (
     <div className="page wizard">
       <SectionHeading
-        title="Create your writing and formatting skill"
-        description="Give DocPilot reusable guidance for your company's documents. You review every rule before AI uses it."
+        title={t("wizard.title")}
+        description={t("wizard.description")}
       >
         <button className="secondary" onClick={props.onSkip}>
-          Open a document without AI
+          {t("wizard.openWithoutAi")}
         </button>
       </SectionHeading>
-      <ol className="wizard-steps" aria-label="Skill setup steps">
+      <ol className="wizard-steps" aria-label={t("wizard.stepsAria")}>
         {steps.map((label, i) => (
-          <li key={label}>
+          <li key={i}>
             <button
               type="button"
               className="wizard-step-button"
@@ -102,18 +115,13 @@ export function SkillWizard(
       <div className="wizard-sheet">
         {step === 0 && (
           <>
-            <h2>Connect an AI tool</h2>
+            <h2>{t("wizard.connectHeading")}</h2>
             <p>
-              After approval, automatic suggestions send up to 1,500 preceding
-              and 300 following characters and your writing skill to{" "}
-              {providerNames[props.provider]} when you pause typing. Manual
-              continuation uses the same context. Review the named provider and
-              reference sharing in Settings.
+              {t("wizard.connectBody1", {
+                provider: providerNames[props.provider],
+              })}
             </p>
-            <p>
-              Use an existing account. Signing in and testing a connection are
-              separate steps.
-            </p>
+            <p>{t("wizard.connectBody2")}</p>
             <ProviderPanel
               statuses={props.statuses}
               onStatus={props.onStatus}
@@ -121,22 +129,17 @@ export function SkillWizard(
               compact
             />
             <div className="wizard-footer">
-              <p className="muted">
-                Prefer to write your own rules? You can continue without a
-                connection.
-              </p>
-              <button onClick={() => setStep(1)}>Continue to references</button>
+              <p className="muted">{t("wizard.connectManualHint")}</p>
+              <button onClick={() => setStep(1)}>
+                {t("wizard.continueToRefs")}
+              </button>
             </div>
           </>
         )}
         {step === 1 && (
           <>
-            <h2>Choose references and generate your skill</h2>
-            <p>
-              Use a small folder of representative documents so DocPilot learns
-              your tone, structure and terminology directly from them. Empty
-              folders and manual rules are also supported.
-            </p>
+            <h2>{t("wizard.refsHeading")}</h2>
+            <p>{t("wizard.refsDesc")}</p>
             <div className="preferences">
               <ProviderSelect
                 provider={props.provider}
@@ -144,16 +147,16 @@ export function SkillWizard(
                 disabled={task.busy}
               />
               <label>
-                Language
+                {t("wizard.docLanguage")}
                 <select
-                  aria-label="Language"
+                  aria-label={t("wizard.docLanguage")}
                   value={language}
                   disabled={task.busy}
                   onChange={(e) => setLanguage(e.target.value)}
                 >
                   {skillLanguageOptions.map((option) => (
                     <option key={option} value={option}>
-                      {option}
+                      {optionLabel(option)}
                     </option>
                   ))}
                 </select>
@@ -166,32 +169,21 @@ export function SkillWizard(
               disabled={task.busy}
             />
             <label className="notes-field">
-              Extra notes (optional)
+              {t("wizard.extraNotes")}
               <textarea
                 rows={2}
                 value={notes}
                 disabled={task.busy}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional: add rules or context not obvious from your reference documents."
+                placeholder={t("wizard.extraNotesPlaceholder")}
               />
             </label>
-            <p className="muted">
-              Generation sends your language choice, optional notes and any
-              consented reference excerpts to the selected provider. Tone,
-              audience, structure and formatting are inferred from your
-              reference documents, with at least 12 generalized examples.
-            </p>
+            <p className="muted">{t("wizard.generationNote")}</p>
             {!connected && (
-              <p className="feedback warning">
-                Test your selected AI connection first, or write the skill
-                manually.
-              </p>
+              <p className="feedback warning">{t("wizard.warnNotConnected")}</p>
             )}
             {!consent && (
-              <p className="feedback warning">
-                Approve sharing with the selected provider above before
-                generating a skill draft.
-              </p>
+              <p className="feedback warning">{t("wizard.warnNoConsent")}</p>
             )}
             <Feedback error={task.error} />
             {task.busy && (
@@ -204,7 +196,9 @@ export function SkillWizard(
                   <span className="progress-dot" aria-hidden="true" />
                   <strong>
                     {progress.at(-1)?.detail ??
-                      `Starting ${providerNames[props.provider]}…`}
+                      t("wizard.startingProvider", {
+                        provider: providerNames[props.provider],
+                      })}
                   </strong>
                   <span className="muted generation-elapsed">
                     {formatElapsed(elapsed)}
@@ -214,7 +208,7 @@ export function SkillWizard(
                     className="secondary small"
                     onClick={task.cancel}
                   >
-                    Cancel generation
+                    {t("wizard.cancelGeneration")}
                   </button>
                 </div>
                 {progress.length > 0 && (
@@ -226,9 +220,7 @@ export function SkillWizard(
                           key={`${i}-${item.stage}`}
                           className={active ? "active" : "done"}
                         >
-                          <span aria-hidden="true">
-                            {active ? "•" : "✓"}
-                          </span>
+                          <span aria-hidden="true">{active ? "•" : "✓"}</span>
                           <span>{item.detail}</span>
                         </li>
                       );
@@ -243,7 +235,7 @@ export function SkillWizard(
                 onClick={() => setStep(0)}
                 disabled={task.busy}
               >
-                Back
+                {t("wizard.back")}
               </button>
               <div className="actions">
                 <button
@@ -255,7 +247,7 @@ export function SkillWizard(
                     setStep(2);
                   }}
                 >
-                  Write Manually
+                  {t("wizard.writeManually")}
                 </button>
                 <button
                   disabled={task.busy || !connected || !consent}
@@ -264,7 +256,9 @@ export function SkillWizard(
                       setProgress([
                         {
                           stage: "starting",
-                          detail: `Starting ${providerNames[props.provider]}…`,
+                          detail: t("wizard.startingProvider", {
+                            provider: providerNames[props.provider],
+                          }),
                         },
                       ]);
                       const trimmedNotes = notes.trim();
@@ -303,9 +297,7 @@ export function SkillWizard(
                       );
                       const output = response.output as { content: string };
                       if (typeof output.content !== "string")
-                        throw new Error(
-                          "The provider did not return a skill draft.",
-                        );
+                        throw new Error(t("wizard.noDraftError"));
                       if (valid()) {
                         setContent(output.content);
                         setWarnings(response.warnings);
@@ -314,7 +306,9 @@ export function SkillWizard(
                     })
                   }
                 >
-                  {task.busy ? "Generating…" : "Generate Skill Draft"}
+                  {task.busy
+                    ? t("wizard.generating")
+                    : t("wizard.generateDraft")}
                 </button>
               </div>
             </div>
@@ -322,22 +316,19 @@ export function SkillWizard(
         )}
         {step === 2 && (
           <>
-            <h2>Review and approve your skill</h2>
-            <p>
-              Remove names, identifiers and copied passages. Your approved skill
-              is included in every writing request.
-            </p>
+            <h2>{t("wizard.reviewHeading")}</h2>
+            <p>{t("wizard.reviewDesc")}</p>
             <SkillReview
               {...props}
               content={content}
               onContent={setContent}
               warnings={warnings}
               onRegenerate={() => setStep(1)}
-              approveLabel="Approve & Activate Skill"
+              approveLabel={t("wizard.approveActivate")}
             />
             <div className="wizard-footer">
               <button className="secondary" onClick={() => setStep(1)}>
-                Back to references
+                {t("wizard.backToRefs")}
               </button>
             </div>
           </>
@@ -355,9 +346,8 @@ export function SkillReview(
     approveLabel: string;
   },
 ) {
-  const [scratch, setScratch] = useState(
-      "The result was checked by the reviewer before release.",
-    ),
+  const { t } = usePreferences();
+  const [scratch, setScratch] = useState(() => t("wizard.scratchDefault")),
     [result, setResult] = useState("");
   const task = useTask([
     props.provider,
@@ -429,13 +419,10 @@ export function SkillReview(
         </div>
       )}
       <details className="scratch" open>
-        <summary>Test on a scratch paragraph</summary>
-        <p className="muted">
-          This sends the draft skill and this paragraph to your selected
-          provider. It never changes your document.
-        </p>
+        <summary>{t("wizard.scratchTitle")}</summary>
+        <p className="muted">{t("wizard.scratchDesc")}</p>
         <label>
-          Scratch paragraph
+          {t("wizard.scratchLabel")}
           <textarea
             value={scratch}
             onChange={(e) => setScratch(e.target.value)}
@@ -477,26 +464,22 @@ export function SkillReview(
             })
           }
         >
-          Test on a scratch paragraph
+          {t("wizard.scratchTitle")}
         </button>
         {result && <blockquote role="status">{result}</blockquote>}
         {!consent && (
-          <p className="feedback warning">
-            Approve reference sharing with this provider before testing.
-          </p>
+          <p className="feedback warning">{t("wizard.scratchNoConsent")}</p>
         )}
       </details>
       <Feedback error={task.error} notice={task.notice} />
       <div className="actions approval">
-        <p className="muted">
-          Activating confirms that you reviewed and approve these rules.
-        </p>
+        <p className="muted">{t("wizard.approvalNote")}</p>
         <button
           className="secondary"
           disabled={task.busy}
           onClick={props.onRegenerate}
         >
-          Regenerate
+          {t("wizard.regenerate")}
         </button>
         <button
           disabled={
@@ -513,16 +496,16 @@ export function SkillReview(
                 approved: true,
               });
               await props.onActivate(approved);
-              if (valid()) task.setNotice("Writing skill activated.");
+              if (valid()) task.setNotice(t("wizard.activatedNotice"));
             })
           }
         >
-          {task.busy ? "Working…" : props.approveLabel}
+          {task.busy ? t("wizard.working") : props.approveLabel}
         </button>
       </div>
       {task.busy && operation === "scratch" && (
         <button className="secondary small" onClick={task.cancel}>
-          Cancel request
+          {t("wizard.cancelRequest")}
         </button>
       )}
     </>

@@ -1,0 +1,805 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+
+export type ThemeMode = "light" | "dark" | "system";
+export type Locale = "en" | "de";
+
+const STORAGE_KEY = "docpilot-ui-prefs-v1";
+
+const en = {
+  // App shell & Settings
+  "app.skipToContent": "Skip to content",
+  "app.loadError": "Could not load DocPilot.",
+  "app.retry": "Retry",
+  "app.opening": "Opening DocPilot…",
+  "app.backToDocument": "← Back to document",
+  "app.settings": "Settings",
+  "app.setup": "Setup",
+  "app.dismissNotice": "Dismiss notification",
+  "app.tab.providers": "AI provider",
+  "app.tab.skill": "Writing skill",
+  "app.tab.references": "Reference sharing",
+  "app.defaultProvider": "Default AI provider",
+  "app.appearance": "Appearance",
+  "app.theme.light": "Light",
+  "app.theme.dark": "Dark",
+  "app.theme.system": "System",
+  "app.language": "App language",
+  "app.lang.en": "English",
+  "app.lang.de": "Deutsch",
+  "app.autoDisclosure":
+    "Automatic suggestions send up to 1,500 preceding and 300 following characters at an ordinary body caret, plus your approved writing skill, to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
+  "app.createSkillHeading": "Create a writing skill",
+  "app.createSkillDesc":
+    "Approve writing and formatting guidance to enable AI.",
+  "app.createSkillButton": "Create writing skill",
+  "app.referenceSharing": "Reference sharing",
+  "app.providerSaveError": "Could not save default provider. {error}",
+  "app.skillActivatedNotice": "Writing skill activated · {hash}",
+
+  // ProviderPanel
+  "providers.sectionAria": "AI connections",
+  "providers.title": "AI connections",
+  "providers.description":
+    "Install a command-line AI tool, sign in, then check all connections at once. Your company may manage installation for you.",
+  "providers.check": "Check connections",
+  "providers.checking": "Checking connections…",
+  "providers.version": "Version {version}",
+  "providers.notInstalled": "Not installed",
+  "providers.signIn": "Sign-in",
+  "providers.service": "Service",
+  "providers.checkingShort": "checking…",
+  "providers.checkingDetail": "Checking connection…",
+  "providers.readyDetail": "Connection ready.",
+  "providers.untestedDetail":
+    "Sign in, then click Check connections to qualify this CLI before sending company data.",
+  "providers.lastChecked": "Last checked:",
+  "providers.never": "Never",
+  "providers.copyAuth": "Copy auth command",
+  "providers.openTerminal": "Open Terminal",
+  "providers.demoTerminalNotice":
+    "Demo: no terminal was opened. Use this command in the desktop app.",
+  "providers.terminalNotice":
+    "Sign in in the terminal, then click Check connections.",
+  "providers.updateCli": "Update CLI",
+  "providers.updating": "Updating…",
+  "providers.updateFinished":
+    "Update finished. Click Check connections to verify the updated CLI.",
+  "providers.installCli": "Install CLI",
+  "providers.manualInstall": "Manual install or update route",
+  "providers.windowsInstallNote":
+    "Windows installation. On managed computers, ask IT to approve the route.",
+  "providers.installRoute": "Install route",
+  "providers.installRouteAria": "{provider} install route",
+  "providers.route.native": "Native installer",
+  "providers.route.script": "Verified script",
+  "providers.route.npm": "Managed Node / npm",
+  "providers.digestLabel": "IT-approved SHA-256 digest",
+  "providers.digestPlaceholder": "Paste the approved digest",
+  "providers.digestHelp":
+    "The script will run only when its digest matches. No execution-policy changes.",
+  "providers.installFinished":
+    "Installation finished. Sign in, then click Check connections to qualify this CLI before sending company data.",
+  "providers.cancelNotice":
+    "Cancellation requested. Refresh status before trying again.",
+  "providers.cancelInstall": "Cancel installation",
+  "providers.cancelAction": "Cancel connection action",
+  "providers.selectLabel": "AI provider",
+  "providers.selectAria": "Active AI provider",
+  "providers.auth.unknown": "unknown",
+  "providers.auth.signed_out": "signed out",
+  "providers.auth.signed_in": "signed in",
+  "providers.health.untested": "untested",
+  "providers.health.ready": "ready",
+  "providers.health.offline": "offline",
+  "providers.health.quota": "quota",
+  "providers.health.policy_blocked": "policy blocked",
+  "providers.health.incompatible": "incompatible",
+
+  // Shared controls
+  "shared.copyCommand": "Copy command",
+  "shared.copying": "Copying…",
+  "shared.copied": "Copied",
+  "shared.copyUnavailable":
+    "Copy is unavailable. Select the text and copy it manually.",
+  "shared.budget": "{kb} / 12 KiB recommended",
+  "shared.skillSize": "Skill size",
+  "shared.reviewBeforeApproval": "Review before approval",
+  "shared.skillContentAria": "Writing skill content",
+  "shared.preview": "Preview",
+  "shared.skillPreviewAria": "Skill preview",
+  "shared.refIntro":
+    "Choose a folder of sample documents to guide your skill. This is optional. Your files stay read-only.",
+  "shared.selectRefDir": "Select Reference Directory",
+  "shared.scanning": "Scanning…",
+  "shared.clearFolder": "Clear folder",
+  "shared.scanSummary": "{files} files scanned · {chunks} chunks indexed",
+  "shared.indexedFiles": "Indexed files",
+  "shared.skippedFiles": "{count} files skipped",
+  "shared.scanTruncated":
+    "The scan reached its limit. Only the files reported above are indexed.",
+  "shared.consentPrefix": "I allow ",
+  "shared.consentSuffix":
+    " to receive approved excerpts from this reference folder for skill generation, scratch tests and document requests. Reference text is untrusted source material.",
+
+  // SkillWizard & SkillManager
+  "wizard.title": "Create your writing and formatting skill",
+  "wizard.description":
+    "Give DocPilot reusable guidance for your company's documents. You review every rule before AI uses it.",
+  "wizard.openWithoutAi": "Open a document without AI",
+  "wizard.stepsAria": "Skill setup steps",
+  "wizard.step.connect": "Connect AI",
+  "wizard.step.references": "Reference folder & style",
+  "wizard.step.review": "Review & approve",
+  "wizard.connectHeading": "Connect an AI tool",
+  "wizard.connectBody1":
+    "After approval, automatic suggestions send up to 1,500 preceding and 300 following characters and your writing skill to {provider} when you pause typing. Manual continuation uses the same context. Review the named provider and reference sharing in Settings.",
+  "wizard.connectBody2":
+    "Use an existing account. Signing in and testing a connection are separate steps.",
+  "wizard.connectManualHint":
+    "Prefer to write your own rules? You can continue without a connection.",
+  "wizard.continueToRefs": "Continue to references",
+  "wizard.refsHeading": "Choose references and generate your skill",
+  "wizard.refsDesc":
+    "Use a small folder of representative documents so DocPilot learns your tone, structure and terminology directly from them. Empty folders and manual rules are also supported.",
+  "wizard.docLanguage": "Language",
+  "wizard.langOption.match": "Match reference documents",
+  "wizard.langOption.German": "German",
+  "wizard.langOption.English": "English",
+  "wizard.langOption.French": "French",
+  "wizard.langOption.Italian": "Italian",
+  "wizard.extraNotes": "Extra notes (optional)",
+  "wizard.extraNotesPlaceholder":
+    "Optional: add rules or context not obvious from your reference documents.",
+  "wizard.generationNote":
+    "Generation sends your language choice, optional notes and any consented reference excerpts to the selected provider. Tone, audience, structure and formatting are inferred from your reference documents, with at least 12 generalized examples.",
+  "wizard.warnNotConnected":
+    "Test your selected AI connection first, or write the skill manually.",
+  "wizard.warnNoConsent":
+    "Approve sharing with the selected provider above before generating a skill draft.",
+  "wizard.startingProvider": "Starting {provider}…",
+  "wizard.cancelGeneration": "Cancel generation",
+  "wizard.back": "Back",
+  "wizard.writeManually": "Write Manually",
+  "wizard.generating": "Generating…",
+  "wizard.generateDraft": "Generate Skill Draft",
+  "wizard.noDraftError": "The provider did not return a skill draft.",
+  "wizard.reviewHeading": "Review and approve your skill",
+  "wizard.reviewDesc":
+    "Remove names, identifiers and copied passages. Your approved skill is included in every writing request.",
+  "wizard.approveActivate": "Approve & Activate Skill",
+  "wizard.backToRefs": "Back to references",
+  "wizard.scratchTitle": "Test on a scratch paragraph",
+  "wizard.scratchDesc":
+    "This sends the draft skill and this paragraph to your selected provider. It never changes your document.",
+  "wizard.scratchLabel": "Scratch paragraph",
+  "wizard.scratchDefault":
+    "The result was checked by the reviewer before release.",
+  "wizard.scratchNoConsent":
+    "Approve reference sharing with this provider before testing.",
+  "wizard.approvalNote":
+    "Activating confirms that you reviewed and approve these rules.",
+  "wizard.regenerate": "Regenerate",
+  "wizard.working": "Working…",
+  "wizard.cancelRequest": "Cancel request",
+  "wizard.activatedNotice": "Writing skill activated.",
+
+  "skillManager.title": "Writing skill",
+  "skillManager.description":
+    "One approved set of writing and formatting rules, used for every AI action.",
+  "skillManager.activeHash": "Active SHA-256",
+  "skillManager.activeHashAria": "Active skill hash",
+  "skillManager.noApprovedSkill": "No approved skill",
+  "skillManager.rollback": "Rollback to previous approved version",
+  "skillManager.rollbackConfirm":
+    "Discard the unsaved skill edits and restore the previous approved version?",
+  "skillManager.rollbackNotice": "Previous approved skill restored.",
+  "skillManager.saveActivate": "Save & Activate",
+  "skillManager.regenerateConfirm":
+    "Discard unsaved skill edits and start a new skill draft?",
+
+  // RecoveryBanner
+  "recovery.savedDrafts": "Saved drafts",
+  "recovery.savedDraftsDesc":
+    "Resume a verified working checkpoint. Edits after that checkpoint are not saved.",
+  "recovery.savedCheckpoint": "saved checkpoint",
+  "recovery.resumeDraft": "Resume Draft",
+  "recovery.draftRecovery": "Draft recovery",
+  "recovery.originalsUntouched": "Your original files are untouched.",
+  "recovery.reopenHint": "Use Open .docx to reopen the untouched original.",
+  "recovery.pending":
+    "publication pending: {destination}. Resume the verified checkpoint before publishing again.",
+  "recovery.conflict": "destination conflict",
+
+  // EditorWorkspace
+  "editor.file": "File",
+  "editor.fileMenuAria": "File menu",
+  "editor.recoveryCount": "Recovery ({count})",
+  "editor.draftsCount": "Drafts ({count})",
+  "editor.openDocx": "Open .docx",
+  "editor.saveWorkingCheckpoint": "Save working checkpoint",
+  "editor.undoEdit": "Undo DocPilot edit",
+  "editor.noSavedDrafts": "No saved drafts yet.",
+  "editor.yourDocument": "Your document",
+  "editor.workingCopy": "Working copy",
+  "editor.changesSinceCheckpoint": "Changes since checkpoint",
+  "editor.documentStatusAria": "Document status",
+  "editor.saveCheckpoint": "Save checkpoint",
+  "editor.saveReviewedCopy": "Save Reviewed Copy",
+  "editor.reviewCount": "Review ({count})",
+  "editor.ai": "AI",
+  "editor.demo": "Demo",
+  "editor.demoAria": "Browser demo",
+  "editor.demoText":
+    "Synthetic documents and simulated AI. Native file validation, CLI execution and disk recovery are available only in the desktop app.",
+  "editor.close": "Close",
+  "editor.aiOptions": "AI options",
+  "editor.blockedAlert":
+    "An AI edit could not be safely restored. Saving is blocked. Resume the last verified checkpoint to recover.",
+  "editor.blockedConfirm":
+    "Discard edits and resume the last verified checkpoint?",
+  "editor.resumeVerified": "Resume verified checkpoint",
+  "editor.landingTitle": "A clear page for your next document",
+  "editor.landingLine1": "Open a .docx file to edit, refine and review.",
+  "editor.landingLine2": "Your original file stays untouched.",
+  "editor.setupSkill": "Set up writing skill",
+  "editor.demoFixtureHint":
+    "Browser demo opens the synthetic human-review fixture.",
+  "editor.emptyDraftsDesc": "Your saved working checkpoints will appear here.",
+  "editor.noDraftsAttention": "No drafts need attention.",
+  "editor.editorAria": "Document editor",
+  "editor.aiForSelectionAria": "AI for selected text",
+  "editor.reviewDialogAria": "Review AI changes",
+  "editor.answerDialogAria": "AI response",
+  "editor.composerDialogAria": "Inline AI composer",
+  "editor.changeOf": "Change {current} of {total}",
+  "editor.response": "Response",
+  "editor.writeWithAi": "Write with AI",
+  "editor.collapseAi": "Collapse AI",
+  "editor.noSkillTitle": "Your words, your rules",
+  "editor.noSkillDesc":
+    "Approve a writing skill to enable AI. Manual editing and saving remain available.",
+  "editor.aiModeAria": "AI mode",
+  "editor.mode.edit": "Edit",
+  "editor.mode.ask": "Ask",
+  "editor.formatHeadingsLists": "Format headings & lists",
+  "editor.formatPrompt":
+    "Format headings and lists consistently using the approved skill.",
+  "editor.researchWithRefs": "Research with references",
+  "editor.chooseRefFolder": "Choose a reference folder",
+  "editor.textToSend": "Text to send",
+  "editor.scope.thisParagraph": "This paragraph",
+  "editor.scope.selectedParagraphs": "Selected paragraphs ({count})",
+  "editor.scope.chooseBody": "Choose body text",
+  "editor.scope.document": "Document (bounded)",
+  "editor.selectedExcerpt": "Selected excerpt: “{excerpt}”",
+  "editor.selectedExcerptHint":
+    "Edit previews include the full affected paragraphs.",
+  "editor.instruction": "Instruction",
+  "editor.instructionAria": "AI instruction",
+  "editor.instructionPlaceholder": "Describe the change or ask a question…",
+  "editor.trackChanges": "Track AI Changes",
+  "editor.showParagraph": "Show paragraph",
+  "editor.paragraphRevealError":
+    "Paragraph could not be revealed. Choose a fresh body selection.",
+  "editor.privacyActiveSkill": "Active skill {hash}.",
+  "editor.privacyWithRefs":
+    " Indexed reference excerpts may also be sent after approval.",
+  "editor.privacyNoRefs": " No reference excerpts.",
+  "editor.warnTestConnection":
+    "Test the {provider} connection before sending document text.",
+  "editor.aiConnectionSettings": "AI connection settings",
+  "editor.warnAllowSharing":
+    "Allow reference sharing with {provider} to use AI with this folder",
+  "editor.reviewSharing": "Review sharing",
+  "editor.continuationTitle": "Continuation & automatic suggestions",
+  "editor.continuationDesc":
+    "Suggestions send up to 1,500 preceding and 300 following characters and your approved skill to {provider}.",
+  "editor.continuationRefs": "Matching reference sharing consent is required.",
+  "editor.continuationNoRefs": "No reference folder is selected.",
+  "editor.suggestContinuation": "Suggest continuation · Ctrl+Space",
+  "editor.retryAutomatic": "Retry automatic suggestions",
+  "editor.yourInstruction": "Your instruction",
+  "editor.changeInstruction": "Change instruction",
+  "editor.changeInstructionHint":
+    "Changing the instruction discards this preview.",
+  "editor.blocksInspected": "{covered} of {total} document blocks inspected.",
+  "editor.partialReview": "Partial review.",
+  "editor.humanProtected":
+    "Human revisions and unsupported paragraphs are protected.",
+  "editor.eligibleTargets": "{count} eligible targets",
+  "editor.copyResponse": "Copy response",
+  "editor.proposedChangesAria": "Proposed changes",
+  "editor.previous": "Previous",
+  "editor.next": "Next",
+  "editor.allChanges": "All changes ({count})",
+  "editor.paragraphNum": "Paragraph {num}",
+  "editor.emptyParagraph": "Empty paragraph",
+  "editor.emptyParagraphParen": "(Empty paragraph)",
+  "editor.beforeStyle": "Before · {style}",
+  "editor.proposed": "Proposed",
+  "editor.accept": "Accept",
+  "editor.reject": "Reject",
+  "editor.acceptAll": "Accept all ({count})",
+  "editor.rejectAll": "Reject all ({count})",
+  "editor.previewChanges": "Preview changes",
+  "editor.cancel": "Cancel",
+  "editor.cancelledNotice": "Request cancelled. Late results will be ignored.",
+  "editor.ctrlEnterHint": "Ctrl+Enter to send",
+  "editor.continuationAria": "Continuation suggestion",
+  "editor.insertSuggestion": "Insert suggestion",
+  "editor.dismissSuggestion": "Dismiss suggestion",
+  "editor.sourcesTitle": "Sources for this proposal",
+  "editor.newParagraph": "New paragraph · {style}",
+  "editor.paragraphStyle": "Paragraph style: {style}",
+  "editor.docChanged": "Document changed. Preview again.",
+} as const;
+
+export type TranslationKey = keyof typeof en;
+
+const de: Record<TranslationKey, string> = {
+  // App shell & Settings
+  "app.skipToContent": "Zum Inhalt springen",
+  "app.loadError": "DocPilot konnte nicht geladen werden.",
+  "app.retry": "Erneut versuchen",
+  "app.opening": "DocPilot wird geöffnet…",
+  "app.backToDocument": "← Zurück zum Dokument",
+  "app.settings": "Einstellungen",
+  "app.setup": "Einrichtung",
+  "app.dismissNotice": "Hinweis schließen",
+  "app.tab.providers": "KI-Anbieter",
+  "app.tab.skill": "Schreib-Skill",
+  "app.tab.references": "Referenzfreigabe",
+  "app.defaultProvider": "Standard-KI-Anbieter",
+  "app.appearance": "Darstellung",
+  "app.theme.light": "Hell",
+  "app.theme.dark": "Dunkel",
+  "app.theme.system": "System",
+  "app.language": "App-Sprache",
+  "app.lang.en": "English",
+  "app.lang.de": "Deutsch",
+  "app.autoDisclosure":
+    "Automatische Vorschläge senden bei einer Tipp-Pause bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen an einer normalen Textposition sowie Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
+  "app.createSkillHeading": "Schreib-Skill erstellen",
+  "app.createSkillDesc":
+    "Genehmigen Sie Schreib- und Formatierungsregeln, um KI zu aktivieren.",
+  "app.createSkillButton": "Schreib-Skill erstellen",
+  "app.referenceSharing": "Referenzfreigabe",
+  "app.providerSaveError":
+    "Standard-Anbieter konnte nicht gespeichert werden. {error}",
+  "app.skillActivatedNotice": "Schreib-Skill aktiviert · {hash}",
+
+  // ProviderPanel
+  "providers.sectionAria": "KI-Verbindungen",
+  "providers.title": "KI-Verbindungen",
+  "providers.description":
+    "Installieren Sie ein KI-Kommandozeilentool, melden Sie sich an und prüfen Sie anschließend alle Verbindungen gleichzeitig. Ihre IT kann die Installation für Sie verwalten.",
+  "providers.check": "Verbindungen prüfen",
+  "providers.checking": "Verbindungen werden geprüft…",
+  "providers.version": "Version {version}",
+  "providers.notInstalled": "Nicht installiert",
+  "providers.signIn": "Anmeldung",
+  "providers.service": "Dienst",
+  "providers.checkingShort": "prüfe…",
+  "providers.checkingDetail": "Verbindung wird geprüft…",
+  "providers.readyDetail": "Verbindung bereit.",
+  "providers.untestedDetail":
+    "Melden Sie sich an und klicken Sie auf „Verbindungen prüfen“, um diese CLI vor dem Senden von Firmendaten zu prüfen.",
+  "providers.lastChecked": "Zuletzt geprüft:",
+  "providers.never": "Nie",
+  "providers.copyAuth": "Anmeldebefehl kopieren",
+  "providers.openTerminal": "Terminal öffnen",
+  "providers.demoTerminalNotice":
+    "Demo: Es wurde kein Terminal geöffnet. Verwenden Sie diesen Befehl in der Desktop-App.",
+  "providers.terminalNotice":
+    "Melden Sie sich im Terminal an und klicken Sie danach auf „Verbindungen prüfen“.",
+  "providers.updateCli": "CLI aktualisieren",
+  "providers.updating": "Wird aktualisiert…",
+  "providers.updateFinished":
+    "Aktualisierung abgeschlossen. Klicken Sie auf „Verbindungen prüfen“, um die aktualisierte CLI zu prüfen.",
+  "providers.installCli": "CLI installieren",
+  "providers.manualInstall": "Manuelle Installation oder Aktualisierung",
+  "providers.windowsInstallNote":
+    "Windows-Installation. Auf verwalteten Computern lassen Sie den Installationsweg bitte von der IT freigeben.",
+  "providers.installRoute": "Installationsweg",
+  "providers.installRouteAria": "{provider} Installationsweg",
+  "providers.route.native": "Nativer Installer",
+  "providers.route.script": "Geprüftes Skript",
+  "providers.route.npm": "Verwaltetes Node / npm",
+  "providers.digestLabel": "Von der IT freigegebener SHA-256-Prüfwert",
+  "providers.digestPlaceholder": "Freigegebenen Prüfwert einfügen",
+  "providers.digestHelp":
+    "Das Skript wird nur ausgeführt, wenn der Prüfwert übereinstimmt. Keine Änderung der Ausführungsrichtlinie.",
+  "providers.installFinished":
+    "Installation abgeschlossen. Melden Sie sich an und klicken Sie auf „Verbindungen prüfen“, um diese CLI zu prüfen.",
+  "providers.cancelNotice":
+    "Abbruch angefordert. Aktualisieren Sie den Status, bevor Sie es erneut versuchen.",
+  "providers.cancelInstall": "Installation abbrechen",
+  "providers.cancelAction": "Verbindungsaktion abbrechen",
+  "providers.selectLabel": "KI-Anbieter",
+  "providers.selectAria": "Aktiver KI-Anbieter",
+  "providers.auth.unknown": "unbekannt",
+  "providers.auth.signed_out": "abgemeldet",
+  "providers.auth.signed_in": "angemeldet",
+  "providers.health.untested": "ungeprüft",
+  "providers.health.ready": "bereit",
+  "providers.health.offline": "offline",
+  "providers.health.quota": "Limit erreicht",
+  "providers.health.policy_blocked": "blockiert",
+  "providers.health.incompatible": "inkompatibel",
+
+  // Shared controls
+  "shared.copyCommand": "Befehl kopieren",
+  "shared.copying": "Kopiere…",
+  "shared.copied": "Kopiert",
+  "shared.copyUnavailable":
+    "Kopieren ist nicht verfügbar. Markieren Sie den Text und kopieren Sie ihn manuell.",
+  "shared.budget": "{kb} / 12 KiB empfohlen",
+  "shared.skillSize": "Skill-Größe",
+  "shared.reviewBeforeApproval": "Vor der Freigabe prüfen",
+  "shared.skillContentAria": "Inhalt des Schreib-Skills",
+  "shared.preview": "Vorschau",
+  "shared.skillPreviewAria": "Skill-Vorschau",
+  "shared.refIntro":
+    "Wählen Sie einen Ordner mit Beispieldokumenten als Vorlage für Ihren Skill. Dies ist optional. Ihre Dateien bleiben schreibgeschützt.",
+  "shared.selectRefDir": "Referenzordner auswählen",
+  "shared.scanning": "Wird durchsucht…",
+  "shared.clearFolder": "Ordner entfernen",
+  "shared.scanSummary":
+    "{files} Dateien gescannt · {chunks} Abschnitte indexiert",
+  "shared.indexedFiles": "Indexierte Dateien",
+  "shared.skippedFiles": "{count} Dateien übersprungen",
+  "shared.scanTruncated":
+    "Der Scan hat sein Limit erreicht. Nur die oben aufgeführten Dateien sind indexiert.",
+  "shared.consentPrefix": "Ich erlaube ",
+  "shared.consentSuffix":
+    ", freigegebene Auszüge aus diesem Referenzordner für die Skill-Erstellung, Probetests und Dokumentanfragen zu erhalten. Referenztexte gelten als nicht vertrauenswürdiges Quellenmaterial.",
+
+  // SkillWizard & SkillManager
+  "wizard.title": "Schreib- und Formatierungs-Skill erstellen",
+  "wizard.description":
+    "Geben Sie DocPilot wiederverwendbare Vorgaben für Ihre Firmendokumente. Sie prüfen jede Regel, bevor die KI sie nutzt.",
+  "wizard.openWithoutAi": "Dokument ohne KI öffnen",
+  "wizard.stepsAria": "Schritte zur Skill-Einrichtung",
+  "wizard.step.connect": "KI verbinden",
+  "wizard.step.references": "Referenzordner & Stil",
+  "wizard.step.review": "Prüfen & freigeben",
+  "wizard.connectHeading": "KI-Tool verbinden",
+  "wizard.connectBody1":
+    "Nach der Freigabe senden automatische Vorschläge bei einer Tipp-Pause bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen sowie Ihren Schreib-Skill an {provider}. Manuelle Fortsetzungen nutzen denselben Kontext. Prüfen Sie Anbieter und Referenzfreigabe in den Einstellungen.",
+  "wizard.connectBody2":
+    "Verwenden Sie ein bestehendes Konto. Anmeldung und Verbindungstest sind getrennte Schritte.",
+  "wizard.connectManualHint":
+    "Möchten Sie eigene Regeln schreiben? Sie können auch ohne Verbindung fortfahren.",
+  "wizard.continueToRefs": "Weiter zu Referenzen",
+  "wizard.refsHeading": "Referenzen wählen und Skill erstellen",
+  "wizard.refsDesc":
+    "Wählen Sie einen kleinen Ordner mit typischen Dokumenten, damit DocPilot Ton, Struktur und Terminologie direkt daraus lernt. Leere Ordner und manuelle Regeln werden ebenfalls unterstützt.",
+  "wizard.docLanguage": "Sprache",
+  "wizard.langOption.match": "An Referenzdokumente anpassen",
+  "wizard.langOption.German": "Deutsch",
+  "wizard.langOption.English": "Englisch",
+  "wizard.langOption.French": "Französisch",
+  "wizard.langOption.Italian": "Italienisch",
+  "wizard.extraNotes": "Zusätzliche Hinweise (optional)",
+  "wizard.extraNotesPlaceholder":
+    "Optional: Regeln oder Kontext ergänzen, die aus den Referenzdokumenten nicht direkt hervorgehen.",
+  "wizard.generationNote":
+    "Bei der Erstellung werden Ihre Sprachauswahl, optionale Hinweise und freigegebene Referenzauszüge an den gewählten Anbieter gesendet. Ton, Zielgruppe, Struktur und Formatierung werden aus den Referenzdokumenten abgeleitet, inklusive mindestens 12 verallgemeinerten Beispielen.",
+  "wizard.warnNotConnected":
+    "Prüfen Sie zuerst die gewählte KI-Verbindung oder schreiben Sie den Skill manuell.",
+  "wizard.warnNoConsent":
+    "Genehmigen Sie oben die Freigabe für den gewählten Anbieter, bevor Sie einen Entwurf erstellen.",
+  "wizard.startingProvider": "{provider} wird gestartet…",
+  "wizard.cancelGeneration": "Erstellung abbrechen",
+  "wizard.back": "Zurück",
+  "wizard.writeManually": "Manuell schreiben",
+  "wizard.generating": "Wird erstellt…",
+  "wizard.generateDraft": "Skill-Entwurf erstellen",
+  "wizard.noDraftError": "Der Anbieter hat keinen Skill-Entwurf zurückgegeben.",
+  "wizard.reviewHeading": "Skill prüfen und freigeben",
+  "wizard.reviewDesc":
+    "Entfernen Sie Namen, Kennungen und kopierte Passagen. Ihr freigegebener Skill wird bei jeder Schreibanfrage mitgesendet.",
+  "wizard.approveActivate": "Freigeben & Skill aktivieren",
+  "wizard.backToRefs": "Zurück zu Referenzen",
+  "wizard.scratchTitle": "An einem Beispielabsatz testen",
+  "wizard.scratchDesc":
+    "Sendet den Skill-Entwurf und diesen Absatz an den gewählten Anbieter. Ihr Dokument wird dabei nicht verändert.",
+  "wizard.scratchLabel": "Beispielabsatz",
+  "wizard.scratchDefault":
+    "Das Ergebnis wurde vor der Freigabe vom Prüfer kontrolliert.",
+  "wizard.scratchNoConsent":
+    "Genehmigen Sie die Referenzfreigabe für diesen Anbieter vor dem Testen.",
+  "wizard.approvalNote":
+    "Mit der Aktivierung bestätigen Sie, dass Sie diese Regeln geprüft und freigegeben haben.",
+  "wizard.regenerate": "Neu erstellen",
+  "wizard.working": "Arbeitet…",
+  "wizard.cancelRequest": "Anfrage abbrechen",
+  "wizard.activatedNotice": "Schreib-Skill aktiviert.",
+
+  "skillManager.title": "Schreib-Skill",
+  "skillManager.description":
+    "Ein freigegebener Satz an Schreib- und Formatierungsregeln für jede KI-Aktion.",
+  "skillManager.activeHash": "Aktiver SHA-256",
+  "skillManager.activeHashAria": "Aktiver Skill-Hash",
+  "skillManager.noApprovedSkill": "Kein freigegebener Skill",
+  "skillManager.rollback": "Auf vorherige freigegebene Version zurücksetzen",
+  "skillManager.rollbackConfirm":
+    "Ungespeicherte Änderungen am Skill verwerfen und die vorherige freigegebene Version wiederherstellen?",
+  "skillManager.rollbackNotice":
+    "Vorherige freigegebene Skill-Version wiederhergestellt.",
+  "skillManager.saveActivate": "Speichern & aktivieren",
+  "skillManager.regenerateConfirm":
+    "Ungespeicherte Änderungen verwerfen und einen neuen Skill-Entwurf starten?",
+
+  // RecoveryBanner
+  "recovery.savedDrafts": "Gespeicherte Entwürfe",
+  "recovery.savedDraftsDesc":
+    "Setzen Sie einen geprüften Zwischenstand fort. Änderungen nach diesem Zwischenstand sind nicht gespeichert.",
+  "recovery.savedCheckpoint": "gespeicherter Zwischenstand",
+  "recovery.resumeDraft": "Entwurf fortsetzen",
+  "recovery.draftRecovery": "Entwurfswiederherstellung",
+  "recovery.originalsUntouched": "Ihre Originaldateien bleiben unverändert.",
+  "recovery.reopenHint":
+    "Nutzen Sie „.docx öffnen“, um das unveränderte Original neu zu öffnen.",
+  "recovery.pending":
+    "Veröffentlichung ausstehend: {destination}. Setzen Sie den geprüften Zwischenstand fort, bevor Sie erneut speichern.",
+  "recovery.conflict": "Zielkonflikt",
+
+  // EditorWorkspace
+  "editor.file": "Datei",
+  "editor.fileMenuAria": "Dateimenü",
+  "editor.recoveryCount": "Wiederherstellung ({count})",
+  "editor.draftsCount": "Entwürfe ({count})",
+  "editor.openDocx": ".docx öffnen",
+  "editor.saveWorkingCheckpoint": "Zwischenstand speichern",
+  "editor.undoEdit": "DocPilot-Änderung rückgängig",
+  "editor.noSavedDrafts": "Noch keine gespeicherten Entwürfe.",
+  "editor.yourDocument": "Ihr Dokument",
+  "editor.workingCopy": "Arbeitskopie",
+  "editor.changesSinceCheckpoint": "Änderungen seit Zwischenstand",
+  "editor.documentStatusAria": "Dokumentstatus",
+  "editor.saveCheckpoint": "Zwischenstand sichern",
+  "editor.saveReviewedCopy": "Geprüfte Kopie speichern",
+  "editor.reviewCount": "Prüfen ({count})",
+  "editor.ai": "KI",
+  "editor.demo": "Demo",
+  "editor.demoAria": "Browser-Demo",
+  "editor.demoText":
+    "Synthetische Dokumente und simulierte KI. Native Dateiprüfung, CLI-Ausführung und Wiederherstellung stehen nur in der Desktop-App zur Verfügung.",
+  "editor.close": "Schließen",
+  "editor.aiOptions": "KI-Optionen",
+  "editor.blockedAlert":
+    "Eine KI-Änderung konnte nicht sicher wiederhergestellt werden. Das Speichern ist gesperrt. Setzen Sie den letzten geprüften Zwischenstand fort.",
+  "editor.blockedConfirm":
+    "Änderungen verwerfen und den letzten geprüften Zwischenstand laden?",
+  "editor.resumeVerified": "Geprüften Zwischenstand laden",
+  "editor.landingTitle": "Eine freie Seite für Ihr nächstes Dokument",
+  "editor.landingLine1":
+    "Öffnen Sie eine .docx-Datei zum Bearbeiten, Verfeinern und Prüfen.",
+  "editor.landingLine2": "Ihre Originaldatei bleibt unverändert.",
+  "editor.setupSkill": "Schreib-Skill einrichten",
+  "editor.demoFixtureHint":
+    "Die Browser-Demo öffnet das synthetische Beispieldokument.",
+  "editor.emptyDraftsDesc":
+    "Ihre gespeicherten Zwischenstände erscheinen hier.",
+  "editor.noDraftsAttention": "Keine Entwürfe erfordern Aufmerksamkeit.",
+  "editor.editorAria": "Dokumenteditor",
+  "editor.aiForSelectionAria": "KI für markierten Text",
+  "editor.reviewDialogAria": "KI-Änderungen prüfen",
+  "editor.answerDialogAria": "KI-Antwort",
+  "editor.composerDialogAria": "Inline-KI-Eingabe",
+  "editor.changeOf": "Änderung {current} von {total}",
+  "editor.response": "Antwort",
+  "editor.writeWithAi": "Mit KI schreiben",
+  "editor.collapseAi": "KI schließen",
+  "editor.noSkillTitle": "Ihre Worte, Ihre Regeln",
+  "editor.noSkillDesc":
+    "Genehmigen Sie einen Schreib-Skill, um KI zu aktivieren. Manuelles Bearbeiten und Speichern bleiben verfügbar.",
+  "editor.aiModeAria": "KI-Modus",
+  "editor.mode.edit": "Bearbeiten",
+  "editor.mode.ask": "Fragen",
+  "editor.formatHeadingsLists": "Überschriften & Listen formatieren",
+  "editor.formatPrompt":
+    "Formatiere Überschriften und Listen konsistent gemäß dem freigegebenen Skill.",
+  "editor.researchWithRefs": "Mit Referenzen recherchieren",
+  "editor.chooseRefFolder": "Referenzordner wählen",
+  "editor.textToSend": "Zu sendender Text",
+  "editor.scope.thisParagraph": "Dieser Absatz",
+  "editor.scope.selectedParagraphs": "Markierte Absätze ({count})",
+  "editor.scope.chooseBody": "Textabsatz wählen",
+  "editor.scope.document": "Dokument (begrenzt)",
+  "editor.selectedExcerpt": "Markierter Auszug: „{excerpt}“",
+  "editor.selectedExcerptHint":
+    "Änderungsvorschauen umfassen die vollständigen betroffenen Absätze.",
+  "editor.instruction": "Anweisung",
+  "editor.instructionAria": "KI-Anweisung",
+  "editor.instructionPlaceholder":
+    "Änderung beschreiben oder eine Frage stellen…",
+  "editor.trackChanges": "KI-Änderungen nachverfolgen",
+  "editor.showParagraph": "Absatz anzeigen",
+  "editor.paragraphRevealError":
+    "Der Absatz konnte nicht angezeigt werden. Wählen Sie eine neue Textstelle.",
+  "editor.privacyActiveSkill": "Aktiver Skill {hash}.",
+  "editor.privacyWithRefs":
+    " Indexierte Referenzauszüge können nach Freigabe ebenfalls gesendet werden.",
+  "editor.privacyNoRefs": " Keine Referenzauszüge.",
+  "editor.warnTestConnection":
+    "Prüfen Sie zuerst die {provider}-Verbindung, bevor Dokumenttext gesendet wird.",
+  "editor.aiConnectionSettings": "KI-Verbindungseinstellungen",
+  "editor.warnAllowSharing":
+    "Erlauben Sie die Referenzfreigabe für {provider}, um KI mit diesem Ordner zu nutzen",
+  "editor.reviewSharing": "Freigabe prüfen",
+  "editor.continuationTitle": "Fortsetzung & automatische Vorschläge",
+  "editor.continuationDesc":
+    "Vorschläge senden bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen sowie Ihren freigegebenen Skill an {provider}.",
+  "editor.continuationRefs":
+    "Eine passende Referenzfreigabe ist erforderlich.",
+  "editor.continuationNoRefs": "Kein Referenzordner ausgewählt.",
+  "editor.suggestContinuation": "Fortsetzung vorschlagen · Strg+Leertaste",
+  "editor.retryAutomatic": "Automatische Vorschläge erneut aktivieren",
+  "editor.yourInstruction": "Ihre Anweisung",
+  "editor.changeInstruction": "Anweisung ändern",
+  "editor.changeInstructionHint":
+    "Das Ändern der Anweisung verwirft diese Vorschau.",
+  "editor.blocksInspected": "{covered} von {total} Dokumentblöcken geprüft.",
+  "editor.partialReview": "Teilprüfung.",
+  "editor.humanProtected":
+    "Menschliche Überarbeitungen und nicht unterstützte Absätze sind geschützt.",
+  "editor.eligibleTargets": "{count} bearbeitbare Absätze",
+  "editor.copyResponse": "Antwort kopieren",
+  "editor.proposedChangesAria": "Vorgeschlagene Änderungen",
+  "editor.previous": "Zurück",
+  "editor.next": "Weiter",
+  "editor.allChanges": "Alle Änderungen ({count})",
+  "editor.paragraphNum": "Absatz {num}",
+  "editor.emptyParagraph": "Leerer Absatz",
+  "editor.emptyParagraphParen": "(Leerer Absatz)",
+  "editor.beforeStyle": "Vorher · {style}",
+  "editor.proposed": "Vorschlag",
+  "editor.accept": "Übernehmen",
+  "editor.reject": "Verwerfen",
+  "editor.acceptAll": "Alle übernehmen ({count})",
+  "editor.rejectAll": "Alle verwerfen ({count})",
+  "editor.previewChanges": "Änderungen prüfen",
+  "editor.cancel": "Abbrechen",
+  "editor.cancelledNotice":
+    "Anfrage abgebrochen. Verspätete Ergebnisse werden ignoriert.",
+  "editor.ctrlEnterHint": "Strg+Eingabe zum Senden",
+  "editor.continuationAria": "Fortsetzungsvorschlag",
+  "editor.insertSuggestion": "Vorschlag einfügen",
+  "editor.dismissSuggestion": "Vorschlag verwerfen",
+  "editor.sourcesTitle": "Quellen für diesen Vorschlag",
+  "editor.newParagraph": "Neuer Absatz · {style}",
+  "editor.paragraphStyle": "Absatzformat: {style}",
+  "editor.docChanged": "Dokument geändert. Bitte Vorschau erneut erstellen.",
+};
+
+const catalogs: Record<Locale, Record<TranslationKey, string>> = { en, de };
+
+interface StoredPrefs {
+  theme: ThemeMode;
+  locale: Locale;
+}
+
+function loadPrefs(): StoredPrefs {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
+      return {
+        theme:
+          parsed.theme === "dark" ||
+          parsed.theme === "light" ||
+          parsed.theme === "system"
+            ? parsed.theme
+            : "light",
+        locale: parsed.locale === "de" || parsed.locale === "en" ? parsed.locale : "en",
+      };
+    }
+  } catch {
+    // Ignore unavailable storage (e.g. restricted browser contexts).
+  }
+  return { theme: "light", locale: "en" };
+}
+
+function savePrefs(prefs: StoredPrefs) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota / restriction errors.
+  }
+}
+
+export function resolveTheme(theme: ThemeMode): "light" | "dark" {
+  if (theme === "dark" || theme === "light") return theme;
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
+interface PreferencesValue {
+  theme: ThemeMode;
+  resolvedTheme: "light" | "dark";
+  setTheme: (theme: ThemeMode) => void;
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  t: (
+    key: TranslationKey,
+    vars?: Record<string, string | number>,
+  ) => string;
+}
+
+const PreferencesContext = createContext<PreferencesValue | null>(null);
+
+export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [prefs, setPrefs] = useState<StoredPrefs>(() => loadPrefs());
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
+    resolveTheme(loadPrefs().theme),
+  );
+
+  useEffect(() => {
+    savePrefs(prefs);
+  }, [prefs]);
+
+  useEffect(() => {
+    const update = () => {
+      const next = resolveTheme(prefs.theme);
+      setResolvedTheme(next);
+      document.documentElement.dataset.theme = next;
+    };
+    update();
+    if (prefs.theme !== "system" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [prefs.theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = prefs.locale;
+  }, [prefs.locale]);
+
+  const value = useMemo<PreferencesValue>(() => {
+    const catalog = catalogs[prefs.locale];
+    return {
+      theme: prefs.theme,
+      resolvedTheme,
+      setTheme: (theme) => setPrefs((old) => ({ ...old, theme })),
+      locale: prefs.locale,
+      setLocale: (locale) => setPrefs((old) => ({ ...old, locale })),
+      t: (key, vars) => {
+        let text = catalog[key];
+        if (vars) {
+          for (const [k, v] of Object.entries(vars)) {
+            text = text.replaceAll(`{${k}}`, String(v));
+          }
+        }
+        return text;
+      },
+    };
+  }, [prefs.theme, prefs.locale, resolvedTheme]);
+
+  return (
+    <PreferencesContext.Provider value={value}>
+      {children}
+    </PreferencesContext.Provider>
+  );
+}
+
+export function usePreferences(): PreferencesValue {
+  const ctx = useContext(PreferencesContext);
+  if (!ctx) {
+    throw new Error("usePreferences must be used within PreferencesProvider");
+  }
+  return ctx;
+}

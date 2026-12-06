@@ -13,18 +13,32 @@ import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
 import { SkillManager } from "./components/SkillManager";
 import { ReferencePicker, type ReferenceState } from "./components/shared";
+import {
+  PreferencesProvider,
+  usePreferences,
+  type Locale,
+  type ThemeMode,
+} from "./preferences";
 type View = "documents" | "skill" | "providers" | "references" | "setup";
 const tabs = ["providers", "skill", "references"] as const;
-const labels = {
-  providers: "AI provider",
-  skill: "Writing skill",
-  references: "Reference sharing",
-};
 function hashView(): View | undefined {
   const value = location.hash.slice(1) as View;
   return ["documents", ...tabs, "setup"].includes(value) ? value : undefined;
 }
 export function App() {
+  return (
+    <PreferencesProvider>
+      <AppShell />
+    </PreferencesProvider>
+  );
+}
+function AppShell() {
+  const { theme, setTheme, locale, setLocale, t } = usePreferences();
+  const labels = {
+    providers: t("app.tab.providers"),
+    skill: t("app.tab.skill"),
+    references: t("app.tab.references"),
+  };
   const [skill, setSkill] = useState<SkillState>(),
     [statuses, setStatuses] = useState<ProviderStatus[]>([]),
     [checkingProviders, setCheckingProviders] = useState<Provider[]>([]),
@@ -117,7 +131,7 @@ export function App() {
       await api.call("set_default_provider", { provider: next });
       setProvider(next);
     } catch (e) {
-      setNotice(`Could not save default provider. ${message(e)}`);
+      setNotice(t("app.providerSaveError", { error: message(e) }));
     }
   }
   function onStatus(status: ProviderStatus) {
@@ -131,7 +145,9 @@ export function App() {
       canRollback: !!old?.active || !!old?.canRollback,
     }));
     setSkill(await api.call("get_skill_state"));
-    setNotice(`Writing skill activated · ${approved.skillHash.slice(0, 12)}`);
+    setNotice(
+      t("app.skillActivatedNotice", { hash: approved.skillHash.slice(0, 12) }),
+    );
     if (view === "setup") navigate("documents");
   }
   function regenerate() {
@@ -153,17 +169,17 @@ export function App() {
   return (
     <div className="app">
       <a href="#main-content" className="skip-link">
-        Skip to content
+        {t("app.skipToContent")}
       </a>
       <main id="main-content">
         {error ? (
           <div role="alert" className="page feedback error">
-            Could not load DocPilot. {error}
-            <button onClick={() => location.reload()}>Retry</button>
+            {t("app.loadError")} {error}
+            <button onClick={() => location.reload()}>{t("app.retry")}</button>
           </div>
         ) : !props ? (
           <p className="page" role="status">
-            Opening DocPilot…
+            {t("app.opening")}
           </p>
         ) : (
           <>
@@ -198,17 +214,71 @@ export function App() {
                   className="secondary"
                   onClick={() => navigate("documents")}
                 >
-                  ← Back to document
+                  {t("app.backToDocument")}
                 </button>
-                <strong>DocPilot · {settings ? "Settings" : "Setup"}</strong>
+                <strong>
+                  DocPilot · {settings ? t("app.settings") : t("app.setup")}
+                </strong>
+                {!settings && (
+                  <div className="bar-preferences">
+                    <label>
+                      <span className="sr-only">{t("app.appearance")}</span>
+                      <select
+                        aria-label={t("app.appearance")}
+                        value={theme}
+                        onChange={(e) => setTheme(e.target.value as ThemeMode)}
+                      >
+                        <option value="light">{t("app.theme.light")}</option>
+                        <option value="dark">{t("app.theme.dark")}</option>
+                        <option value="system">{t("app.theme.system")}</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span className="sr-only">{t("app.language")}</span>
+                      <select
+                        aria-label={t("app.language")}
+                        value={locale}
+                        onChange={(e) => setLocale(e.target.value as Locale)}
+                      >
+                        <option value="en">{t("app.lang.en")}</option>
+                        <option value="de">{t("app.lang.de")}</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
               </header>
             )}
             {settings && (
               <div className="settings-view">
-                <h1>Settings</h1>
+                <h1>{t("app.settings")}</h1>
+                <div className="app-preferences">
+                  <label>
+                    {t("app.appearance")}
+                    <select
+                      aria-label={t("app.appearance")}
+                      value={theme}
+                      onChange={(e) => setTheme(e.target.value as ThemeMode)}
+                    >
+                      <option value="light">{t("app.theme.light")}</option>
+                      <option value="dark">{t("app.theme.dark")}</option>
+                      <option value="system">{t("app.theme.system")}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("app.language")}
+                    <select
+                      aria-label={t("app.language")}
+                      value={locale}
+                      onChange={(e) => setLocale(e.target.value as Locale)}
+                    >
+                      <option value="en">{t("app.lang.en")}</option>
+                      <option value="de">{t("app.lang.de")}</option>
+                    </select>
+                  </label>
+                </div>
                 <div
                   role="tablist"
-                  aria-label="Settings"
+                  aria-label={t("app.settings")}
                   className="settings-tabs"
                   onKeyDown={(e) => {
                     const index = tabs.indexOf(view as (typeof tabs)[number]);
@@ -251,9 +321,9 @@ export function App() {
                 >
                   <div className="default-provider">
                     <label>
-                      Default AI provider
+                      {t("app.defaultProvider")}
                       <select
-                        aria-label="Default AI provider"
+                        aria-label={t("app.defaultProvider")}
                         value={provider}
                         onChange={(e) =>
                           void changeProvider(e.target.value as Provider)
@@ -268,12 +338,9 @@ export function App() {
                     </label>
                   </div>
                   <p className="automatic-disclosure">
-                    Automatic suggestions send up to 1,500 preceding and 300
-                    following characters at an ordinary body caret, plus your
-                    approved writing skill, to {providerNames[provider]} after a
-                    typing pause. Manual continuation sends the same context.
-                    Reference sharing must be approved for this provider when a
-                    folder is selected.
+                    {t("app.autoDisclosure", {
+                      provider: providerNames[provider],
+                    })}
                   </p>
                   <ProviderPanel
                     statuses={statuses}
@@ -295,12 +362,10 @@ export function App() {
                     />
                   ) : (
                     <div className="page">
-                      <h2>Create a writing skill</h2>
-                      <p>
-                        Approve writing and formatting guidance to enable AI.
-                      </p>
+                      <h2>{t("app.createSkillHeading")}</h2>
+                      <p>{t("app.createSkillDesc")}</p>
                       <button onClick={() => navigate("setup")}>
-                        Create writing skill
+                        {t("app.createSkillButton")}
                       </button>
                     </div>
                   )}
@@ -311,7 +376,7 @@ export function App() {
                   aria-labelledby="tab-references"
                   hidden={view !== "references"}
                 >
-                  <h2>Reference sharing</h2>
+                  <h2>{t("app.referenceSharing")}</h2>
                   <ReferencePicker
                     state={references}
                     onChange={setReferences}
@@ -336,7 +401,7 @@ export function App() {
             {notice}
             <button
               className="text-button"
-              aria-label="Dismiss notification"
+              aria-label={t("app.dismissNotice")}
               onClick={() => setNotice("")}
             >
               ×
