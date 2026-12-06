@@ -24,6 +24,10 @@ function fixture(failRollback = false) {
           current: async () => ({ empty: true, selectionTarget: target }),
         },
         blocks: { list: async () => ({ blocks: [{ text }], revision: "0" }) },
+        projectMarkdown: async () => ({ content: text, evaluatedRevision: "0", status: "success", diagnostics: [] }),
+        headerFooters: { parts: { list: async () => ({ total: 0, items: [] }) } },
+        footnotes: { list: async () => ({ total: 0, items: [] }) },
+        comments: { list: async () => ({ total: 0, items: [] }) },
         mutations: {
           beginTemporary: async () => {
             text += "GHOST";

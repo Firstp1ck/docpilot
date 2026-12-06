@@ -58,8 +58,8 @@ export function scopeTargets(
     ? snapshot.targets
     : snapshot.targets.filter((t) => context!.ids.includes(t.nativeId));
   if (
-    !targets.length ||
-    (!documentScope && targets.length !== context!.ids.length)
+    !documentScope &&
+    (!targets.length || targets.length !== context!.ids.length)
   )
     throw new Error(
       "This selection contains unsupported body blocks. Choose another scope.",

@@ -83,6 +83,9 @@ describe("inline request privacy and edit scope", () => {
     expect(scoped[1].allowed).toEqual([]);
     expect(snapshot.targets[0].allowed).toContain("replaceText");
   });
+  it("allows document questions when all content is in tables without granting edit targets", () => {
+    expect(scopeTargets({ ...snapshot, targets: [] }, undefined, true, false)).toEqual([]);
+  });
   it("retains a validated default provider and folder across demo restart", async () => {
     const values = new Map<string, string>();
     const storage = {

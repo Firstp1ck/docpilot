@@ -35,6 +35,7 @@ import {
   scopeTargets,
   type InlineContext,
 } from "../editor/InlineContext";
+import { captureDocumentContext } from "../editor/DocumentContext";
 import { defineSuperDocExtension, type SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
 import { inferenceParams, usePreferences } from "../preferences";
@@ -378,6 +379,7 @@ export function EditorWorkspace({
           context: {
             preceding: context.preceding,
             following: context.following,
+            fullDocument: context.fullDocument,
           },
         };
         const cancel = () => {
@@ -556,6 +558,9 @@ export function EditorWorkspace({
     await task.run(async (id, valid) => {
       await AutocompleteController.settledFor(editor.current?.getInstance());
       const fullSnapshot = await core.current!.snapshot();
+      const fullDocument = await captureDocumentContext(core.current!.doc);
+      if (fullDocument.revision !== fullSnapshot.revision)
+        throw new Error("The document changed while capturing AI context. Try again.");
       const snapshot = core.current!.restrictSnapshot(
         fullSnapshot,
         scopeTargets(fullSnapshot, context, scope, mode === "formatting"),
@@ -576,6 +581,7 @@ export function EditorWorkspace({
         docId: opened.session.id,
         snapshot: snapshot.id,
         context: {
+          fullDocument,
           selectedText: scope
             ? snapshot.targets.map((t) => t.text).join("\n")
             : (context?.excerpt ?? ""),
@@ -2136,6 +2142,9 @@ export function EditorWorkspace({
                         </option>
                       </select>
                     </label>
+                    <p className="sharing-summary">
+                      {t("editor.fullDocumentContext")}
+                    </p>
                     {context?.excerpt && !scope && (
                       <p className="selection-excerpt">
                         {t("editor.selectedExcerpt", {

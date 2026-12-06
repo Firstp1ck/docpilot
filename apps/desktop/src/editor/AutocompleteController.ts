@@ -5,12 +5,14 @@ import type {
 } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
 import { fingerprint } from "./EditorCore";
+import { captureDocumentContext, type DocumentContext } from "./DocumentContext";
 export interface CaretContext {
   docId: string;
   blockId: string;
   offset: number;
   preceding: string;
   following: string;
+  fullDocument: DocumentContext;
   revision: string;
   target: SelectionTarget;
   skillHash: string;
@@ -199,6 +201,9 @@ export class AutocompleteController {
     });
     const text = list.blocks[0]?.text;
     if (text == null) return;
+    const fullDocument = await captureDocumentContext(this.doc);
+    if (fullDocument.revision !== list.revision)
+      throw new Error("The document changed while capturing AI context. Try again.");
     const offset = target.start.offset;
     return {
       docId: this.docId,
@@ -206,6 +211,7 @@ export class AutocompleteController {
       offset,
       preceding: Array.from(text.slice(0, offset)).slice(-1500).join(""),
       following: Array.from(text.slice(offset)).slice(0, 300).join(""),
+      fullDocument,
       revision: list.revision,
       target,
       skillHash: this.skillHash,

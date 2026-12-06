@@ -129,11 +129,11 @@ async function compose(page: Page, documentScope = true) {
   if (
     documentScope &&
     (await page
-      .getByRole("combobox", { name: "Text to send", exact: true })
+      .getByRole("combobox", { name: "Action scope", exact: true })
       .isVisible())
   )
     await page
-      .getByRole("combobox", { name: "Text to send", exact: true })
+      .getByRole("combobox", { name: "Action scope", exact: true })
       .selectOption("document");
 }
 async function checkpoint(page: Page) {
@@ -674,7 +674,7 @@ test("German AI actions and document scope stay readable in a short viewport", a
   await actions.getByRole("button", { name: "KI für markierten Text" }).click();
   await expect(page.locator(".coverage")).toHaveCount(0);
   await expect(page.locator(".completion-options")).toHaveCount(0);
-  await page.getByRole("combobox", { name: "Zu sendender Text", exact: true }).selectOption("document");
+  await page.getByRole("combobox", { name: "Aktionsbereich", exact: true }).selectOption("document");
   const coverage = page.locator(".coverage");
   await expect(coverage).toContainText("85 von 85 Dokumentblöcken geprüft.");
   await expect(coverage).not.toContainText("Dieser Absatz");
@@ -1291,7 +1291,7 @@ test("switching resumed drafts retains prior sessions and damaged drafts direct 
   await shot(page, "resumed-drafts-retained");
 });
 
-test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popup", async ({
+test("inline AI: caret and range edit scope, Ctrl+K, formatting subset and one popup", async ({
   page,
 }) => {
   await activate(page, true);
@@ -1327,11 +1327,11 @@ test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popu
     page.getByRole("dialog", { name: "Inline AI composer" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("combobox", { name: "Text to send", exact: true }),
+    page.getByRole("combobox", { name: "Action scope", exact: true }),
   ).toHaveValue("selection");
   await expect(
     page
-      .getByRole("combobox", { name: "Text to send", exact: true })
+      .getByRole("combobox", { name: "Action scope", exact: true })
       .locator("option:checked"),
   ).toHaveText("Selected paragraphs (1)");
   await expect(page.locator(".selection-excerpt")).toContainText("value");
@@ -1351,13 +1351,15 @@ test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popu
       (
         window as unknown as {
           sent: {
-            request: { context: { targets: unknown[]; selectedText: string } };
+            request: { context: { targets: unknown[]; selectedText: string; fullDocument: { stories: { content: string }[]; comments: { text: string }[] } } };
           }[];
         }
       ).sent.at(-1)!.request,
   );
   expect(request.context.targets).toHaveLength(1);
   expect(request.context.selectedText.trim()).toBe("value");
+  expect(request.context.fullDocument.stories[0].content).toContain("reviewed value");
+  expect(request.context.fullDocument.comments.map((c) => c.text).join("\n")).toContain("Keep this human comment");
   await page.getByRole("button", { name: "Collapse AI" }).click();
   await expect(
     page.getByRole("button", { name: "Review (1)", exact: true }),
@@ -1642,7 +1644,7 @@ test("unapproved reference folder dispatches no document AI through actions, sho
   const prompt = page.getByRole("textbox", { name: "AI instruction" });
   await prompt.fill("Clarify.");
   await page
-    .getByRole("combobox", { name: "Text to send", exact: true })
+    .getByRole("combobox", { name: "Action scope", exact: true })
     .selectOption("document");
   await expect(
     page.getByRole("button", { name: "Preview changes", exact: true }),
@@ -1727,11 +1729,11 @@ test("scoped proposals reject an out-of-scope target and formatting text writes"
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Control+k");
   await expect(
-    page.getByRole("combobox", { name: "Text to send", exact: true }),
+    page.getByRole("combobox", { name: "Action scope", exact: true }),
   ).toHaveValue("selection");
   await expect(
     page
-      .getByRole("combobox", { name: "Text to send", exact: true })
+      .getByRole("combobox", { name: "Action scope", exact: true })
       .locator("option:checked"),
   ).toHaveText("This paragraph");
   await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify.");
@@ -1811,6 +1813,15 @@ test("bounded document scope discloses partial coverage before dispatch", async 
 }) => {
   await activate(page, true);
   await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_proposal") Object.assign(window, { documentRequest: args[0] });
+      return call(command, ...args);
+    };
+  });
   const body = page.getByRole("textbox", {
     name: "SuperDoc body (v2)",
     exact: true,
@@ -1833,6 +1844,11 @@ test("bounded document scope discloses partial coverage before dispatch", async 
     .click();
   await expect(page.getByText("Change 1 of 1", { exact: true })).toBeVisible();
   await expect(page.getByText("Paragraph 128", { exact: true })).toBeVisible();
+  const request = await page.evaluate(() => (window as unknown as {
+    documentRequest: { request: { context: { fullDocument: { stories: { content: string }[] }; targets: { text: string }[] } } }
+  }).documentRequest.request);
+  expect(request.context.fullDocument.stories[0].content).toContain("Bounded paragraph 130");
+  expect(request.context.targets.some((t) => t.text.includes("Bounded paragraph 130"))).toBe(false);
   await expect(
     page.getByText(/128 of 133 document blocks inspected\. Partial review\./),
   ).toBeVisible();
@@ -2481,3 +2497,65 @@ test("saving waits for grey preview cleanup even after AI becomes unavailable", 
   await writeFile(path, Buffer.from(bytes));
   expect(oracle(path).finalParagraphs.at(-1)).toBe("Check the value KEEP");
 });
+
+for (const fixture of ["merged-table", "header-footer", "ai-notes"]) {
+  test(`complete AI context includes live ${fixture} content in questions and continuations`, async ({ page }) => {
+    if (fixture === "ai-notes") await page.setViewportSize({ width: 1024, height: 768 });
+    await activate(page, true);
+    const bytes = [...await readFile(resolve(root, `tests/fixtures/docx/${fixture}.docx`))];
+    await page.evaluate(async (bytes) => {
+      const path = "/src/api/index.ts";
+      const { api } = await import(path);
+      const call = api.call.bind(api);
+      Object.assign(window, { documentRequests: [] });
+      api.call = async (command: string, ...args: unknown[]) => {
+        if (command === "request_proposal" || command === "request_completion")
+          (window as unknown as { documentRequests: unknown[] }).documentRequests.push(args[0]);
+        const result = await call(command, ...args);
+        return command === "open_document" ? { ...result, bytes } : result;
+      };
+    }, bytes);
+    await open(page);
+    const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+    await compose(page);
+    await expect(page.getByText("The complete current document text is always sent as context, including unsaved changes. Scope controls which paragraphs the AI may edit.")).toBeVisible();
+    await shot(page, `complete-context-disclosure-${fixture}`);
+    await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+    await page.getByRole("textbox", { name: "AI instruction" }).fill("Explain this document.");
+    await page.getByRole("button", { name: "Ask", exact: true }).last().click();
+    await expect(page.getByRole("button", { name: "Copy response" })).toBeVisible();
+    const readContext = () => page.evaluate(() => (window as unknown as {
+      documentRequests: { request: { context: { fullDocument: { stories: { kind: string; content: string }[] } } } }[]
+    }).documentRequests.at(-1)!.request.context.fullDocument);
+    const context = await readContext();
+    if (fixture === "merged-table") {
+      expect(context.stories[0].content).toContain("Merged heading");
+      expect(context.stories[0].content).toContain("A");
+      expect(context.stories[0].content).toContain("B");
+    } else if (fixture === "ai-notes") {
+      expect(context.stories).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "footnote", content: expect.stringContaining("Footnote context: 42 microlitres") }),
+        expect.objectContaining({ kind: "endnote", content: expect.stringContaining("Endnote context: retain the units") }),
+      ]));
+    } else {
+      expect(context.stories).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "header", content: expect.stringContaining("Protected header") }),
+        expect.objectContaining({ kind: "footer", content: expect.stringContaining("Protected footer") }),
+      ]));
+      await page.getByRole("button", { name: "Collapse AI" }).click();
+      await body.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText(" UNSAVED CONTEXT MARKER 7319");
+      await page.keyboard.press("Control+Space");
+      await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+      const continuationContext = await readContext();
+      expect(continuationContext.stories[0].content).toContain("UNSAVED CONTEXT MARKER 7319");
+      expect(continuationContext.stories).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "header", content: expect.stringContaining("Protected header") }),
+        expect.objectContaining({ kind: "footer", content: expect.stringContaining("Protected footer") }),
+      ]));
+      await page.keyboard.press("Escape");
+    }
+    await shot(page, `complete-context-${fixture}`);
+  });
+}

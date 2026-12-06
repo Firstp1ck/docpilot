@@ -669,9 +669,7 @@ impl AppState {
                 emit(
                     "generating",
                     if !allow_followup {
-                        format!(
-                            "Waiting for {provider_label} to draft your writing skill…"
-                        )
+                        format!("Waiting for {provider_label} to draft your writing skill…")
                     } else if round < 2 {
                         format!(
                             "Round {}/3: Waiting for {provider_label} ({} reference {} attached)…",
@@ -873,6 +871,22 @@ fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_document_context_does_not_authorize_additional_edit_targets() {
+        let context = json!({
+            "fullDocument": {"stories": [{"kind": "body", "content": "Selected paragraph\nDistant paragraph"}]},
+            "targets": [{"handle": "selected", "allowed": ["replaceText"]}]
+        });
+        let selected =
+            json!({"ops": [{"op": "replaceText", "target": "selected", "text": "Edited"}]});
+        assert!(validate_targets(&context, &selected).is_ok());
+        let distant =
+            json!({"ops": [{"op": "replaceText", "target": "distant", "text": "Edited"}]});
+        assert_eq!(
+            validate_targets(&context, &distant).unwrap_err().code,
+            "targets"
+        );
+    }
     #[test]
     fn old_job_guard_cannot_remove_a_new_generation_with_the_same_id() {
         let dir = tempfile::tempdir().unwrap();

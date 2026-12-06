@@ -56,7 +56,7 @@ const en = {
   "app.trackAiChangesDesc":
     "Record accepted AI edits as Word tracked changes by default.",
   "app.autoDisclosure":
-    "Automatic suggestions send up to 1,500 preceding and 300 following characters at an ordinary body caret, plus your approved writing skill, to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
+    "Automatic suggestions send the complete current document text, the caret context and your approved writing skill to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
   "app.createSkillHeading": "Create a writing skill",
   "app.createSkillDesc":
     "Approve writing and formatting guidance to enable AI.",
@@ -161,7 +161,7 @@ const en = {
   "wizard.step.review": "Review & approve",
   "wizard.connectHeading": "Connect an AI tool",
   "wizard.connectBody1":
-    "After approval, automatic suggestions send up to 1,500 preceding and 300 following characters and your writing skill to {provider} when you pause typing. Manual continuation uses the same context. Review the named provider and reference sharing in Settings.",
+    "After approval, automatic suggestions send the complete current document text, the caret context and your writing skill to {provider} when you pause typing. Manual continuation uses the same context. Review the named provider and reference sharing in Settings.",
   "wizard.connectBody2":
     "Use an existing account. Signing in and testing a connection are separate steps.",
   "wizard.connectManualHint":
@@ -295,7 +295,9 @@ const en = {
     "Format headings and lists consistently using the approved skill.",
   "editor.researchWithRefs": "Research with references",
   "editor.chooseRefFolder": "Choose a reference folder",
-  "editor.textToSend": "Text to send",
+  "editor.textToSend": "Action scope",
+  "editor.fullDocumentContext":
+    "The complete current document text is always sent as context, including unsaved changes. Scope controls which paragraphs the AI may edit.",
   "editor.scope.thisParagraph": "This paragraph",
   "editor.scope.selectedParagraphs": "Selected paragraphs ({count})",
   "editor.scope.chooseBody": "Choose body text",
@@ -408,7 +410,7 @@ const de: Record<TranslationKey, string> = {
   "app.trackAiChangesDesc":
     "Übernommene KI-Änderungen standardmäßig als Word-Änderungsnachverfolgung aufzeichnen.",
   "app.autoDisclosure":
-    "Automatische Vorschläge senden bei einer Tipp-Pause bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen an einer normalen Textposition sowie Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
+    "Automatische Vorschläge senden bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition und Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
   "app.createSkillHeading": "Schreib-Skill erstellen",
   "app.createSkillDesc":
     "Genehmigen Sie Schreib- und Formatierungsregeln, um KI zu aktivieren.",
@@ -515,7 +517,7 @@ const de: Record<TranslationKey, string> = {
   "wizard.step.review": "Prüfen & freigeben",
   "wizard.connectHeading": "KI-Tool verbinden",
   "wizard.connectBody1":
-    "Nach der Freigabe senden automatische Vorschläge bei einer Tipp-Pause bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen sowie Ihren Schreib-Skill an {provider}. Manuelle Fortsetzungen nutzen denselben Kontext. Prüfen Sie Anbieter und Referenzfreigabe in den Einstellungen.",
+    "Nach der Freigabe senden automatische Vorschläge bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition und Ihren Schreib-Skill an {provider}. Manuelle Fortsetzungen nutzen denselben Kontext. Prüfen Sie Anbieter und Referenzfreigabe in den Einstellungen.",
   "wizard.connectBody2":
     "Verwenden Sie ein bestehendes Konto. Anmeldung und Verbindungstest sind getrennte Schritte.",
   "wizard.connectManualHint":
@@ -653,7 +655,9 @@ const de: Record<TranslationKey, string> = {
     "Formatiere Überschriften und Listen konsistent gemäß dem freigegebenen Skill.",
   "editor.researchWithRefs": "Mit Referenzen recherchieren",
   "editor.chooseRefFolder": "Referenzordner wählen",
-  "editor.textToSend": "Zu sendender Text",
+  "editor.textToSend": "Aktionsbereich",
+  "editor.fullDocumentContext":
+    "Der vollständige aktuelle Dokumenttext wird immer als Kontext gesendet, einschließlich ungespeicherter Änderungen. Der Bereich bestimmt, welche Absätze die KI bearbeiten darf.",
   "editor.scope.thisParagraph": "Dieser Absatz",
   "editor.scope.selectedParagraphs": "Markierte Absätze ({count})",
   "editor.scope.chooseBody": "Textabsatz wählen",

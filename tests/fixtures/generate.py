@@ -11,6 +11,7 @@ def generate(root):
     root.mkdir(parents=True,exist_ok=True)
     bodies={
       'memo': p('DocPilot qualification memo')+p('Check the value')+p('Check the value')+p('Final unsaved keystroke: '),
+      'ai-notes': p('Document with notes')+'<w:p><w:r><w:t>Read the notes</w:t><w:footnoteReference w:id="1"/><w:endnoteReference w:id="2"/></w:r></w:p>'+p('Continue here'),
       'duplicate-paragraphs':p('Check the value')+p('Release')+p('Check the value'),
       'nested-numbering':'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>First step</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Nested step</w:t></w:r></w:p>',
       'merged-table':'<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'+p('Merged heading')+'</w:tc></w:tr><w:tr><w:tc>'+p('A')+'</w:tc><w:tc>'+p('B')+'</w:tc></w:tr></w:tbl>',
@@ -31,10 +32,14 @@ def generate(root):
                 parts[f'word/{kind}1.xml']=f'<w:{tag} xmlns:w="{W}">'+p(f'Protected {kind}')+f'</w:{tag}>'
                 rels.append((f'r{kind}',kind,f'{kind}1.xml'))
                 sect=f'<w:{kind}Reference w:type="default" r:id="r{kind}"/>'+sect
+        if name=='ai-notes':
+            for kind,note_id,text in [('footnote',1,'Footnote context: 42 microlitres'),('endnote',2,'Endnote context: retain the units')]:
+                parts[f'word/{kind}s.xml']=f'<w:{kind}s xmlns:w="{W}"><w:{kind} w:id="{note_id}">'+p(text)+f'</w:{kind}></w:{kind}s>'
+                rels.append((f'r{kind}',f'{kind}s',f'{kind}s.xml'))
         parts['word/document.xml']=f'<w:document xmlns:w="{W}" xmlns:r="{O[:-1]}"><w:body>'+body+f'<w:sectPr>{sect}</w:sectPr></w:body></w:document>'
         parts['word/_rels/document.xml.rels']=f'<Relationships xmlns="{R}">'+''.join(f'<Relationship Id="{rid}" Type="{O}{kind}" Target="{target}"/>' for rid,kind,target in rels)+'</Relationships>'
         parts['_rels/.rels']=f'<Relationships xmlns="{R}"><Relationship Id="rDoc" Type="{O}officeDocument" Target="word/document.xml"/></Relationships>'
-        ct={'document':'document.main','styles':'styles','numbering':'numbering','comments':'comments','header1':'header','footer1':'footer'}
+        ct={'document':'document.main','styles':'styles','numbering':'numbering','comments':'comments','header1':'header','footer1':'footer','footnotes':'footnotes','endnotes':'endnotes'}
         parts['[Content_Types].xml']='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+''.join(f'<Override PartName="/{path}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{ct[Path(path).stem]}+xml"/>' for path in parts if path.startswith('word/') and path.endswith('.xml'))+'</Types>'
         with ZipFile(root/f'{name}.docx','w') as z:
             for path,data in sorted(parts.items()):
