@@ -2198,8 +2198,9 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
   await page.mouse.click(line25.x + 12, line25.y + 7);
   await expect(highlight).toContainText("Cursor target 25");
   const afterMovePanelBounds = (await page.locator(".inline-popover").boundingBox())!;
+  const afterDocPageBounds = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
   expect(afterMovePanelBounds.y).toBeGreaterThan(panelBounds.y);
-  expect(afterMovePanelBounds.x).toBeGreaterThanOrEqual(docPageBounds.x + docPageBounds.width - 1);
+  expect(afterMovePanelBounds.x).toBeGreaterThanOrEqual(afterDocPageBounds.x + afterDocPageBounds.width - 1);
 
   // Keyboard navigation in editor also updates the highlighted target
   await page.keyboard.press("ArrowUp");
@@ -3334,18 +3335,28 @@ test("Ctrl+mousewheel zooms the document in and out and updates the toolbar zoom
 });
 
 test("AI assistant docks on the side without overlapping document text and supports left/right preference in Settings", async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
   await activate(page, true);
   await open(page);
-  await compose(page);
-
-  const panel = page.locator(".inline-popover");
   const docPage = page.locator(".production-editor .superdoc-page").first();
+  await expect(docPage).toBeVisible();
+  // Wait for SuperDoc's initial comments layout to settle before measuring the baseline page position.
+  await expect(page.locator(".production-editor .comment-placeholder").first()).toBeVisible();
+  const pageBeforeOpen = (await docPage.boundingBox())!;
+
+  await compose(page);
+  const panel = page.locator(".inline-popover");
   await expect(panel).toBeVisible();
+
+  // Pure overlay: opening the chatbubble must NOT shift or resize the document page.
+  const rightDocPage = (await docPage.boundingBox())!;
+  expect(Math.round(rightDocPage.x)).toBe(Math.round(pageBeforeOpen.x));
+  expect(Math.round(rightDocPage.width)).toBe(Math.round(pageBeforeOpen.width));
 
   // Default: right side of the document frame, zero overlap with the document page.
   const rightPanel = (await panel.boundingBox())!;
-  const rightDocPage = (await docPage.boundingBox())!;
   expect(rightPanel.x).toBeGreaterThanOrEqual(rightDocPage.x + rightDocPage.width - 1);
+  expect(rightPanel.x - (rightDocPage.x + rightDocPage.width)).toBeLessThanOrEqual(32);
   await shot(page, "ai-side-panel-right-light", false);
 
   // Switch to dark mode + German + Left side in Settings and confirm persistence across reload.
@@ -3357,17 +3368,17 @@ test("AI assistant docks on the side without overlapping document text and suppo
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
   await expect(page.getByRole("combobox", { name: "Position des KI-Assistenten", exact: true })).toHaveValue("left");
   await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
+  const pageBeforeLeft = (await docPage.boundingBox())!;
   await page.getByRole("button", { name: "KI", exact: true }).click();
 
   await expect(panel).toBeVisible();
+  const leftDocPage = (await docPage.boundingBox())!;
+  expect(Math.round(leftDocPage.x)).toBe(Math.round(pageBeforeLeft.x));
+  expect(Math.round(leftDocPage.width)).toBe(Math.round(pageBeforeLeft.width));
   await expect.poll(async () => {
     const lp = (await panel.boundingBox())!;
-    const ld = (await docPage.boundingBox())!;
-    return ld.x - (lp.x + lp.width);
-  }).toBeLessThanOrEqual(32);
-  const leftPanel = (await panel.boundingBox())!;
-  const leftDocPage = (await docPage.boundingBox())!;
-  expect(leftPanel.x + leftPanel.width).toBeLessThanOrEqual(leftDocPage.x + 1);
+    return lp.x;
+  }).toBeLessThan(leftDocPage.x);
   await shot(page, "ai-side-panel-left-dark-de", false);
 
   await page.reload();
@@ -3375,12 +3386,7 @@ test("AI assistant docks on the side without overlapping document text and suppo
   await expect(page.getByRole("status", { name: "Dokumentstatus" })).toContainText("Working copy opened.", { timeout: 30000 });
   await page.getByRole("button", { name: "KI", exact: true }).click();
   await expect(panel).toBeVisible();
-  await expect.poll(async () => {
-    const rl = (await panel.boundingBox())!;
-    const rd = (await docPage.boundingBox())!;
-    return rd.x - (rl.x + rl.width);
-  }).toBeLessThanOrEqual(32);
   const reloadedLeft = (await panel.boundingBox())!;
   const reloadedDocPage = (await docPage.boundingBox())!;
-  expect(reloadedLeft.x + reloadedLeft.width).toBeLessThanOrEqual(reloadedDocPage.x + 1);
+  expect(reloadedLeft.x).toBeLessThan(reloadedDocPage.x);
 });

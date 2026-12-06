@@ -1415,7 +1415,7 @@ body {
   border-left-color: #2d3e47;
   border-bottom-color: #2d3e47;
 }
-:root[data-theme="dark"] .workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
+:root[data-theme="dark"] .inline-popover.ai-chat-bubble.ai-side-left::before {
   border-left-color: transparent;
   border-bottom-color: transparent;
   border-right-color: #2d3e47;
@@ -1427,15 +1427,6 @@ body {
 :root[data-theme="dark"] .popover-footer {
   background: #141d22;
   border-top-color: #27363e;
-}
-@media (max-width: 600px) {
-  :root[data-theme="dark"] .inline-popover.ai-chat-bubble::before,
-  :root[data-theme="dark"] .workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
-    border-left-color: #2d3e47;
-    border-top-color: #2d3e47;
-    border-right-color: transparent;
-    border-bottom-color: transparent;
-  }
 }
 @media (max-width: 850px) {
   .session-history-panel.has-details {
@@ -1753,23 +1744,10 @@ body {
   left: 12px;
   right: 12px;
 }
-.workspace-body {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: row;
-  overflow: hidden;
-  position: relative;
-}
-.workspace-body.ai-side-left {
-  flex-direction: row-reverse;
-}
 .production-editor {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  height: 100%;
   overflow: auto;
   background: #e3e7e9;
   max-width: 100%;
@@ -1950,31 +1928,9 @@ body {
   background: white;
   color: var(--accent);
 }
-.ai-bubble-lane {
-  position: relative;
-  z-index: 20;
-  flex: 0 0 clamp(304px, 34vw, 392px);
-  width: clamp(304px, 34vw, 392px);
-  min-width: 0;
-  height: 100%;
-  padding: 0 12px 12px 0;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  pointer-events: none;
-  background: transparent;
-}
-.workspace-body.ai-side-left .ai-bubble-lane {
-  padding: 0 0 12px 12px;
-}
-.ai-bubble-lane.review-lane {
-  flex-basis: clamp(324px, 40vw, 444px);
-  width: clamp(324px, 40vw, 444px);
-}
 .inline-popover {
-  position: relative;
-  pointer-events: auto;
-  width: 100%;
+  position: fixed;
+  z-index: 1200;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1999,7 +1955,7 @@ body {
   border-bottom: 1px solid #cfd9dd;
   transition: opacity 0.12s;
 }
-.workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
+.inline-popover.ai-chat-bubble.ai-side-left::before {
   left: auto;
   right: -7px;
   border-left: 0;
@@ -2009,34 +1965,6 @@ body {
 }
 .inline-popover.ai-chat-bubble.no-tail::before {
   opacity: 0;
-}
-@media (max-width: 600px) {
-  .workspace-body,
-  .workspace-body.ai-side-left {
-    flex-direction: column;
-  }
-  .ai-bubble-lane,
-  .ai-bubble-lane.review-lane,
-  .workspace-body.ai-side-left .ai-bubble-lane {
-    flex: 0 0 54%;
-    width: 100%;
-    height: auto;
-    padding: 8px 12px 12px;
-  }
-  .inline-popover.ai-chat-bubble {
-    margin-top: 0 !important;
-    transform: none !important;
-    max-height: 100% !important;
-  }
-  .inline-popover.ai-chat-bubble::before,
-  .workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
-    left: 24px;
-    right: auto;
-    top: -7px;
-    border: 0;
-    border-left: 1px solid #cfd9dd;
-    border-top: 1px solid #cfd9dd;
-  }
 }
 .popover-header {
   display: flex;
@@ -3359,7 +3287,7 @@ body {
   border-left-color: #2d3e47;
   border-bottom-color: #2d3e47;
 }
-:root[data-theme="dark"] .workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
+:root[data-theme="dark"] .inline-popover.ai-chat-bubble.ai-side-left::before {
   border-left-color: transparent;
   border-bottom-color: transparent;
   border-right-color: #2d3e47;
@@ -3371,15 +3299,6 @@ body {
 :root[data-theme="dark"] .popover-footer {
   background: #141d22;
   border-top-color: #27363e;
-}
-@media (max-width: 600px) {
-  :root[data-theme="dark"] .inline-popover.ai-chat-bubble::before,
-  :root[data-theme="dark"] .workspace-body.ai-side-left .inline-popover.ai-chat-bubble::before {
-    border-left-color: #2d3e47;
-    border-top-color: #2d3e47;
-    border-right-color: transparent;
-    border-bottom-color: transparent;
-  }
 }
 @media (max-width: 850px) {
   :root[data-theme="dark"] .session-history-bubble::before,

@@ -211,12 +211,13 @@ export function EditorWorkspace({
     [menu, setMenu] = useState<"file" | "demo">(),
     [pillPosition, setPillPosition] = useState<{ left: number; top: number }>(),
     [bubblePos, setBubblePos] = useState<{
+      left: number;
       top: number;
-      pullX: number;
-      tailTop: number | null;
+      width: number;
       maxHeight: number;
-    }>({ top: 12, pullX: 0, tailTop: null, maxHeight: 560 });
-  const bubbleLaneRef = useRef<HTMLDivElement>(null);
+      tailTop: number | null;
+      side: "left" | "right";
+    }>({ left: 12, top: 100, width: 360, maxHeight: 560, tailTop: null, side: "right" });
   const workspaceRef = useRef<HTMLDivElement>(null),
     scrollportRef = useRef<HTMLElement>(null),
     savedScroll = useRef({ top: 0, left: 0 });
@@ -1620,51 +1621,70 @@ export function EditorWorkspace({
       }
 
       if (!popup) return;
-      const lane = bubbleLaneRef.current;
       const bubble = popupRef.current;
       const scrollport = scrollportRef.current;
-      if (!lane || !scrollport) return;
+      if (!scrollport) return;
 
-      const laneRect = lane.getBoundingClientRect();
       const pageRect = document
         .querySelector<HTMLElement>(".production-editor .superdoc-page")
         ?.getBoundingClientRect();
       const toolbarRect = document
         .querySelector<HTMLElement>(".production-editor .superdoc-toolbar-container")
         ?.getBoundingClientRect();
+      const footerRect = document
+        .querySelector<HTMLElement>(".document-footer")
+        ?.getBoundingClientRect();
 
-      const gap = 14;
-      let pullX = 0;
+      const edgePad = 12;
+      const pageGap = 16;
+      const preferredMax = review || answer ? 420 : 372;
+      const minComfortWidth = 280;
+      const viewportLimit = Math.max(240, window.innerWidth - edgePad * 2);
+
+      let width = Math.min(preferredMax, viewportLimit);
+      let left = aiPanelSide === "right"
+        ? Math.max(edgePad, window.innerWidth - width - edgePad)
+        : edgePad;
+      let overlapsPage = false;
+
       if (pageRect && pageRect.width > 0) {
         if (aiPanelSide === "right") {
-          const rightComments = commentRects
-            .filter((r) => r.left >= pageRect.right - 8)
-            .map((r) => r.right);
-          const frameEdge = Math.max(pageRect.right, ...rightComments);
-          const spare = laneRect.left - frameEdge - gap;
-          // Pull bubble inward toward the document frame without ever crossing its edge.
-          if (spare > 0) pullX = -Math.round(spare);
+          const availableRight = Math.floor(window.innerWidth - pageRect.right - pageGap - edgePad);
+          if (availableRight >= minComfortWidth) {
+            width = Math.min(preferredMax, availableRight);
+            left = Math.round(pageRect.right + pageGap);
+          } else {
+            width = Math.min(preferredMax, viewportLimit);
+            left = Math.max(edgePad, Math.round(window.innerWidth - width - edgePad));
+            overlapsPage = left < pageRect.right + 4;
+          }
         } else {
-          const leftComments = commentRects
-            .filter((r) => r.right <= pageRect.left + 8)
-            .map((r) => r.left);
-          const frameEdge = Math.min(pageRect.left, ...leftComments);
-          const spare = frameEdge - laneRect.right - gap;
-          if (spare > 0) pullX = Math.round(spare);
+          const availableLeft = Math.floor(pageRect.left - pageGap - edgePad);
+          if (availableLeft >= minComfortWidth) {
+            width = Math.min(preferredMax, availableLeft);
+            left = Math.round(pageRect.left - pageGap - width);
+          } else {
+            width = Math.min(preferredMax, viewportLimit);
+            left = edgePad;
+            overlapsPage = left + width > pageRect.left - 4;
+          }
         }
       }
 
-      const toolbarClearance =
-        toolbarRect && toolbarRect.height > 0
-          ? Math.max(12, Math.round(toolbarRect.bottom - laneRect.top + 10))
-          : 12;
-      const minTop = toolbarClearance;
-      const bottomPad = 12;
-      const maxHeight = Math.max(220, Math.round(laneRect.height - minTop - bottomPad));
+      const minTop = Math.max(
+        58,
+        toolbarRect && toolbarRect.height > 0 ? Math.round(toolbarRect.bottom + 10) : 58,
+      );
+      const maxBottom = Math.min(
+        window.innerHeight - edgePad,
+        footerRect && footerRect.height > 0 ? Math.round(footerRect.top - edgePad) : window.innerHeight - edgePad,
+      );
+      const maxHeight = Math.max(200, maxBottom - minTop);
       const bubbleHeight = Math.min(
         bubble ? Math.round(bubble.getBoundingClientRect().height) : 420,
         maxHeight,
       );
+      const maxTop = Math.max(minTop, maxBottom - bubbleHeight);
 
       const address: SelectionTarget | undefined = target
         ? {
@@ -1680,45 +1700,34 @@ export function EditorWorkspace({
       const targetRect = address
         ? ui.viewport.getRect({ target: address }).rect
         : undefined;
-      const pageTop = pageRect
-        ? Math.max(minTop, Math.round(pageRect.top - laneRect.top))
-        : minTop;
-      const maxTop = Math.max(minTop, Math.round(laneRect.height - bubbleHeight - bottomPad));
+      const pageTop = pageRect ? Math.max(minTop, Math.round(pageRect.top)) : minTop;
 
       let top = Math.min(maxTop, pageTop);
       let tailTop: number | null = null;
       if (targetRect && targetRect.height > 0) {
         const targetCenter = targetRect.top + targetRect.height / 2;
-        const visibleInEditor =
-          targetCenter >= laneRect.top + minTop &&
-          targetCenter <= laneRect.bottom - bottomPad;
-        const desiredTop = Math.round(targetCenter - laneRect.top - Math.min(120, bubbleHeight / 3));
+        const visibleInEditor = targetCenter >= minTop && targetCenter <= maxBottom;
+        const desiredTop = Math.round(targetCenter - Math.min(120, bubbleHeight / 3));
         top = Math.max(minTop, Math.min(maxTop, desiredTop));
-        if (visibleInEditor) {
-          const bubbleTopInViewport = laneRect.top + top;
+        if (visibleInEditor && !overlapsPage) {
           const maxTail = Math.max(26, bubbleHeight - 68);
-          tailTop = Math.round(
-            Math.max(26, Math.min(maxTail, targetCenter - bubbleTopInViewport)),
-          );
+          tailTop = Math.round(Math.max(26, Math.min(maxTail, targetCenter - top)));
         }
-      } else if (pageRect && pageRect.height > 0) {
-        const anchorY = Math.max(
-          laneRect.top + minTop + 32,
-          Math.min(laneRect.bottom - bottomPad - 32, pageRect.top + 48),
-        );
+      } else if (pageRect && pageRect.height > 0 && !overlapsPage) {
+        const anchorY = Math.max(minTop + 32, Math.min(maxBottom - 32, pageRect.top + 48));
         const maxTail = Math.max(26, bubbleHeight - 68);
-        tailTop = Math.round(
-          Math.max(26, Math.min(maxTail, anchorY - (laneRect.top + top))),
-        );
+        tailTop = Math.round(Math.max(26, Math.min(maxTail, anchorY - top)));
       }
 
       setBubblePos((prev) =>
+        prev.left === left &&
         prev.top === top &&
-        prev.pullX === pullX &&
+        prev.width === width &&
+        prev.maxHeight === maxHeight &&
         prev.tailTop === tailTop &&
-        prev.maxHeight === maxHeight
+        prev.side === aiPanelSide
           ? prev
-          : { top, pullX, tailTop, maxHeight },
+          : { left, top, width, maxHeight, tailTop, side: aiPanelSide },
       );
     }
     place();
@@ -2205,7 +2214,6 @@ export function EditorWorkspace({
           </div>
         </div>
       ) : (
-        <div className={`workspace-body ai-side-${aiPanelSide}`}>
         <section
           ref={scrollportRef}
           aria-label={t("editor.editorAria")}
@@ -2347,11 +2355,9 @@ export function EditorWorkspace({
             onException={(e) => setError(JSON.stringify(e))}
           />
         </section>
+      )}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
       {visible && popup && (
-        <div
-          ref={bubbleLaneRef}
-          className={`ai-bubble-lane${review || answer ? " review-lane" : ""}`}
-        >
         <aside
           ref={popupRef}
           role="dialog"
@@ -2363,11 +2369,12 @@ export function EditorWorkspace({
                 ? t("editor.answerDialogAria")
                 : t("editor.composerDialogAria")
           }
-          className={`inline-popover ai-chat-bubble ${review || answer ? "review-popover" : ""}${bubblePos.tailTop === null ? " no-tail" : ""} docked`}
+          className={`inline-popover ai-chat-bubble ai-side-${bubblePos.side} ${review || answer ? "review-popover" : ""}${bubblePos.tailTop === null ? " no-tail" : ""} docked`}
           style={{
-            marginTop: bubblePos.top,
+            left: bubblePos.left,
+            top: bubblePos.top,
+            width: bubblePos.width,
             maxHeight: bubblePos.maxHeight,
-            transform: bubblePos.pullX ? `translateX(${bubblePos.pullX}px)` : undefined,
             ["--ai-tail-top" as string]: `${bubblePos.tailTop ?? 32}px`,
           }}
           onKeyDown={(e) => {
@@ -2892,11 +2899,7 @@ export function EditorWorkspace({
             </footer>
           )}
         </aside>
-        </div>
       )}
-        </div>
-      )}
-      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
         <div
           className="inline-ai-actions"
