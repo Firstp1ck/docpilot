@@ -164,7 +164,7 @@ function ProviderCard({
           ? new Date(status.lastChecked * 1000).toLocaleString()
           : "Never"}
       </p>
-      {status.authState !== "signed_in" && (
+      {status.authState !== "signed_in" && status.healthState !== "ready" && (
         <>
           <div className="command">
             <code>{status.authCommand}</code>

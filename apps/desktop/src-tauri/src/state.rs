@@ -141,6 +141,10 @@ impl AppState {
             && status.auth_state != AuthState::SignedOut
         {
             status.health_state = previous.health_state;
+            if status.auth_state == AuthState::Unknown && previous.auth_state == AuthState::SignedIn
+            {
+                status.auth_state = AuthState::SignedIn;
+            }
         }
         if lock(&self.qualifications)?
             .get(&status.provider)
