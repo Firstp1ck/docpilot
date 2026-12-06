@@ -1,0 +1,548 @@
+use crate::{
+    documents::Documents,
+    error::{Error, Result},
+    prompt::{self, Action},
+    providers::{
+        Adapter, Provider, ProviderStatus,
+        cache::{CacheKey, CompletionCache},
+        runner,
+    },
+    references::{Broker, References},
+    skill::{ApprovedSkill, Skills},
+    storage::{hash, private_dir},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
+
+pub fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    mutex.lock().map_err(|_| {
+        Error::new(
+            "state",
+            "Application state is unavailable; restart and recover the working copy",
+        )
+    })
+}
+struct Job {
+    token: CancellationToken,
+    slot: String,
+    generation: u64,
+}
+pub(crate) struct JobGuard<'a> {
+    state: &'a AppState,
+    id: String,
+    generation: u64,
+    token: CancellationToken,
+}
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        self.token.cancel();
+        if let Ok(mut jobs) = self.state.jobs.lock() {
+            if jobs
+                .get(&self.id)
+                .is_some_and(|j| j.generation == self.generation)
+            {
+                jobs.remove(&self.id);
+            }
+        }
+    }
+}
+pub struct AppState {
+    pub root: PathBuf,
+    pub documents: Mutex<Documents>,
+    pub references: Mutex<Option<References>>,
+    pub skills: Mutex<Skills>,
+    pub statuses: Mutex<BTreeMap<Provider, ProviderStatus>>,
+    pub cache: Mutex<CompletionCache>,
+    jobs: Mutex<BTreeMap<String, Job>>,
+    generation: AtomicU64,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiRequest {
+    pub request_id: String,
+    pub provider: Provider,
+    pub model: Option<String>,
+    pub action: Action,
+    pub doc_id: Option<String>,
+    pub snapshot: String,
+    pub context: Value,
+    pub intent: String,
+    pub manual: bool,
+    pub block_id: Option<String>,
+    pub offset: Option<usize>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiResponse {
+    pub request_id: String,
+    pub generation: u64,
+    pub doc_id: Option<String>,
+    pub snapshot: String,
+    pub skill_hash: Option<String>,
+    pub output: Value,
+    pub sources: Vec<crate::references::Chunk>,
+    pub warnings: Vec<String>,
+}
+impl AppState {
+    pub fn new(root: PathBuf) -> Result<Self> {
+        private_dir(&root)?;
+        Ok(Self {
+            documents: Mutex::new(Documents::load(root.join("sessions"))?),
+            references: Mutex::new(None),
+            skills: Mutex::new(Skills::new(root.clone())?),
+            statuses: Mutex::new(BTreeMap::new()),
+            root,
+            cache: Mutex::new(CompletionCache::default()),
+            jobs: Mutex::new(BTreeMap::new()),
+            generation: AtomicU64::new(0),
+        })
+    }
+    pub fn cancel(&self, request_id: &str) -> Result<()> {
+        if let Some(job) = lock(&self.jobs)?.remove(request_id) {
+            job.token.cancel();
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+    pub fn invalidate(&self) -> Result<()> {
+        for (_, job) in std::mem::take(&mut *lock(&self.jobs)?) {
+            job.token.cancel();
+        }
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        lock(&self.cache)?.invalidate();
+        Ok(())
+    }
+    pub(crate) fn begin(&self, request_id: &str, slot: String) -> Result<(u64, CancellationToken)> {
+        if request_id.len() > 64
+            || request_id.is_empty()
+            || !request_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            return Err(Error::new(
+                "request_id",
+                "Request ID must be 1–64 ASCII letters, digits, hyphens or underscores",
+            ));
+        }
+        let mut jobs = lock(&self.jobs)?;
+        for job in jobs.values().filter(|j| {
+            j.slot == slot || (!slot.ends_with("completion") && j.slot.ends_with("completion"))
+        }) {
+            job.token.cancel();
+        }
+        jobs.retain(|_, j| !j.token.is_cancelled());
+        if jobs.contains_key(request_id) {
+            return Err(Error::new("request_id", "Request ID is already running"));
+        }
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let token = CancellationToken::new();
+        jobs.insert(
+            request_id.into(),
+            Job {
+                token: token.clone(),
+                slot,
+                generation,
+            },
+        );
+        Ok((generation, token))
+    }
+    pub(crate) fn guard(
+        &self,
+        request_id: &str,
+        generation: u64,
+        token: CancellationToken,
+    ) -> JobGuard<'_> {
+        JobGuard {
+            state: self,
+            id: request_id.into(),
+            generation,
+            token,
+        }
+    }
+    pub async fn request(
+        &self,
+        request: AiRequest,
+        scratch: Option<ApprovedSkill>,
+    ) -> Result<AiResponse> {
+        if request.action == Action::Autocomplete {
+            if request
+                .block_id
+                .as_ref()
+                .is_none_or(|s| s.is_empty() || s.len() > 64)
+                || request.offset.is_none()
+            {
+                return Err(Error::new(
+                    "completion",
+                    "Completion requires a block ID and caret offset",
+                ));
+            }
+            let preceding = request.context["preceding"].as_str().unwrap_or("");
+            let following = request.context["following"].as_str().unwrap_or("");
+            if preceding.chars().count() > 1500 || following.chars().count() > 300 {
+                return Err(Error::new(
+                    "completion",
+                    "Completion context exceeds 1500/300 characters",
+                ));
+            }
+        }
+        if let Some(doc_id) = &request.doc_id {
+            lock(&self.documents)?.get(doc_id)?;
+        }
+        if let Some(model) = &request.model {
+            if model.len() > 128 || model.chars().any(char::is_control) {
+                return Err(Error::new("model", "Invalid model name"));
+            }
+        }
+        let approved = match scratch {
+            Some(skill) => Some(skill),
+            None => lock(&self.skills)?.active()?,
+        };
+        let slot = format!(
+            "{}:{}",
+            request.doc_id.as_deref().unwrap_or("setup"),
+            if request.action == Action::Autocomplete {
+                "completion"
+            } else {
+                "proposal"
+            }
+        );
+        let (generation, token) = self.begin(&request.request_id, slot)?;
+        let _guard = JobGuard {
+            state: self,
+            id: request.request_id.clone(),
+            generation,
+            token: token.clone(),
+        };
+        let seconds = if request.action == Action::Autocomplete {
+            if request.manual { 15 } else { 4 }
+        } else if request.action == Action::Probe {
+            20
+        } else {
+            180
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(seconds),
+            self.request_inner(&request, approved.as_ref(), generation, token.clone()),
+        )
+        .await
+        .map_err(|_| Error::new("timeout", "Overall AI request deadline exceeded"))?;
+        let valid = lock(&self.jobs)?
+            .get(&request.request_id)
+            .is_some_and(|j| j.generation == generation && !j.token.is_cancelled());
+        if !valid || token.is_cancelled() {
+            return Err(Error::new(
+                "cancelled",
+                "Request generation changed; late response discarded",
+            ));
+        }
+        if let Some(status) = lock(&self.statuses)?.get_mut(&request.provider) {
+            use crate::providers::{AuthState, HealthState};
+            status.last_checked = crate::providers::timestamp();
+            match &result {
+                Ok(_) => {
+                    status.auth_state = AuthState::SignedIn;
+                    status.health_state = HealthState::Ready;
+                    status.detail = None;
+                }
+                Err(e) => {
+                    status.health_state = match e.code.as_str() {
+                        "policy_blocked" => HealthState::PolicyBlocked,
+                        "quota" => HealthState::Quota,
+                        "incompatible" | "provider_output" | "model_output" => {
+                            HealthState::Incompatible
+                        }
+                        _ => HealthState::Offline,
+                    };
+                    if e.code == "signed_out" {
+                        status.auth_state = AuthState::SignedOut;
+                    }
+                    status.detail = Some(e.message.clone());
+                }
+            }
+        }
+        result
+    }
+    async fn request_inner(
+        &self,
+        request: &AiRequest,
+        approved: Option<&ApprovedSkill>,
+        generation: u64,
+        token: CancellationToken,
+    ) -> Result<AiResponse> {
+        if !matches!(request.action, Action::Scratch | Action::Probe)
+            && lock(&self.skills)?
+                .active()?
+                .as_ref()
+                .map(|s| &s.skill_hash)
+                != approved.map(|s| &s.skill_hash)
+        {
+            return Err(Error::new(
+                "skill_changed",
+                "Approved skill changed before the request started; request fresh context",
+            ));
+        }
+        let cache_key = if request.action == Action::Autocomplete {
+            Some(CacheKey {
+                provider: request.provider,
+                model: request.model.clone().unwrap_or_default(),
+                skill_hash: approved.map(|s| s.skill_hash.clone()).unwrap_or_default(),
+                doc_id: request.doc_id.clone().ok_or_else(|| {
+                    Error::new("completion", "Completion requires an open document")
+                })?,
+                block_id: request.block_id.clone().unwrap(),
+                offset: request.offset.unwrap(),
+                context_hash: hash(&serde_json::to_vec(&request.context)?),
+            })
+        } else {
+            None
+        };
+        let mut broker = {
+            let refs = lock(&self.references)?;
+            refs.as_ref()
+                .filter(|_| {
+                    request.action != Action::Autocomplete && request.action != Action::Probe
+                })
+                .map(|r| Broker::new(&r.revision))
+        };
+        let mut evidence = json!({"brokerEnabled":broker.is_some(),"excerpts":[]});
+        let make_response = |output, sources| AiResponse {
+            request_id: request.request_id.clone(),
+            generation,
+            doc_id: request.doc_id.clone(),
+            snapshot: request.snapshot.clone(),
+            skill_hash: approved.map(|s| s.skill_hash.clone()),
+            output,
+            sources,
+            warnings: vec![],
+        };
+        if let Some(key) = &cache_key {
+            if let Some(suffix) = lock(&self.cache)?.get(key) {
+                return Ok(make_response(
+                    json!({"v":1,"snapshot":request.snapshot,"suffix":suffix}),
+                    vec![],
+                ));
+            }
+        }
+        let initial = prompt::build(
+            request.action,
+            approved,
+            &request.snapshot,
+            request.context.clone(),
+            &request.intent,
+            evidence.clone(),
+            request.action == Action::SkillDraft && approved.is_none(),
+        )?;
+        let executable = crate::providers::detect(request.provider).ok_or_else(|| {
+            Error::new(
+                "missing_provider",
+                "Install the selected CLI and inspect its status",
+            )
+        })?;
+        let mut adapter = Adapter::qualify(
+            request.provider,
+            executable,
+            &self.root,
+            &initial["outputSchema"],
+        )
+        .await?;
+        if let Some(model) = &request.model {
+            if !model.is_empty() {
+                adapter.args.extend(["--model".into(), model.clone()]);
+            }
+        }
+        let per_turn = match request.action {
+            Action::Autocomplete => {
+                if request.manual {
+                    15
+                } else {
+                    4
+                }
+            }
+            Action::Probe => 20,
+            _ => 90,
+        };
+        let mut sources = vec![];
+        let work = async {
+            for round in 0..=2 {
+                let envelope = prompt::build(
+                    request.action,
+                    approved,
+                    &request.snapshot,
+                    request.context.clone(),
+                    &request.intent,
+                    evidence.clone(),
+                    request.action == Action::SkillDraft && approved.is_none(),
+                )?;
+                let output = adapter
+                    .execute(
+                        &envelope,
+                        &runner::neutral_root(&self.root),
+                        Duration::from_secs(per_turn),
+                        token.clone(),
+                    )
+                    .await?;
+                if matches!(output["kind"].as_str(), Some("search" | "read")) {
+                    let mut_ref = broker.as_mut().ok_or_else(|| {
+                        Error::new("broker_scope", "Research is disabled for this request")
+                    })?;
+                    let chunks = {
+                        let refs = lock(&self.references)?;
+                        mut_ref.handle(
+                            refs.as_ref().ok_or_else(|| {
+                                Error::new("broker_scope", "Reference root is no longer selected")
+                            })?,
+                            &output,
+                        )?
+                    };
+                    for chunk in chunks {
+                        if !sources
+                            .iter()
+                            .any(|c: &crate::references::Chunk| c.id == chunk.id)
+                        {
+                            sources.push(chunk);
+                        }
+                    }
+                    evidence = json!({"brokerEnabled":true,"round":round+1,"excerpts":sources});
+                    continue;
+                }
+                prompt::validate_output(request.action.schema(), &output)?;
+                if request.action != Action::SkillDraft && output["snapshot"] != request.snapshot {
+                    return Err(Error::new(
+                        "stale_snapshot",
+                        "Model response belongs to a different snapshot",
+                    ));
+                }
+                if let Some(citations) = output["sources"].as_array() {
+                    for id in citations {
+                        if !broker
+                            .as_ref()
+                            .is_some_and(|b| b.issued_ids().contains(id.as_str().unwrap_or("")))
+                        {
+                            return Err(Error::new(
+                                "citation",
+                                "Model cited a source not issued in this request",
+                            ));
+                        }
+                    }
+                }
+                if matches!(request.action, Action::Edit | Action::Formatting) {
+                    validate_targets(&request.context, &output)?;
+                }
+                let mut warnings = vec![];
+                if request.action == Action::SkillDraft {
+                    let content = output["content"].as_str().unwrap();
+                    warnings = crate::skill::validate(
+                        content,
+                        &sources.iter().map(|c| c.text.clone()).collect::<Vec<_>>(),
+                    )?
+                    .warnings;
+                    let examples: std::collections::BTreeSet<_> = content
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("### Example "))
+                        .collect();
+                    if examples.len() < 12 {
+                        return Err(Error::new(
+                            "skill_examples",
+                            "Generated skill must include at least twelve distinct generalized examples headed ### Example 1, ### Example 2, and so on",
+                        ));
+                    }
+                }
+                if request.action == Action::Probe && output["text"] != "DOCPILOT_READY" {
+                    return Err(Error::new("probe", "Connection challenge failed"));
+                }
+                if let Some(key) = &cache_key {
+                    if !token.is_cancelled() {
+                        lock(&self.cache)?
+                            .put(key.clone(), output["suffix"].as_str().unwrap().into());
+                    }
+                }
+                let mut response = make_response(output, sources);
+                response.warnings = warnings;
+                return Ok(response);
+            }
+            Err(Error::new(
+                "broker_limit",
+                "Provider exhausted two follow-up rounds without a final response",
+            ))
+        };
+        tokio::time::timeout(
+            Duration::from_secs(if request.action == Action::Autocomplete {
+                per_turn
+            } else if request.action == Action::Probe {
+                20
+            } else {
+                180
+            }),
+            work,
+        )
+        .await
+        .map_err(|_| {
+            token.cancel();
+            Error::new("timeout", "Overall AI request deadline exceeded")
+        })?
+    }
+}
+fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {
+    let targets = context["targets"]
+        .as_array()
+        .ok_or_else(|| Error::new("targets", "Proposal context needs target handles"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    for op in proposal["ops"].as_array().unwrap() {
+        let target = targets
+            .iter()
+            .find(|t| t["handle"] == op["target"])
+            .ok_or_else(|| Error::new("targets", "Proposal uses an unknown target handle"))?;
+        let kind = op["op"].as_str().unwrap();
+        let handle = op["target"].as_str().unwrap();
+        if !target["allowed"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == kind))
+            || !seen.insert((handle, kind))
+        {
+            return Err(Error::new(
+                "targets",
+                "Unsupported or duplicate operation for this target",
+            ));
+        }
+        if let Some(style) = op.get("style") {
+            if !context["styles"]
+                .as_array()
+                .is_some_and(|a| a.contains(style))
+            {
+                return Err(Error::new("targets", "Unknown document style handle"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_job_guard_cannot_remove_a_new_generation_with_the_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().into()).unwrap();
+        let (first, token) = state.begin("request_1", "d1:completion".into()).unwrap();
+        let old = state.guard("request_1", first, token.clone());
+        state.cancel("request_1").unwrap();
+        let (second, next) = state.begin("request_1", "d1:completion".into()).unwrap();
+        drop(old);
+        assert!(token.is_cancelled());
+        assert!(!next.is_cancelled());
+        assert_eq!(lock(&state.jobs).unwrap()["request_1"].generation, second);
+        state.invalidate().unwrap();
+        assert!(next.is_cancelled());
+        assert!(lock(&state.jobs).unwrap().is_empty());
+    }
+}

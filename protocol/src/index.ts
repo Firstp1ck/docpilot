@@ -1,4 +1,5 @@
 import Ajv2020 from 'ajv/dist/2020.js';
+import answer from '../schemas/answer.json';
 import edit from '../schemas/edit-proposal.json';
 import completion from '../schemas/completion.json';
 import research from '../schemas/research-request.json';
@@ -16,7 +17,8 @@ export interface EditProposal {v:1;snapshot:string;sources:string[];ops:EditOp[]
 export interface Completion {v:1;snapshot:string;suffix:string}
 export type ResearchRequest={v:1;kind:'search';query:string;limit:number}|{v:1;kind:'read';chunkIds:string[]};
 export interface SkillDraft {v:1;kind:'skill-draft';content:string}
-export const schemas={'edit-proposal':edit,completion,'research-request':research,search,read,'skill-draft':skill,'ws-messages':ws};
+export interface Answer {v:1;snapshot:string;text:string;sources:string[]}
+export const schemas={answer,'edit-proposal':edit,completion,'research-request':research,search,read,'skill-draft':skill,'ws-messages':ws};
 const ajv=new Ajv2020({allErrors:true,strict:true,unicodeRegExp:true});
 const validators=Object.fromEntries(Object.entries(schemas).map(([name,schema])=>[name,ajv.compile(schema)]));
 export function validate(kind:keyof typeof schemas,value:unknown):void {

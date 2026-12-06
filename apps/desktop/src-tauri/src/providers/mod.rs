@@ -1,0 +1,560 @@
+pub mod cache;
+pub mod install;
+pub mod runner;
+use crate::{
+    error::{Error, Result},
+    storage::{atomic_write, private_dir},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Claude,
+    Codex,
+    Agy,
+}
+impl Provider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+        }
+    }
+    pub fn auth_command(self) -> &'static str {
+        match self {
+            Self::Claude => "claude auth login",
+            Self::Codex => "codex login",
+            Self::Agy => "agy",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthState {
+    Unknown,
+    SignedOut,
+    SignedIn,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthState {
+    Untested,
+    Ready,
+    Offline,
+    Quota,
+    PolicyBlocked,
+    Incompatible,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderStatus {
+    pub provider: Provider,
+    pub executable: Option<PathBuf>,
+    pub installed_version: Option<String>,
+    pub auth_state: AuthState,
+    pub health_state: HealthState,
+    pub last_checked: u64,
+    pub auth_command: String,
+    pub detail: Option<String>,
+}
+pub fn timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+pub fn candidates(
+    provider: Provider,
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    local: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = vec![];
+    if let Some(path) = path {
+        dirs.extend(std::env::split_paths(path).filter(|p| p.is_absolute()));
+    }
+    if let Some(home) = home {
+        dirs.extend([
+            home.join(".local/bin"),
+            home.join(".cargo/bin"),
+            home.join(".npm-global/bin"),
+        ]);
+    }
+    if let Some(local) = local {
+        dirs.extend([
+            local.join("agy/bin"),
+            local.join("Microsoft/WinGet/Links"),
+            local.join("Programs/ClaudeCode"),
+        ]);
+    }
+    #[cfg(unix)]
+    dirs.extend([PathBuf::from("/usr/local/bin"), PathBuf::from("/usr/bin")]);
+    let mut seen = BTreeSet::new();
+    dirs.into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .map(|p| {
+            p.join(if cfg!(windows) {
+                format!("{}.exe", provider.name())
+            } else {
+                provider.name().into()
+            })
+        })
+        .collect()
+}
+pub fn detect(provider: Provider) -> Option<PathBuf> {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let paths = candidates(
+        provider,
+        std::env::var_os("PATH").as_deref(),
+        home.as_deref(),
+        local.as_deref(),
+    );
+    #[cfg(windows)]
+    let mut paths = paths;
+    #[cfg(windows)]
+    {
+        use winreg::{
+            RegKey,
+            enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+        };
+        for (hive, key) in [
+            (HKEY_CURRENT_USER, "Environment"),
+            (
+                HKEY_LOCAL_MACHINE,
+                "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+            ),
+        ] {
+            if let Ok(key) = RegKey::predef(hive).open_subkey(key) {
+                if let Ok(path) = key.get_value::<String, _>("Path") {
+                    let mut path = path;
+                    for (key, value) in std::env::vars() {
+                        path = path.replace(&format!("%{key}%"), &value);
+                    }
+                    paths.extend(candidates(
+                        provider,
+                        Some(std::ffi::OsStr::new(&path)),
+                        None,
+                        None,
+                    ));
+                }
+            }
+        }
+        if provider == Provider::Codex {
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                paths.push(
+                    PathBuf::from(appdata).join("npm/node_modules/@openai/codex/bin/codex.js"),
+                );
+            }
+        }
+    }
+    paths
+        .into_iter()
+        .find(|p| {
+            if !p.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if p.metadata()
+                    .is_ok_and(|m| m.permissions().mode() & 0o111 == 0)
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .and_then(|p| p.canonicalize().ok())
+}
+pub fn parse_auth(provider: Provider, output: &str, success: bool) -> AuthState {
+    match provider {
+        Provider::Claude => {
+            if let Ok(value) = serde_json::from_str::<Value>(output) {
+                match value["loggedIn"].as_bool() {
+                    Some(true) if success => AuthState::SignedIn,
+                    Some(false) => AuthState::SignedOut,
+                    _ => AuthState::Unknown,
+                }
+            } else {
+                AuthState::Unknown
+            }
+        }
+        Provider::Codex => {
+            let s = output.to_lowercase();
+            if success && (s.contains("logged in using") || s.contains("logged in with")) {
+                AuthState::SignedIn
+            } else if s.contains("not logged in") {
+                AuthState::SignedOut
+            } else {
+                AuthState::Unknown
+            }
+        }
+        Provider::Agy => AuthState::Unknown,
+    }
+}
+pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
+    let mut status = ProviderStatus {
+        provider,
+        executable: detect(provider),
+        installed_version: None,
+        auth_state: AuthState::Unknown,
+        health_state: HealthState::Untested,
+        last_checked: timestamp(),
+        auth_command: provider.auth_command().into(),
+        detail: None,
+    };
+    if tokio::time::timeout(Duration::from_secs(5), inspect_status(&mut status, jobs))
+        .await
+        .is_err()
+    {
+        status.auth_state = AuthState::Unknown;
+        status.detail=Some("Status inspection reached its five-second deadline; sign-in and connection readiness remain unconfirmed".into());
+    }
+    status
+}
+async fn inspect_status(status: &mut ProviderStatus, jobs: &Path) {
+    let provider = status.provider;
+    let Some(executable) = &status.executable else {
+        return;
+    };
+    match runner::run(
+        executable,
+        &["--version".into()],
+        vec![],
+        jobs,
+        Duration::from_secs(5),
+        CancellationToken::new(),
+    )
+    .await
+    {
+        Ok(result) if result.success => {
+            let version = result.stdout.trim();
+            if version.len() <= 256 && !version.is_empty() {
+                status.installed_version = Some(version.into());
+            } else {
+                status.health_state = HealthState::Incompatible;
+            }
+        }
+        Ok(_) => {
+            status.health_state = HealthState::Incompatible;
+            return;
+        }
+        Err(e) => {
+            status.detail = Some(e.message);
+            status.health_state = HealthState::Incompatible;
+            return;
+        }
+    }
+    if provider != Provider::Agy {
+        let args = if provider == Provider::Claude {
+            vec!["auth".into(), "status".into(), "--json".into()]
+        } else {
+            vec!["login".into(), "status".into()]
+        };
+        if let Ok(result) = runner::run(
+            executable,
+            &args,
+            vec![],
+            jobs,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+        .await
+        {
+            status.auth_state = parse_auth(provider, &result.stdout, result.success);
+            if provider == Provider::Codex && status.auth_state == AuthState::Unknown {
+                status.auth_state = match result.auth_hint {
+                    Some(true) => AuthState::SignedIn,
+                    Some(false) => AuthState::SignedOut,
+                    None => AuthState::Unknown,
+                };
+            }
+        }
+    }
+}
+
+pub struct Adapter {
+    pub provider: Provider,
+    pub executable: PathBuf,
+    pub args: Vec<String>,
+    controls: tempfile::TempDir,
+}
+impl Adapter {
+    pub async fn qualify(
+        provider: Provider,
+        executable: PathBuf,
+        app_data: &Path,
+        schema: &Value,
+    ) -> Result<Self> {
+        let jobs = runner::neutral_root(app_data);
+        let result = runner::run(
+            &executable,
+            &["--help".into()],
+            vec![],
+            &jobs,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+        .await?;
+        if !result.success {
+            return Err(Error::new(
+                "incompatible",
+                "Cannot inspect provider restriction flags",
+            ));
+        }
+        let mut help = result.stdout;
+        if provider == Provider::Codex {
+            let exec_help = runner::run(
+                &executable,
+                &["exec".into(), "--help".into()],
+                vec![],
+                &jobs,
+                Duration::from_secs(5),
+                CancellationToken::new(),
+            )
+            .await?;
+            if !exec_help.success {
+                return Err(Error::new(
+                    "incompatible",
+                    "Cannot inspect Codex exec isolation flags",
+                ));
+            }
+            help.push_str(&exec_help.stdout);
+        }
+        let required: &[&str] = match provider {
+            Provider::Claude => &[
+                "--output-format",
+                "--tools",
+                "--strict-mcp-config",
+                "--permission-mode",
+                "--disable-slash-commands",
+                "--no-session-persistence",
+                "--setting-sources",
+            ],
+            Provider::Codex => &[
+                "--disable",
+                "--sandbox",
+                "--ephemeral",
+                "--output-schema",
+                "--ignore-user-config",
+                "--ignore-rules",
+            ],
+            Provider::Agy => &[
+                "--input-format",
+                "--output-format",
+                "--disable-slash-commands",
+                "--sandbox",
+                "--settings",
+                "--print-timeout",
+                "--disable-hooks",
+                "--disable-plugins",
+                "--disable-mcp",
+            ],
+        };
+        for flag in required {
+            if !help.contains(flag) {
+                return Err(Error::new(
+                    "incompatible",
+                    format!(
+                        "{} cannot demonstrate required isolation flag {flag}; use a qualified CLI version/profile",
+                        provider.name()
+                    ),
+                ));
+            }
+        }
+        let controls_root = app_data.join("controls");
+        private_dir(&controls_root)?;
+        let controls = tempfile::Builder::new()
+            .prefix("controls-")
+            .tempdir_in(&controls_root)?;
+        let schema_path = controls.path().join("output-schema.json");
+        atomic_write(&schema_path, &serde_json::to_vec(schema)?)?;
+        let policy = controls.path().join("deny-policy.json");
+        atomic_write(
+            &policy,
+            &serde_json::to_vec(
+                &json!({"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]},"toolPermission":"strict"}),
+            )?,
+        )?;
+        let s = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        let mut args = match provider {
+            Provider::Claude => s(&[
+                "-p",
+                "--output-format",
+                "json",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--mcp-config",
+                "{\"mcpServers\":{}}",
+                "--permission-mode",
+                "dontAsk",
+                "--disable-slash-commands",
+                "--no-session-persistence",
+                "--setting-sources",
+                "",
+            ]),
+            Provider::Codex => s(&[
+                "-a",
+                "never",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--disable",
+                "hooks",
+                "--disable",
+                "plugins",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "unified_exec",
+                "-c",
+                "web_search=\"disabled\"",
+                "exec",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "--json",
+                "--output-schema",
+                schema_path
+                    .to_str()
+                    .ok_or_else(|| Error::new("path", "Non-UTF-8 application path"))?,
+                "-",
+            ]),
+            Provider::Agy => s(&[
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--mode=plan",
+                "--sandbox",
+                "--disable-hooks",
+                "--disable-plugins",
+                "--disable-mcp",
+                "--settings",
+                policy
+                    .to_str()
+                    .ok_or_else(|| Error::new("path", "Non-UTF-8 application path"))?,
+                "--print-timeout",
+                "90s",
+            ]),
+        };
+        if provider == Provider::Claude {
+            for flag in ["--restricted", "--safe-mode"] {
+                if help.contains(flag) {
+                    args.push(flag.into());
+                }
+            }
+        }
+        Ok(Self {
+            provider,
+            executable,
+            args,
+            controls,
+        })
+    }
+    pub async fn execute(
+        &self,
+        envelope: &Value,
+        jobs: &Path,
+        deadline: Duration,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        let _keep_controls_alive = &self.controls;
+        let text = serde_json::to_string(envelope)?;
+        let mut stdin = match self.provider {
+            Provider::Agy => {
+                serde_json::to_vec(&json!({"event":"user","message":{"content":text}}))?
+            }
+            _ => text.into_bytes(),
+        };
+        stdin.push(b'\n');
+        let out = runner::run(&self.executable, &self.args, stdin, jobs, deadline, cancel).await?;
+        if !out.success {
+            let code = ["policy_blocked", "quota", "signed_out", "offline"]
+                .into_iter()
+                .find(|code| out.stderr.contains(code))
+                .unwrap_or("provider_failure");
+            return Err(Error::new(code, out.stderr));
+        }
+        decode(self.provider, &out.stdout)
+    }
+}
+pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
+    let text = match provider {
+        Provider::Claude => {
+            let data: Value = serde_json::from_str(stdout)?;
+            if data["is_error"] == true || data["type"] != "result" || data["subtype"] != "success"
+            {
+                return Err(Error::new(
+                    "provider_denied",
+                    "Claude did not return a successful result",
+                ));
+            }
+            data["result"]
+                .as_str()
+                .ok_or_else(|| Error::new("provider_output", "Claude result has no JSON text"))?
+                .to_string()
+        }
+        Provider::Codex => {
+            let mut text = None;
+            let mut completed = false;
+            for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+                let event: Value = serde_json::from_str(line)?;
+                match event["type"].as_str() {
+                    Some("item.completed") if event["item"]["type"] == "agent_message" => {
+                        text = event["item"]["text"].as_str().map(str::to_string)
+                    }
+                    Some("turn.completed") => completed = true,
+                    Some("turn.failed") | Some("error") => {
+                        return Err(Error::new("provider_denied", "Codex turn failed"));
+                    }
+                    _ => (),
+                }
+            }
+            if !completed {
+                return Err(Error::new("provider_output", "Codex turn did not complete"));
+            }
+            text.ok_or_else(|| {
+                Error::new("provider_output", "Codex has no final assistant message")
+            })?
+        }
+        Provider::Agy => {
+            let mut result = None;
+            for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+                let event: Value = serde_json::from_str(line)?;
+                if event["event"] == "result" {
+                    if event["result"]["status"] != "SUCCESS" {
+                        return Err(Error::new(
+                            "provider_denied",
+                            "Antigravity returned a denied/failed terminal result",
+                        ));
+                    }
+                    result = event["result"]["response"].as_str().map(str::to_string);
+                }
+            }
+            result.ok_or_else(|| {
+                Error::new("provider_output", "Antigravity has no terminal result")
+            })?
+        }
+    };
+    serde_json::from_str(&text).map_err(|_| {
+        Error::new(
+            "provider_output",
+            "Provider returned malformed JSON; no edit was applied",
+        )
+    })
+}

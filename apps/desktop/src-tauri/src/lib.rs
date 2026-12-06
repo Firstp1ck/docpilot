@@ -1,0 +1,325 @@
+pub mod documents;
+pub mod error;
+pub mod prompt;
+pub mod providers;
+pub mod references;
+pub mod skill;
+pub mod state;
+pub mod storage;
+
+use crate::{
+    error::{Error, Result},
+    providers::{Provider, ProviderStatus},
+    skill::{ApprovedSkill, SkillState},
+    state::{AiRequest, AiResponse, AppState, lock},
+};
+use serde_json::{Value, json};
+use tauri::{Manager, State, ipc::Channel};
+use tauri_plugin_dialog::DialogExt;
+
+#[tauri::command]
+async fn inspect_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatus>> {
+    let mut statuses = vec![];
+    for provider in Provider::ALL {
+        statuses.push(providers::inspect(provider, &state.root.join("jobs")).await);
+    }
+    for status in &mut statuses {
+        if let Some(previous) = lock(&state.statuses)?.get(&status.provider) {
+            status.health_state = previous.health_state;
+        }
+        lock(&state.statuses)?.insert(status.provider, status.clone());
+    }
+    Ok(statuses)
+}
+#[tauri::command]
+async fn install_provider(
+    state: State<'_, AppState>,
+    provider: Provider,
+    route: providers::install::InstallRoute,
+    request_id: String,
+    approved_digest: Option<String>,
+    progress: Channel<providers::install::InstallProgress>,
+) -> Result<ProviderStatus> {
+    let (generation, token) = state.begin(&request_id, format!("install:{}", provider.name()))?;
+    let _guard = state.guard(&request_id, generation, token.clone());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        providers::install::install(
+            provider,
+            route,
+            approved_digest,
+            &state.root,
+            token,
+            |event| {
+                let _ = progress.send(event);
+            },
+        ),
+    )
+    .await
+    .map_err(|_| Error::new("timeout", "CLI installation exceeded five minutes"))?;
+    result?;
+    let status = providers::inspect(provider, &state.root.join("jobs")).await;
+    lock(&state.statuses)?.insert(provider, status.clone());
+    Ok(status)
+}
+#[tauri::command]
+fn get_install_plan(
+    provider: Provider,
+    route: providers::install::InstallRoute,
+) -> Result<providers::install::InstallPlan> {
+    providers::install::plan(provider, route)
+}
+#[tauri::command]
+async fn probe_provider(
+    state: State<'_, AppState>,
+    provider: Provider,
+    request_id: String,
+) -> Result<ProviderStatus> {
+    let request = AiRequest { request_id, provider, model: None, action: prompt::Action::Probe, doc_id: None, snapshot: "connection-probe".into(), context: json!({}), intent: "Return {\"v\":1,\"snapshot\":\"connection-probe\",\"text\":\"DOCPILOT_READY\",\"sources\":[]}".into(), manual: true, block_id: None, offset: None };
+    let result = state.request(request, None).await;
+    let mut status = providers::inspect(provider, &state.root.join("jobs")).await;
+    match result {
+        Ok(_) => {
+            status.auth_state = providers::AuthState::SignedIn;
+            status.health_state = providers::HealthState::Ready;
+        }
+        Err(e) => {
+            status.health_state = match e.code.as_str() {
+                "policy_blocked" => providers::HealthState::PolicyBlocked,
+                "quota" => providers::HealthState::Quota,
+                "incompatible" => providers::HealthState::Incompatible,
+                _ => providers::HealthState::Offline,
+            };
+            status.detail = Some(e.message);
+        }
+    }
+    lock(&state.statuses)?.insert(provider, status.clone());
+    Ok(status)
+}
+#[tauri::command]
+fn open_auth_terminal(state: State<'_, AppState>, provider: Provider) -> Result<()> {
+    providers::install::open_auth_terminal(provider, &state.root)
+}
+
+#[tauri::command]
+async fn select_reference_root(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>> {
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose read-only reference samples")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|_| Error::new("dialog", "Reference folder dialog failed"))?;
+    let Some(path) = selected else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|_| Error::new("dialog", "Choose a local filesystem folder"))?;
+    state.invalidate()?;
+    let refs = references::References::select(&path)?;
+    let display = refs.display_root.clone();
+    *lock(&state.references)? = Some(refs);
+    Ok(Some(display))
+}
+#[tauri::command]
+fn scan_references(state: State<'_, AppState>) -> Result<references::ScanReport> {
+    state.invalidate()?;
+    lock(&state.references)?
+        .as_mut()
+        .ok_or_else(|| Error::new("references", "Choose a reference root first"))?
+        .scan()
+}
+#[tauri::command]
+fn get_skill_state(state: State<'_, AppState>) -> Result<SkillState> {
+    lock(&state.skills)?.state()
+}
+#[tauri::command]
+async fn generate_skill_draft(
+    state: State<'_, AppState>,
+    mut request: AiRequest,
+) -> Result<AiResponse> {
+    request.action = prompt::Action::SkillDraft;
+    request.doc_id = None;
+    state.request(request, None).await
+}
+#[tauri::command]
+fn save_and_activate_skill(
+    state: State<'_, AppState>,
+    content: String,
+    approved: bool,
+) -> Result<ApprovedSkill> {
+    if !approved {
+        return Err(Error::new(
+            "approval",
+            "Human approval is required before activating a writing skill",
+        ));
+    }
+    let samples = lock(&state.references)?
+        .as_ref()
+        .map(references::References::samples)
+        .unwrap_or_default();
+    let before = lock(&state.skills)?.active()?.map(|s| s.skill_hash);
+    let next = lock(&state.skills)?.activate(&content, &samples)?;
+    if before.as_deref() != Some(next.skill_hash.as_str()) {
+        state.invalidate()?;
+    }
+    Ok(next)
+}
+#[tauri::command]
+fn rollback_skill(state: State<'_, AppState>) -> Result<ApprovedSkill> {
+    let skill = lock(&state.skills)?.rollback()?;
+    state.invalidate()?;
+    Ok(skill)
+}
+#[tauri::command]
+async fn test_skill_scratch(
+    state: State<'_, AppState>,
+    content: String,
+    mut request: AiRequest,
+) -> Result<AiResponse> {
+    let draft = skill::validate(&content, &[])?;
+    request.action = prompt::Action::Scratch;
+    request.doc_id = None;
+    state.request(request, Some(draft)).await
+}
+#[tauri::command]
+async fn open_document(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<documents::OpenedDocument>> {
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Open a DOCX working copy")
+            .add_filter("Word document", &["docx"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|_| Error::new("dialog", "Document dialog failed"))?;
+    let Some(path) = selected else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|_| Error::new("dialog", "Choose a local DOCX file"))?;
+    lock(&state.documents)?.open(&path).map(Some)
+}
+#[tauri::command]
+fn save_working_copy_bytes(
+    state: State<'_, AppState>,
+    session_id: String,
+    bytes: Vec<u8>,
+) -> Result<documents::Session> {
+    lock(&state.documents)?.checkpoint(&session_id, &bytes)
+}
+#[tauri::command]
+async fn publish_reviewed_copy(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    bytes: Vec<u8>,
+) -> Result<Option<documents::Session>> {
+    lock(&state.documents)?.get(&session_id)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Save reviewed DOCX copy with a new name")
+            .add_filter("Word document", &["docx"])
+            .set_file_name("reviewed-copy.docx")
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|_| Error::new("dialog", "Save dialog failed"))?;
+    let Some(path) = selected else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|_| Error::new("dialog", "Choose a local destination"))?;
+    lock(&state.documents)?
+        .publish(&session_id, &bytes, &path)
+        .map(Some)
+}
+#[tauri::command]
+fn list_sessions(state: State<'_, AppState>) -> Result<Vec<documents::Session>> {
+    Ok(lock(&state.documents)?.list())
+}
+#[tauri::command]
+fn resume_document(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<documents::OpenedDocument> {
+    lock(&state.documents)?.resume(&session_id)
+}
+#[tauri::command]
+async fn request_completion(
+    state: State<'_, AppState>,
+    mut request: AiRequest,
+) -> Result<AiResponse> {
+    request.action = prompt::Action::Autocomplete;
+    state.request(request, None).await
+}
+#[tauri::command]
+async fn request_proposal(state: State<'_, AppState>, request: AiRequest) -> Result<AiResponse> {
+    if !matches!(
+        request.action,
+        prompt::Action::Chat
+            | prompt::Action::Edit
+            | prompt::Action::Formatting
+            | prompt::Action::Research
+    ) {
+        return Err(Error::new(
+            "action",
+            "Use the dedicated command for this action",
+        ));
+    }
+    state.request(request, None).await
+}
+#[tauri::command]
+fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> {
+    state.cancel(&request_id)
+}
+#[tauri::command]
+fn get_diagnostics(state: State<'_, AppState>) -> Result<Value> {
+    Ok(
+        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
+    )
+}
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            app.manage(AppState::new(app.path().app_data_dir()?)?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            inspect_providers,
+            install_provider,
+            get_install_plan,
+            probe_provider,
+            open_auth_terminal,
+            select_reference_root,
+            scan_references,
+            get_skill_state,
+            generate_skill_draft,
+            save_and_activate_skill,
+            rollback_skill,
+            test_skill_scratch,
+            open_document,
+            save_working_copy_bytes,
+            publish_reviewed_copy,
+            list_sessions,
+            resume_document,
+            request_completion,
+            request_proposal,
+            cancel_request,
+            get_diagnostics
+        ])
+        .run(tauri::generate_context!())
+        .expect("DocPilot application failed");
+}

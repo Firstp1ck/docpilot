@@ -4,6 +4,8 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "lib": [
@@ -17,6 +19,8 @@
   },
   "include": [
     "protocol/src",
-    "plugins/docpilot/src"
+    "apps/desktop/src",
+    "tests/e2e",
+    "apps/desktop/vite.config.ts"
   ]
 }

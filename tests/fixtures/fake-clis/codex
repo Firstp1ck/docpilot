@@ -1,0 +1,3 @@
+#!/usr/bin/python3
+from fake_cli import main
+main('codex')

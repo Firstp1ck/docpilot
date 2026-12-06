@@ -1,1 +1,0 @@
-{"name":"DocPilot qualification","guid":"asc.{D0C91070-5EED-4000-8000-000000000001}","version":"0.1.0","variations":[{"description":"DocPilot host qualification probe","url":"index.html","icons":[],"isViewer":false,"EditorsSupport":["word"],"type":"background","initDataType":"none","events":["onInputHelperInput","onInputHelperClear","onKeyDown","onDocumentContentReady"]}]}

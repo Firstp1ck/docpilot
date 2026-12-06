@@ -1,0 +1,1 @@
+Release approval exception: urgent safety corrections require two independent reviewers.
