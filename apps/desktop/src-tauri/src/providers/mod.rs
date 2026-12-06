@@ -292,8 +292,19 @@ pub struct Adapter {
     pub executable: PathBuf,
     pub args: Vec<String>,
     controls: tempfile::TempDir,
+    codex_wire_schema: Option<Value>,
+    unwrap_response: bool,
 }
-fn codex_compatible_schema(schema: &Value) -> Value {
+pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
+    fn infer_type(value: &Value) -> &'static str {
+        match value {
+            Value::String(_) => "string",
+            Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+            Value::Number(_) => "number",
+            Value::Bool(_) => "boolean",
+            _ => "string",
+        }
+    }
     fn resolve(node: &Value, defs: Option<&serde_json::Map<String, Value>>) -> Value {
         if let Some(obj) = node.as_object() {
             if let Some(reference) = obj.get("$ref").and_then(Value::as_str)
@@ -305,19 +316,19 @@ fn codex_compatible_schema(schema: &Value) -> Value {
             let mut out = serde_json::Map::new();
             for (k, v) in obj {
                 match k.as_str() {
-                    "$schema" | "$defs" | "minLength" | "maxLength" | "pattern" | "minItems"
-                    | "maxItems" | "uniqueItems" => continue,
+                    "$schema" | "$id" | "$defs" | "minLength" | "maxLength" | "pattern"
+                    | "minItems" | "maxItems" | "uniqueItems" | "minimum" | "maximum" => continue,
                     "const" => {
-                        let inferred = match v {
-                            Value::String(_) => "string",
-                            Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
-                            Value::Number(_) => "number",
-                            Value::Bool(_) => "boolean",
-                            _ => "string",
-                        };
                         out.entry("type".to_string())
-                            .or_insert_with(|| Value::String(inferred.into()));
+                            .or_insert_with(|| Value::String(infer_type(v).into()));
                         out.insert("enum".into(), Value::Array(vec![v.clone()]));
+                    }
+                    "enum" => {
+                        if let Some(first) = v.as_array().and_then(|a| a.first()) {
+                            out.entry("type".to_string())
+                                .or_insert_with(|| Value::String(infer_type(first).into()));
+                        }
+                        out.insert("enum".into(), v.clone());
                     }
                     "oneOf" => {
                         if let Some(arr) = v.as_array() {
@@ -358,7 +369,23 @@ fn codex_compatible_schema(schema: &Value) -> Value {
         }
     }
     let defs = schema.get("$defs").and_then(Value::as_object);
-    resolve(schema, defs)
+    let resolved = resolve(schema, defs);
+    // OpenAI structured outputs require a root JSON Schema with `"type": "object"`.
+    if resolved.get("type").and_then(Value::as_str) != Some("object") {
+        (
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["response"],
+                "properties": {
+                    "response": resolved
+                }
+            }),
+            true,
+        )
+    } else {
+        (resolved, false)
+    }
 }
 
 impl Adapter {
@@ -459,10 +486,10 @@ impl Adapter {
             .prefix("controls-")
             .tempdir_in(&controls_root)?;
         let schema_path = controls.path().join("output-schema.json");
-        let wire_schema = if provider == Provider::Codex {
+        let (wire_schema, unwrap_response) = if provider == Provider::Codex {
             codex_compatible_schema(schema)
         } else {
-            schema.clone()
+            (schema.clone(), false)
         };
         atomic_write(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
         let policy = controls.path().join("deny-policy.json");
@@ -552,6 +579,8 @@ impl Adapter {
             executable,
             args,
             controls,
+            codex_wire_schema: (provider == Provider::Codex).then_some(wire_schema),
+            unwrap_response,
         })
     }
     pub async fn execute(
@@ -562,7 +591,16 @@ impl Adapter {
         cancel: CancellationToken,
     ) -> Result<Value> {
         let _keep_controls_alive = &self.controls;
-        let text = serde_json::to_string(envelope)?;
+        let wire_envelope = if self.unwrap_response
+            && let Some(wire_schema) = &self.codex_wire_schema
+        {
+            let mut copy = envelope.clone();
+            copy["outputSchema"] = wire_schema.clone();
+            Some(copy)
+        } else {
+            None
+        };
+        let text = serde_json::to_string(wire_envelope.as_ref().unwrap_or(envelope))?;
         let mut stdin = match self.provider {
             Provider::Agy => {
                 serde_json::to_vec(&json!({"event":"user","message":{"content":text}}))?
@@ -597,6 +635,41 @@ impl Adapter {
                     ));
                 }
             }
+            if self.provider == Provider::Codex {
+                for line in out.stdout.lines().filter(|l| !l.trim().is_empty()) {
+                    if let Ok(event) = serde_json::from_str::<Value>(line)
+                        && event["type"] == "error"
+                        && let Some(msg) = event["message"].as_str()
+                    {
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("429")
+                            || lower.contains("rate_limit")
+                            || lower.contains("rate limit")
+                            || lower.contains("quota")
+                        {
+                            return Err(Error::new(
+                                "quota",
+                                "OpenAI Codex usage or rate limit reached; retry after your limit resets",
+                            ));
+                        }
+                        if lower.contains("401")
+                            || lower.contains("unauthorized")
+                            || lower.contains("authentication")
+                        {
+                            return Err(Error::new(
+                                "signed_out",
+                                "OpenAI Codex authentication required; run `codex login` in a terminal",
+                            ));
+                        }
+                        if lower.contains("invalid schema") || lower.contains("response_format") {
+                            return Err(Error::new(
+                                "incompatible",
+                                "OpenAI Codex rejected the structured output schema",
+                            ));
+                        }
+                    }
+                }
+            }
             let lower_out = out.stdout.to_ascii_lowercase();
             if lower_out.contains("authentication required")
                 || lower_out.contains("please visit the url to log in")
@@ -612,7 +685,16 @@ impl Adapter {
                 .unwrap_or("provider_failure");
             return Err(Error::new(code, out.stderr));
         }
-        decode(self.provider, &out.stdout)
+        let value = decode(self.provider, &out.stdout)?;
+        if self.unwrap_response
+            && let Some(obj) = value.as_object()
+            && obj.len() == 1
+            && let Some(inner) = obj.get("response")
+            && inner.is_object()
+        {
+            return Ok(inner.clone());
+        }
+        Ok(value)
     }
 }
 pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
@@ -722,7 +804,15 @@ pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
             })?
         }
     };
-    serde_json::from_str(&text).map_err(|_| {
+    let trimmed = text.trim();
+    let json_text = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```JSON"))
+        .or_else(|| trimmed.strip_prefix("```"))
+        .and_then(|rest| rest.strip_suffix("```"))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    serde_json::from_str(json_text).map_err(|_| {
         Error::new(
             "provider_output",
             "Provider returned malformed JSON; no edit was applied",

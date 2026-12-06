@@ -1674,3 +1674,44 @@ fn default_provider_preference_survives_restart_without_reference_consent() {
     std::fs::write(dir.path().join("default-provider.json"), b"\"unknown\"").unwrap();
     assert!(restarted.default_provider().is_err());
 }
+
+#[test]
+fn codex_schema_wraps_root_union_and_infers_enum_types() {
+    let brokered = json!({
+        "oneOf": [
+            prompt::schema("skill-draft").unwrap(),
+            prompt::schema("search").unwrap(),
+            prompt::schema("read").unwrap()
+        ]
+    });
+    let (wrapped, should_unwrap) = docpilot_lib::providers::codex_compatible_schema(&brokered);
+    assert!(should_unwrap);
+    assert_eq!(wrapped["type"], "object");
+    assert_eq!(wrapped["required"], json!(["response"]));
+    assert_eq!(wrapped["properties"]["response"]["anyOf"].as_array().unwrap().len(), 3);
+    assert!(wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"].get("minimum").is_none());
+
+    let (edit, edit_unwrap) =
+        docpilot_lib::providers::codex_compatible_schema(&prompt::schema("edit-proposal").unwrap());
+    assert!(!edit_unwrap);
+    assert_eq!(edit["type"], "object");
+    let set_list = edit["properties"]["ops"]["items"]["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["properties"]["op"]["enum"] == json!(["setList"]))
+        .unwrap();
+    assert_eq!(set_list["properties"]["kind"]["type"], "string");
+}
+
+#[test]
+fn decode_strips_markdown_code_fences() {
+    let fenced = "```json\n{\"v\":1,\"kind\":\"skill-draft\",\"content\":\"ok\"}\n```";
+    let wire = json!({
+        "event": "result",
+        "result": { "status": "SUCCESS", "response": fenced }
+    })
+    .to_string();
+    let parsed = docpilot_lib::providers::decode(Provider::Agy, &wire).unwrap();
+    assert_eq!(parsed["content"], "ok");
+}
