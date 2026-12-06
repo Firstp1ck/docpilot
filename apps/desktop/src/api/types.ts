@@ -151,7 +151,35 @@ export interface SessionDecision {
   requestId: string;
   outcome: "accepted" | "rejected" | "undone";
   targets: string[];
+  edits?: AppliedEdit[];
+  undoneEditIds?: string[];
+  remaps?: BlockRemap[];
 }
+export interface HistoryBlock {
+  revisions?: string[];
+  nodeId: string;
+  nodeType: "paragraph" | "heading" | "listItem" | "table";
+  text: string;
+  node: unknown;
+}
+export interface AppliedEdit {
+  reviews?: { id: string; state: string }[];
+  id: string;
+  target: string;
+  createdAt: number;
+  operations: string[];
+  before: HistoryBlock | null;
+  after: HistoryBlock[];
+  continuation?: { offset: number; suffix: string };
+}
+export interface BlockRemap { from: string; to: string }
+export interface HistoryTurn {
+  requestId: string;
+  instruction: string;
+  provider: Provider;
+  action: string;
+}
+export interface SessionHistory { turns: HistoryTurn[]; decisions: SessionDecision[] }
 export interface Commands {
   get_default_provider: [undefined, Provider];
   set_default_provider: [{ provider: Provider }, void];
@@ -184,6 +212,7 @@ export interface Commands {
   request_proposal: [{ request: AiRequest; onProgress?: (event: AiProgress) => void }, AiResponse];
   get_context_status: [{ docId: string; provider: Provider; model?: string | null; context: Record<string, unknown> }, ContextStatus];
   record_session_decision: [{ docId: string; decision: SessionDecision }, void];
+  get_session_history: [{ docId: string }, SessionHistory];
   cancel_request: [{ requestId: string }, void];
   get_diagnostics: [undefined, unknown];
 }

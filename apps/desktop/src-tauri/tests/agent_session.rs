@@ -46,6 +46,9 @@ fn transcript_checkpoints_preserve_raw_entries_and_reject_invalid_identity() {
         request_id: "turn-79".into(),
         outcome: Outcome::Accepted,
         targets: vec!["paragraph".into()],
+        edits: vec![],
+        undone_edit_ids: vec![],
+        remaps: vec![],
     };
     s.decide(decision.clone()).unwrap();
     s.decide(decision).unwrap();
@@ -72,7 +75,10 @@ fn transcript_checkpoints_preserve_raw_entries_and_reject_invalid_identity() {
             event_id: "bad".into(),
             request_id: "foreign-turn".into(),
             outcome: Outcome::Rejected,
-            targets: vec![]
+            targets: vec![],
+            edits: vec![],
+            undone_edit_ids: vec![],
+            remaps: vec![]
         })
         .is_err()
     );
@@ -197,6 +203,8 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
             .health_state,
         docpilot_lib::providers::HealthState::Ready
     );
+    assert!(state.session_history("../../foreign").is_err());
+    assert!(state.session_history(&doc).unwrap().turns.is_empty());
     let first = state.request(request(&doc, "first"), None).await.unwrap();
     assert_eq!(first.session.unwrap().entries, 1);
     state
@@ -207,10 +215,16 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
                 request_id: "first".into(),
                 outcome: Outcome::Rejected,
                 targets: vec![],
+                edits: vec![],
+                undone_edit_ids: vec![],
+                remaps: vec![],
             },
         )
         .await
         .unwrap();
+    let history = state.session_history(&doc).unwrap();
+    assert_eq!(history.turns.len(), 1);
+    assert_eq!(history.decisions.len(), 1);
     let next = state.request(request(&doc, "second"), None).await.unwrap();
     let seen: Value = serde_json::from_str(next.output["text"].as_str().unwrap()).unwrap();
     assert_eq!(seen["ids"], json!(["first", "rejected"]));
@@ -416,4 +430,92 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
     );
     assert!(args.contains(&json!("model_context_window=131072")));
     assert_eq!(response.session.unwrap().context_window, Some(131072));
+}
+
+#[test]
+fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.json");
+    let mut session = Transcript::load(&path, "document").unwrap();
+    session.append_turn(turn(0, "Edit paragraph")).unwrap();
+    let accepted: Decision = serde_json::from_value(json!({
+        "eventId":"accepted", "requestId":"turn-0", "outcome":"accepted", "targets":["b0"],
+        "edits":[{"id":"edit-0", "target":"b0", "createdAt":1234, "operations":["replaceText"],
+            "before":{"nodeId":"p0", "nodeType":"paragraph", "text":"LOCAL_INVERSE_ONLY", "node":{"kind":"paragraph", "text":"LOCAL_INVERSE_ONLY"}},
+            "after":[{"nodeId":"p0", "nodeType":"paragraph", "text":"After", "revisions":["tc|".to_owned() + &"x".repeat(300)], "node":{"kind":"paragraph", "text":"After"}}],
+            "reviews":[{"id":"tc|".to_owned() + &"x".repeat(300), "state":"LOCAL_REVIEW_ONLY"}]}]
+    })).unwrap();
+    session.decide(accepted.clone()).unwrap();
+    session.decide(accepted).unwrap();
+    assert_eq!(session.history().decisions.len(), 1);
+    assert!(!session.context().to_string().contains("LOCAL_INVERSE_ONLY"));
+    assert!(
+        !session
+            .summary_envelope(2)
+            .unwrap()
+            .to_string()
+            .contains("LOCAL_INVERSE_ONLY")
+    );
+    let undo = |event: &str, remaps: Value| {
+        serde_json::from_value::<Decision>(json!({
+        "eventId":event, "requestId":"turn-0", "outcome":"undone", "targets":["b0"], "undoneEditIds":["edit-0"], "remaps":remaps
+    })).unwrap()
+    };
+    session
+        .decide(undo("undo-1", json!([{"from":"p0","to":"p1"}])))
+        .unwrap();
+    session
+        .decide(undo(
+            "undo-2",
+            json!([{"from":"p0","to":"p2"},{"from":"p1","to":"p2"}]),
+        ))
+        .unwrap();
+    let count = session.entries.len();
+    assert!(
+        session
+            .decide(undo("cyclic-alias", json!([{"from":"p2","to":"p0"}])))
+            .is_err()
+    );
+    assert!(!session.context().to_string().contains("LOCAL_REVIEW_ONLY"));
+    assert!(
+        session
+            .decide(undo("bad-alias", json!([{"from":"unrelated","to":"p3"}])))
+            .is_err()
+    );
+    let mut invalid = undo("bad-id", json!([]));
+    invalid.undone_edit_ids = vec!["missing-edit".into()];
+    assert!(session.decide(invalid).is_err());
+    assert_eq!(
+        session.entries.len(),
+        count,
+        "invalid decisions must leave the journal unchanged"
+    );
+    session.save(&path).unwrap();
+    let restored = Transcript::load(&path, "document").unwrap();
+    let history = serde_json::to_value(restored.history()).unwrap();
+    assert_eq!(
+        history["decisions"][0]["edits"][0]["before"]["text"],
+        "LOCAL_INVERSE_ONLY"
+    );
+    assert_eq!(history["decisions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        history["turns"][0]["instruction"],
+        "Preference 0: Edit paragraph"
+    );
+
+    // Older decisions have no inverse metadata and still load unchanged.
+    let legacy: Decision = serde_json::from_value(
+        json!({"eventId":"legacy", "requestId":"turn-0", "outcome":"accepted", "targets":["b1"]}),
+    )
+    .unwrap();
+    session.decide(legacy).unwrap();
+    session.save(&path).unwrap();
+    assert_eq!(
+        Transcript::load(&path, "document")
+            .unwrap()
+            .history()
+            .decisions
+            .len(),
+        4
+    );
 }

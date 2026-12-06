@@ -23,8 +23,11 @@ import {
   type Session,
   type SkillState,
   type SessionDecision,
+  type AppliedEdit,
+  type BlockRemap,
 } from "../api";
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
+import { readHistoryBlock, undoAppliedEdit, UndoRecoveryError, type HistoryRow } from "../editor/change-history";
 import { uniqueDraftSessions } from "../editor/drafts";
 import {
   AutocompleteController,
@@ -46,7 +49,7 @@ import {
 import { captureDocumentContext } from "../editor/DocumentContext";
 import { defineSuperDocExtension, type SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
-import { inferenceParams, usePreferences } from "../preferences";
+import { inferenceParams, usePreferences, type TranslationKey } from "../preferences";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -124,7 +127,7 @@ export function EditorWorkspace({
   const decisionFlush = useRef<Promise<void> | undefined>(undefined);
   const activeContextRequest = useRef("");
   const continuationTurns = useRef(new Map<string, string>());
-  const undoTurn = useRef<{ requestId: string; targets: string[] } | undefined>(undefined);
+  const undoTurn = useRef<{ requestId: string; targets: string[]; editIds: string[] } | undefined>(undefined);
   async function flushDecisions() {
     if (decisionFlush.current) return decisionFlush.current;
     const flush = (async () => {
@@ -140,9 +143,10 @@ export function EditorWorkspace({
     catch (e) { setMemoryError(message(e)); throw e; }
     finally { decisionFlush.current = undefined; }
   }
-  function rememberDecision(docId: string, requestId: string, outcome: SessionDecision["outcome"], targets: string[] = []) {
+  function rememberDecision(docId: string, requestId: string, outcome: SessionDecision["outcome"], targets: string[] = [], metadata: Pick<SessionDecision, "edits" | "undoneEditIds" | "remaps"> = {}) {
     completion.current?.clearCache();
-    pendingDecisions.current.push({ docId, decision: { eventId: crypto.randomUUID(), requestId, outcome, targets } });
+    pendingDecisions.current.push({ docId, decision: { eventId: crypto.randomUUID(), requestId, outcome, targets, ...metadata } });
+    setSessionRefresh((v) => v + 1);
     void flushDecisions().catch(() => {});
   }
   function continuationKey(value: Suggestion) {
@@ -549,9 +553,16 @@ export function EditorWorkspace({
         if (undoRevisionRef.current === baselineRevision)
           recordUndoRevision(restoredRevision);
       },
-      (accepted) => {
+      async (accepted) => {
         const turn = continuationTurns.current.get(continuationKey(accepted));
-        if (turn) rememberDecision(sessionId,turn,"accepted");
+        if (turn && completionCore) {
+          let edits: AppliedEdit[] = [];
+          try {
+            const after = await readHistoryBlock(completionCore.doc, accepted.context.blockId);
+            edits = [{ id: crypto.randomUUID(), target: accepted.context.blockId, createdAt: Date.now(), operations: ["autocomplete"], before: null, after: [after], continuation: { offset: accepted.context.offset, suffix: accepted.suffix } }];
+          } catch (e) { setError(message(e)); }
+          rememberDecision(sessionId,turn,"accepted",[accepted.context.blockId],{ edits });
+        }
         setSessionRefresh((v) => v + 1);
       },
     );
@@ -818,7 +829,7 @@ export function EditorWorkspace({
       const selected = review.proposal.ops.filter(
         (op) => !targets || targets.includes(op.target),
       );
-      await core.current.apply(
+      const edits = await core.current.apply(
         { ...review.proposal, ops: selected },
         trackAiChanges,
         new Set(review.sources.map((s) => s.id)),
@@ -826,8 +837,8 @@ export function EditorWorkspace({
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
-      if (opened) rememberDecision(opened.session.id,review.requestId,"accepted",selected.map((op) => op.target));
-      undoTurn.current = { requestId: review.requestId, targets: selected.map((op) => op.target) };
+      if (opened) rememberDecision(opened.session.id,review.requestId,"accepted",selected.map((op) => op.target),{ edits });
+      undoTurn.current = { requestId: review.requestId, targets: selected.map((op) => op.target), editIds: edits.map((edit) => edit.id) };
       recordUndoRevision(
         (await core.current.doc.blocks.list({ limit: 1 })).revision,
       );
@@ -836,7 +847,7 @@ export function EditorWorkspace({
       );
       setReview(undefined);
       task.setNotice(
-        "DocPilot edit accepted. Undo DocPilot edit is available until the next content change.",
+        t("history.accepted"),
       );
       if (remaining.length) {
         const full = await core.current.snapshot();
@@ -901,7 +912,7 @@ export function EditorWorkspace({
           "The document changed after the DocPilot edit. Use the editor history to undo manually.",
         );
       await core.current.undo();
-      if (opened && undoTurn.current) rememberDecision(opened.session.id,undoTurn.current.requestId,"undone",undoTurn.current.targets);
+      if (opened && undoTurn.current) rememberDecision(opened.session.id,undoTurn.current.requestId,"undone",undoTurn.current.targets,{undoneEditIds:undoTurn.current.editIds});
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
@@ -911,6 +922,42 @@ export function EditorWorkspace({
     } finally {
       mutating.current = false;
       setChanging(false);
+    }
+  }
+  async function undoHistory(row: HistoryRow, remaps: BlockRemap[]) {
+    const activeCore = core.current;
+    if (!opened || !activeCore || !row.edit || mutating.current || savingRef.current) return;
+    mutating.current = true;
+    setChanging(true);
+    setError("");
+    task.cancel();
+    completion.current?.invalidate();
+    setReview(undefined);
+    setAnswer(undefined);
+    setPopup(false);
+    setPassive(false);
+    setMenu(undefined);
+    try {
+      await AutocompleteController.settledFor(editor.current?.getInstance());
+      await flushDecisions();
+      if (core.current !== activeCore) throw new Error("history.missing");
+      const restored = await undoAppliedEdit(activeCore.doc, row.edit, remaps);
+      activeCore.invalidateSnapshots();
+      rememberDecision(opened.session.id, row.turn.requestId, "undone", [row.edit.target], { undoneEditIds: [row.edit.id], remaps: restored });
+      modifiedRef.current = true;
+      unsavedRef.current = true;
+      setModified(true);
+      recordUndoRevision(undefined);
+      task.setNotice(t("history.undoSuccess"));
+    } catch (e) {
+      if (e instanceof UndoRecoveryError) activeCore.publicationBlocked = true;
+      const detail = message(e);
+      setError(detail.startsWith("history.") ? t(detail as TranslationKey) : detail);
+      throw e;
+    } finally {
+      mutating.current = false;
+      setChanging(false);
+      setSessionRefresh((v) => v + 1);
     }
   }
   const locked = saving || changing;
@@ -2108,7 +2155,7 @@ export function EditorWorkspace({
           />
         </section>
       )}
-      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} />}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
         <div
           className="inline-ai-actions"

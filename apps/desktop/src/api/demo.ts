@@ -23,7 +23,7 @@ import type {
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
-  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; decision?: SessionDecision }[] }>;
+  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
   skill: SkillState;
@@ -136,7 +136,7 @@ export function createDemoBridge(
   const contextStatus = (docId: string, provider: Provider, model: string | null | undefined, context: Record<string, unknown>): ContextStatus => {
     const session = conversation(docId);
     return {
-      usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries }).length / 4),
+      usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries.map((entry) => entry.decision ? { ...entry, decision: { eventId: entry.decision.eventId, requestId: entry.decision.requestId, outcome: entry.decision.outcome, targets: entry.decision.targets } } : entry) }).length / 4),
       contextWindow: !model || /^(opus|sonnet|haiku|fable|gpt-6|gemini-4)/.test(model) ? provider === "claude" ? 1000000 : provider === "codex" ? 872000 : 512000 : null,
       estimated: true, model: model || ({ claude: "sonnet", codex: "gpt-6.2-sol", agy: "gemini-4-neon" }[provider]),
       entries: session.entries.length, compactions: 0, lastUsage: null,
@@ -302,7 +302,7 @@ export function createDemoBridge(
       if (request.docId) {
         const session = conversation(request.docId);
         if (session.entries.some((e) => e.id === request.requestId)) failure("agent_session", "Request ID already belongs to another turn");
-        session.entries.push({ id: request.requestId, instruction: request.intent, response: output });
+        session.entries.push({ id: request.requestId, instruction: request.intent, response: output, provider: request.provider, action: request.action });
         persist();
       }
       return {
@@ -513,6 +513,13 @@ export function createDemoBridge(
       return ai(request, undefined, onProgress);
     },
     get_context_status: ({ docId, provider, model, context }) => contextStatus(docId,provider,model,context),
+    get_session_history: ({ docId }) => {
+      const session = conversation(docId);
+      return structuredClone({
+        turns: session.entries.filter(e => !e.decision).map(e => ({requestId:e.id,instruction:e.instruction ?? "",provider:e.provider ?? "claude",action:e.action ?? "edit"})),
+        decisions: session.entries.flatMap(e => e.decision ? [e.decision] : []),
+      });
+    },
     record_session_decision: ({ docId, decision }) => {
       const session = conversation(docId);
       const existing = session.entries.find((e) => e.id === decision.eventId);

@@ -2821,3 +2821,236 @@ test("document session footer persists decisions and shows compaction at bottom 
   expect(horizontalOverflow).toBe(false);
   await shot(page, "document-session-footer-dark-narrow");
 });
+
+test("selective history restores qualified real-editor operations and preserves later blocks", async ({ page }) => {
+  test.setTimeout(90000);
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const runtimePath = "/src/editor/SuperDocRuntime.ts", corePath = "/src/editor/EditorCore.ts", historyPath = "/src/editor/change-history.ts";
+    const { mountSuperDocDirect } = await import(runtimePath);
+    const { EditorCore } = await import(corePath);
+    const { undoAppliedEdit, semanticNode, inspectUndo } = await import(historyPath);
+    const filePath = "/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/memo.docx?url";
+    const url = (await import(filePath)).default;
+    const bytes = await (await fetch(url)).blob();
+    const listPath = "/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/nested-numbering.docx?url";
+    const listBytes = await (await fetch((await import(listPath)).default)).blob();
+    const results: string[] = [];
+    for (const tracked of [false, true]) {
+      for (const operation of ["replaceText", "setParagraphStyle", "setList", "insertParagraphAfter", "replaceWithTable", "replaceListText"]) {
+        const host = document.createElement("div"); document.body.append(host);
+        let mounted: ReturnType<typeof mountSuperDocDirect>;
+        await new Promise<void>((resolve, reject) => {
+          mounted = mountSuperDocDirect({ targetContainer: host, file: new File([operation === "replaceListText" ? listBytes : bytes], "memo.docx"), config: { documentMode: "editing", user: { name: "History test", email: "history@example.invalid" } }, callbacks: { onReady: () => resolve(), onException: reject, onContentError: reject } });
+        });
+        const instance = mounted!.getInstance()!, core = new EditorCore(instance, "test", "skill"), doc = core.doc;
+        const projected = async () => {
+          const blocks = await doc.blocks.list({ includeText: true, limit: 128 });
+          return Promise.all(blocks.blocks.map(async (b: { nodeId: string; nodeType: string }) => semanticNode((await doc.getNode({kind: "block", nodeId: b.nodeId, nodeType: b.nodeType})).node)));
+        };
+        try {
+          const before = await projected(), snapshot = await core.snapshot();
+          const target = snapshot.targets.find((t: {text: string; nodeType: string; allowed: string[]}) => operation === "replaceListText" ? t.nodeType === "listItem" && t.allowed.includes("replaceText") : t.text === "Check the value" && t.allowed.includes(operation))!;
+          if (!target) throw new Error(`No target for ${operation}`);
+          const op = operation === "replaceText" || operation === "replaceListText" ? { op: "replaceText", target: target.handle, text: "Earlier AI edit" }
+            : operation === "setParagraphStyle" ? { op: operation, target: target.handle, style: "Heading1" }
+            : operation === "setList" ? { op: operation, target: target.handle, kind: "bullet" }
+            : operation === "insertParagraphAfter" ? { op: operation, target: target.handle, text: "Inserted AI paragraph", style: "Normal" }
+            : { op: operation, target: target.handle, rows: [["A", "B"], ["C", "D"]] };
+          const edits = await core.apply({ v: 1, snapshot: snapshot.id, sources: [], ops: [op] }, tracked);
+          const availability = await inspectUndo(doc, edits[0], []);
+          if (availability) throw new Error(`Unexpected unavailable: ${availability}`);
+          await undoAppliedEdit(doc, edits[0], []);
+          if (JSON.stringify(await projected()) !== JSON.stringify(before)) throw new Error("Restored document differs from original");
+          if ((await doc.trackChanges.list({ limit: 500 })).total !== 0) throw new Error("Undo left AI revisions behind");
+          results.push(`${tracked ? "tracked" : "direct"} ${operation}`);
+          if (!tracked && operation === "replaceText") {
+            const applyText = async (text: string, targetText: string, last = false) => {
+              const snap = await core.snapshot();
+              const candidates = snap.targets.filter((t: { text: string }) => t.text === targetText);
+              const chosen = last ? candidates.at(-1) : candidates[0];
+              return (await core.apply({ v: 1, snapshot: snap.id, sources: [], ops: [{ op: "replaceText", target: chosen.handle, text }] }, false))[0];
+            };
+            const first = await applyText("First accepted", "Check the value");
+            const second = await applyText("Later accepted", "Check the value");
+            const tail = (await doc.blocks.list({ includeText: true, limit: 128 })).blocks.at(-1)!;
+            const human = await doc.replace({ target: { kind: "selection", start: { kind: "text", blockId: tail.nodeId, offset: 0 }, end: { kind: "text", blockId: tail.nodeId, offset: tail.text.length } }, text: "Later human work" }, { changeMode: "direct" });
+            if (!human.success) throw new Error("Failed human edit setup");
+            const mappings = await undoAppliedEdit(doc, first, []);
+            let texts = (await doc.blocks.list({ includeText: true, limit: 128 })).blocks.map((b: {text: string}) => b.text);
+            if (!texts.includes("Later accepted") || !texts.includes("Later human work") || texts.includes("First accepted")) throw new Error("Older undo lost later work");
+            await undoAppliedEdit(doc, second, mappings);
+            const older = await applyText("Older same-block edit", "Check the value");
+            const newer = await applyText("Newer same-block edit", "Older same-block edit");
+            if (await inspectUndo(doc, older, []) !== "history.conflict") throw new Error("Conflicting undo remained enabled");
+            const unchanged = await projected();
+            try { await undoAppliedEdit(doc, older, []); throw new Error("Conflict was accepted"); }
+            catch (e) { if (String(e).includes("Conflict was accepted")) throw e; }
+            if (JSON.stringify(await projected()) !== JSON.stringify(unchanged)) throw new Error("Conflict changed content");
+            const newIds = await undoAppliedEdit(doc, newer, []);
+            await undoAppliedEdit(doc, older, newIds);
+            const race = await applyText("AI edit kept during race", "Check the value");
+            const begin = doc.history.beginGroup;
+            doc.history.beginGroup = async () => {
+              await doc.replace({ target: { kind: "selection", start: { kind: "text", blockId: tail.nodeId, offset: 0 }, end: { kind: "text", blockId: tail.nodeId, offset: "Later human work".length } }, text: "Concurrent human work" }, { changeMode: "direct" });
+              return begin();
+            };
+            try { await undoAppliedEdit(doc, race, []); throw new Error("Race was accepted"); }
+            catch (e) { if (!String(e).includes("history.conflict")) throw e; }
+            finally { doc.history.beginGroup = begin; }
+            texts = (await doc.blocks.list({ includeText: true, limit: 128 })).blocks.map((b: {text: string}) => b.text);
+            if (!texts.includes("Concurrent human work") || !texts.includes("AI edit kept during race")) throw new Error("Concurrent human edit was rolled back");
+            await undoAppliedEdit(doc, race, []);
+            const commented = await applyText("Commented AI edit", "Check the value");
+            await doc.comments.create({ target: { kind: "text", blockId: commented.after[0].nodeId, range: { start: 0, end: 4 } }, text: "Later human comment" });
+            if (await inspectUndo(doc, commented, []) !== "history.commented") throw new Error("New comment was not protected");
+            results.push("independent later edits, human work, same-block conflict, ID remapping and new comments");
+          }
+          if (!tracked && operation === "replaceWithTable") {
+            const snap = await core.snapshot();
+            const target = snap.targets.find((t: {text: string}) => t.text === "Check the value");
+            const [table] = await core.apply({ v: 1, snapshot: snap.id, sources: [], ops: [{ op: "replaceWithTable", target: target.handle, rows: [["A", "B"]] }] }, false);
+            const baseline = await projected(), remove = doc.blocks.delete;
+            doc.blocks.delete = () => { throw new Error("Injected deletion failure"); };
+            try { await undoAppliedEdit(doc, table, []); throw new Error("Deletion failure was ignored"); }
+            catch (e) { if (!String(e).includes("Injected deletion failure")) throw e; }
+            finally { doc.blocks.delete = remove; }
+            if (JSON.stringify(await projected()) !== JSON.stringify(baseline)) throw new Error("Failed undo did not roll back");
+            await undoAppliedEdit(doc, table, []);
+            results.push("partial structural undo rolls back and retries");
+          }
+        } catch (e) { throw new Error(`${tracked ? "tracked" : "direct"} ${operation}: ${String(e)}`); }
+        finally { mounted!.destroy(); host.remove(); }
+      }
+    }
+    return results;
+  });
+  expect(result).toHaveLength(14);
+});
+
+for (const tracked of [false, true]) {
+ test(`history button undoes an older edit while preserving later work and survives ${tracked ? "tracked" : "direct"} checkpoints`, async ({ page }) => {
+  await activate(page, true);
+  const bytes = [...await readFile(resolve(root, "tests/fixtures/docx/memo.docx"))];
+  await page.evaluate(async (bytes) => {
+    const path = "/src/api/index.ts", corePath = "/src/editor/EditorCore.ts";
+    const { api } = await import(path), { EditorCore } = await import(corePath);
+    const call = api.call.bind(api), snapshot = EditorCore.prototype.snapshot;
+    EditorCore.prototype.snapshot = async function (...args: unknown[]) {
+      Object.assign(window, { historyCore: this }); return snapshot.apply(this, args);
+    };
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_proposal") {
+        const payload = args[0] as { request: { intent: string; context: { targets: {text: string}[] } } };
+        const input = payload.request;
+        const candidates = input.context.targets.filter((t) => t.text === "Check the value");
+        const target = input.intent.includes("first") ? candidates[0] : candidates.at(-1);
+        if (target) args[0] = { ...payload, request: { ...input, context: { ...input.context, targets: [target] } } };
+      }
+      const result = await call(command, ...args);
+      return command === "open_document" ? { ...result, bytes } : result;
+    };
+  }, bytes);
+  await open(page);
+  await setTrackChanges(page, tracked);
+  for (const instruction of ["Clarify the first ordinary paragraph", "Clarify the second ordinary paragraph"]) {
+    await compose(page);
+    await page.getByRole("textbox", { name: "AI instruction" }).fill(instruction);
+    await page.getByRole("button", { name: "Preview changes", exact: true }).last().click();
+    await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+    await page.getByRole("button", { name: /^Accept all/ }).click();
+  }
+  const footer = page.getByRole("contentinfo", { name: "Document session" });
+  const button = footer.getByRole("button", { name: /^Document session/ });
+  await button.click();
+  const panel = page.getByRole("region", { name: "Document changes", exact: true });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("article")).toHaveCount(2);
+  await expect(panel.getByRole("article", { name: "Edit 1", exact: true }).getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
+  await panel.getByRole("article", { name: "Edit 1", exact: true }).locator("summary").click();
+  await shot(page, "document-change-history-light", false);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path), call = api.call.bind(api);
+    let failUndo = true;
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "record_session_decision" && (args[0] as { decision: {outcome: string} }).decision.outcome === "undone" && failUndo) {
+        failUndo = false; throw new Error("Fixture: temporary history write failure");
+      }
+      return call(command, ...args);
+    };
+  });
+  await panel.getByRole("article", { name: "Edit 1", exact: true }).getByRole("button", { name: "Undo this edit", exact: true }).click();
+  await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toBeVisible();
+  await footer.getByRole("button", { name: "Retry saving decisions" }).click();
+  await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toHaveCount(0);
+  await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).toContainText("Undone");
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await expect(body).toContainText("Check the value");
+  await expect(body).toContainText("Review the released value");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await checkpoint(page);
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working checkpoint saved");
+  await page.reload();
+  await open(page);
+  await button.click();
+  await expect(panel.getByRole("article")).toHaveCount(2);
+  await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).toContainText("Undone");
+  await expect(panel.getByRole("article", { name: "Edit 2", exact: true }).getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
+  await panel.getByRole("article", { name: "Edit 2", exact: true }).getByRole("button", { name: "Undo this edit", exact: true }).click();
+  await expect(body).not.toContainText("Review the released value");
+  await expect(panel.getByRole("article", { name: "Edit 2", exact: true })).toContainText("Undone");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.setViewportSize({ width: 650, height: 800 });
+  await expect(panel).toHaveCount(0);
+  await button.click();
+  await expect(panel).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "document-change-history-dark-narrow", false);
+  await button.click();
+  await expect(panel).toHaveCount(0);
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
+  await page.getByRole("contentinfo", { name: "Dokumentsitzung" }).getByRole("button", { name: /^Dokumentsitzung/ }).click();
+  const german = page.getByRole("region", { name: "Dokumentänderungen", exact: true });
+  await expect(german).toBeInViewport();
+  await expect(german).toContainText("Rückgängig gemacht");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "document-change-history-dark-de-narrow", false);
+  await page.locator(".production-editor").click({ position: { x: 200, y: 150 } });
+  await expect(german).toHaveCount(0);
+});
+}
+
+for (const tracked of [false, true]) {
+  test(`history reverses a committed ${tracked ? "tracked" : "direct"} continuation and preserves human review`, async ({ page }) => {
+    await activate(page, true);
+    await open(page);
+    if (!tracked) await setTrackChanges(page, false);
+    await continuation(page);
+    await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+    await expect(body).toContainText("Continue carefully.");
+    const button = page.getByRole("contentinfo", { name: "Document session" }).getByRole("button", { name: /^Document session/ });
+    await button.click();
+    const panel = page.getByRole("region", { name: "Document changes", exact: true });
+    await expect(panel.getByRole("article")).toHaveCount(1);
+    await expect(panel.getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
+    await panel.locator("summary").click();
+    await expect(panel).toContainText("Continuation");
+    await panel.getByRole("button", { name: "Undo this edit", exact: true }).click();
+    await expect(body).not.toContainText("Continue carefully.");
+    await expect(panel).toContainText("Undone");
+    await page.keyboard.press("Escape");
+    const copy = await save(page, `history-continuation-${tracked ? "tracked" : "direct"}`);
+    const original = oracle(resolve(root, "tests/fixtures/docx/human-review.docx"));
+    expect(copy.result.finalParagraphs).toEqual(original.finalParagraphs);
+    expect(copy.result.insertions).toEqual(original.insertions);
+    expect(copy.result.deletions).toEqual(original.deletions);
+    expect(copy.result.comments).toEqual(original.comments);
+  });
+}

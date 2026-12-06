@@ -885,6 +885,7 @@ body {
   position: relative;
 }
 .document-footer {
+  position: relative;
   flex: 0 0 auto;
   min-height: 30px;
   padding: 6px 14px;
@@ -908,7 +909,24 @@ body {
 :root[data-theme="dark"] .document-footer { background: #172426; border-color: #304245; color: #bac7cb; }
 @keyframes session-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .session-spinner { animation: none; } }
-@media (max-width: 650px) { .session-history { display: none; } .document-footer { justify-content: flex-end; } .session-context { gap: 6px; } }
+@media (max-width: 650px) { .document-footer { flex-wrap: wrap; } .session-context { gap: 6px; margin-left: auto; } }
+.document-footer.history-open { z-index: 1060; }
+.app .session-history { min-height: 24px; padding: 2px 6px; font-size: inherit; font-weight: 500; color: var(--accent); background: var(--wash); border-color: var(--line); white-space: nowrap; }
+.session-history-panel { position: absolute; bottom: calc(100% + 6px); left: 12px; width: min(740px, calc(100vw - 24px)); max-height: min(65dvh, 620px); display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 32px #132d3b30; color: var(--ink); font-size: 13px; }
+.session-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 4px; }
+.session-history-heading h2 { font-size: 16px; margin: 0; }
+.session-history-help { color: var(--muted); margin: 0; padding: 0 16px 12px; font-size: 12px; }
+.session-history-list { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 0 16px 12px; }
+.session-history-entry { padding: 12px 0; border-top: 1px solid var(--line); }
+.session-history-entry-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--muted); font-size: 11px; margin-bottom: 8px; }
+.session-history-entry summary { cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
+.session-history-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.session-history-diff > div { padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--wash); }
+.session-history-diff p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-history-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.session-history-entry-actions button { font-size: 12px; min-height: 30px; padding: 5px 10px; }
+.session-history-entry-actions small { flex: 1 1 220px; }
+@media (max-width: 650px) { .session-history-diff { grid-template-columns: 1fr; } }
 .document-bar {
   height: 48px;
   min-height: 48px;
@@ -1830,6 +1848,7 @@ body {
   max-width: calc(100vw - 32px);
   font-size: 12px;
 }
+.app:has(.document-footer) .app-notice { bottom: 76px; }
 .inactive-workspace {
   position: fixed;
   inset: 0;
@@ -2401,3 +2420,6 @@ body {
   -webkit-text-fill-color: #8a9299 !important;
   background: transparent !important;
 }
+
+.session-history .history-chevron { margin-left: 6px; vertical-align: middle; }
+.session-history .history-chevron.open { transform: rotate(180deg); }

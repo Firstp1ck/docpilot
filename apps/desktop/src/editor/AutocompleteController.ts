@@ -61,7 +61,7 @@ export class AutocompleteController {
       baselineRevision: string,
       restoredRevision: string,
     ) => void = () => {},
-    private accepted: (suggestion: Suggestion) => void = () => {},
+    private accepted: (suggestion: Suggestion) => void | Promise<void> = () => {},
   ) {
     this.lifecycle = previewLifecycles.get(instance) ?? {
       pending: Promise.resolve(),
@@ -404,11 +404,11 @@ export class AutocompleteController {
           });
           if (!receipt.success)
             throw new Error(JSON.stringify(receipt.failure));
-          this.accepted(suggestion);
         } catch (error) {
           this.preview = preview;
           throw error;
         }
+        await this.accepted(suggestion);
         const end = {
           kind: "text" as const,
           blockId: suggestion.context.blockId,

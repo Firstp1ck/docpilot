@@ -391,6 +391,13 @@ async fn record_session_decision(
     state.record_decision(&doc_id, decision).await
 }
 #[tauri::command]
+fn get_session_history(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<agent_session::SessionHistory> {
+    state.session_history(&doc_id)
+}
+#[tauri::command]
 fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> {
     state.cancel(&request_id)
 }
@@ -436,6 +443,7 @@ pub fn run() {
             request_proposal,
             get_context_status,
             record_session_decision,
+            get_session_history,
             cancel_request,
             get_diagnostics
         ])

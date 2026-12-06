@@ -1,6 +1,8 @@
 import type { SuperDoc } from 'superdoc';
 import type { BrowserDocumentApi, SelectionTarget } from 'superdoc/ui';
 import { validateProposal, type EditOp, type EditProposal } from '../../../../protocol/src/index';
+import type { AppliedEdit } from '../api/types';
+import { readHistoryBlock, validateHistorySize, captureReviewState } from './change-history';
 
 type ParagraphType = 'paragraph' | 'heading' | 'listItem';
 export interface EditorTarget {
@@ -132,13 +134,32 @@ export class EditorCore {
       for (const op of proposal.ops) await this.operation(op, snapshot.targets.find(t => t.handle === op.target)!, tracked, revision, true);
       revision = await this.verify(snapshot, targets);
       group = await this.doc.history.beginGroup();
-      for (const op of proposal.ops) {
-        await this.operation(op, snapshot.targets.find(t => t.handle === op.target)!, tracked, revision, false);
-        mutated = true;
-        revision = (await this.doc.blocks.list({ limit: 1 })).revision;
+      const edits: AppliedEdit[] = [];
+      for (const target of targets) {
+        const ops = proposal.ops.filter(op => op.target === target.handle);
+        const before = await readHistoryBlock(this.doc, target.nativeId);
+        const previousReviews = new Set((await this.doc.trackChanges.list({ limit: 500 })).items.map((change) => change.id));
+        const ids = new Set<string>();
+        if (ops.some(op => op.op !== 'insertParagraphAfter' && op.op !== 'replaceWithTable')) ids.add(target.nativeId);
+        for (const op of ops) {
+          const result = await this.operation(op, target, tracked, revision, false);
+          mutated = true;
+          if (op.op === 'insertParagraphAfter' || op.op === 'replaceWithTable') {
+            const created = result?.effects?.insertedBlocks?.[0]?.target.nodeId;
+            if (!created) throw new Error('The editor did not identify the created content.');
+            ids.add(created);
+          }
+          revision = (await this.doc.blocks.list({ limit: 1 })).revision;
+        }
+        if (ops.some(op => op.op === 'replaceWithTable')) ids.delete(target.nativeId);
+        const after = await Promise.all([...ids].map(id => readHistoryBlock(this.doc, id)));
+        const edit: AppliedEdit = { reviews: await captureReviewState(this.doc, previousReviews), id: crypto.randomUUID(), target: target.handle, createdAt: Date.now(), operations: ops.map(op => op.op), before: ops.every(op => op.op === 'insertParagraphAfter') ? null : before, after };
+        validateHistorySize(edit);
+        edits.push(edit);
       }
       await this.doc.history.endGroup(group); group = undefined;
       this.snapshots.delete(snapshot.id);
+      return edits;
     } catch (error) {
       const commitAttempted = !!group;
       let groupClosed = true;
@@ -158,7 +179,7 @@ export class EditorCore {
       throw error;
     } finally { this.busy = false; }
   }
-  private async operation(op: EditOp, target: EditorTarget, tracked: boolean, revision: string, dryRun: boolean) {
+  private async operation(op: EditOp, target: EditorTarget, tracked: boolean, revision: string, dryRun: boolean): Promise<{effects?: {insertedBlocks?: {target: {nodeId: string}}[]}} | undefined> {
     const address = { kind: 'block' as const, nodeType: target.nodeType, nodeId: target.nativeId };
     const options = { changeMode: tracked ? 'tracked' as const : 'direct' as const, expectedRevision: revision, dryRun };
     // SuperDoc 2.38 rejects dry-run for lists.apply; its single guarded commit remains atomic.
@@ -166,15 +187,15 @@ export class EditorCore {
     switch (op.op) {
       case 'replaceText': {
         const selection: SelectionTarget = { kind:'selection', start:{kind:'text',blockId:target.nativeId,offset:0}, end:{kind:'text',blockId:target.nativeId,offset:target.text.length} };
-        checked(await this.doc.replace({ target: selection, text: op.text, expectedText: target.text }, options)); break;
+        return checked(await this.doc.replace({ target: selection, text: op.text, expectedText: target.text }, options));
       }
-      case 'setParagraphStyle': checked(await this.doc.styles.paragraph.setStyleRef({ target: address, styleId: op.style }, options)); break;
+      case 'setParagraphStyle': checked(await this.doc.styles.paragraph.setStyleRef({ target: address, styleId: op.style }, options)); return undefined;
       case 'setList': {
         if (address.nodeType === 'heading') throw new Error('Numbering a heading is outside the qualified list profile.');
-        checked(await this.doc.lists.apply({ target: { ...address, nodeType: address.nodeType }, seed: op.kind === 'number' ? 'ordered' : 'bullet' }, options)); break;
+        checked(await this.doc.lists.apply({ target: { ...address, nodeType: address.nodeType }, seed: op.kind === 'number' ? 'ordered' : 'bullet' }, options)); return undefined;
       }
-      case 'insertParagraphAfter': checked(await this.doc.insert({ target: address, placement:'after', content:{kind:'paragraph',paragraph:{styleRef:op.style,inlines:[{kind:'run',run:{text:op.text}}]}} }, options)); break;
-      case 'replaceWithTable': checked(await this.doc.replace({ target: address, content: {kind:'table',table:{rows:op.rows.map(row => ({cells:row.map(text => ({content:[{kind:'paragraph',paragraph:{inlines:[{kind:'run',run:{text}}]}}]}))}))}} }, options)); break;
+      case 'insertParagraphAfter': return checked(await this.doc.insert({ target: address, placement:'after', content:{kind:'paragraph',paragraph:{styleRef:op.style,inlines:[{kind:'run',run:{text:op.text}}]}} }, options));
+      case 'replaceWithTable': return checked(await this.doc.replace({ target: address, content: {kind:'table',table:{rows:op.rows.map(row => ({cells:row.map(text => ({content:[{kind:'paragraph',paragraph:{inlines:[{kind:'run',run:{text}}]}}]}))}))}} }, options));
     }
   }
   async undo() { if (this.busy) throw new Error('Wait for the current edit to finish.'); this.snapshots.clear(); return this.doc.history.undo(); }

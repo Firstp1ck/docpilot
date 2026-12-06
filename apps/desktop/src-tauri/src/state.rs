@@ -232,6 +232,9 @@ impl AppState {
         lock(&self.cache)?.invalidate();
         Ok(())
     }
+    pub fn session_history(&self, doc_id: &str) -> Result<agent_session::SessionHistory> {
+        Ok(Transcript::load(&self.session_path(doc_id)?, doc_id)?.history())
+    }
     pub fn context_status(
         &self,
         doc_id: &str,
