@@ -7,6 +7,8 @@ import { appEvidence } from "./app.config";
 const root = resolve(import.meta.dirname, "../..");
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
+  // Local UI checks must not depend on the SDK's external telemetry service.
+  await page.route("https://ingest.superdoc.dev/v1/collect", route => route.fulfill({ status: 204 }));
   await page.addInitScript(() => {
     (window as unknown as { runtimeErrors: string[] }).runtimeErrors = [];
     window.addEventListener("error", (e) =>
@@ -2968,7 +2970,19 @@ for (const tracked of [false, true]) {
   await expect(panel.getByRole("article")).toHaveCount(2);
   await expect(button).toContainText("2 changes");
   await expect(panel.getByRole("article", { name: "Edit 1", exact: true }).getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
-  await panel.getByRole("article", { name: "Edit 1", exact: true }).locator("summary").click();
+  await panel.getByRole("article", { name: "Edit 1", exact: true }).locator(".session-history-summary").click();
+  await expect(panel.locator(".session-history-bubble del")).toHaveText("Check");
+  await expect(panel.locator(".session-history-bubble del")).toHaveCSS("background-color", "rgb(254, 226, 226)");
+  await expect(panel.locator(".session-history-bubble ins").first()).toHaveText("Review");
+  const newer = panel.getByRole("article", { name: "Edit 2", exact: true }).locator(".session-history-summary");
+  await newer.focus();
+  await page.keyboard.press("Space");
+  await expect(panel.locator(".session-history-bubble")).toHaveCount(1);
+  await expect(panel.locator(".session-history-bubble h3")).toHaveText("Clarify the second ordinary paragraph");
+  await expect(newer).toHaveAttribute("aria-expanded", "true");
+  const older = panel.getByRole("article", { name: "Edit 1", exact: true }).locator(".session-history-summary");
+  await expect(older).toHaveAttribute("aria-expanded", "false");
+  await older.click();
   await shot(page, "document-change-history-light", false);
   await page.evaluate(async () => {
     const path = "/src/api/index.ts";
@@ -3042,8 +3056,10 @@ for (const tracked of [false, true]) {
     const panel = page.getByRole("region", { name: "Document changes", exact: true });
     await expect(panel.getByRole("article")).toHaveCount(1);
     await expect(panel.getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
-    await panel.locator("summary").click();
-    await expect(panel).toContainText("Continuation");
+    await panel.locator(".session-history-summary").click();
+    await expect(panel.locator(".session-history-summary")).toContainText("Continue carefully.");
+    await expect(panel).not.toContainText("Continue at the caret");
+    await expect(panel.locator("ins")).toContainText("Continue carefully.");
     await panel.getByRole("button", { name: "Undo this edit", exact: true }).click();
     await expect(body).not.toContainText("Continue carefully.");
     await expect(panel).toContainText("Undone");
@@ -3056,6 +3072,76 @@ for (const tracked of [false, true]) {
     expect(copy.result.comments).toEqual(original.comments);
   });
 }
+
+test("German change history highlights edits, uses icon undo and retains historical inference settings", async ({ page }) => {
+  await activate(page, true);
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("codex");
+  const cont = page.getByRole("group", { name: "Continuation", exact: true });
+  await cont.getByRole("combobox", { name: "Model", exact: true }).selectOption("gpt-6.2-sol");
+  await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("high");
+  await back(page);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path), call = api.call.bind(api);
+    api.call = async (command: string, ...args: unknown[]) => {
+      const result = await call(command, ...args);
+      return command === "request_completion" ? { ...result, output: { ...result.output, suffix: " Die Prüftemperatur muss übereinstimmen." } } : result;
+    };
+  });
+  await continuation(page);
+  await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await settings(page, "AI provider");
+  await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
+  await page.getByRole("contentinfo", { name: "Dokumentsitzung" }).getByRole("button", { name: /^Dokumentsitzung/ }).click();
+  const panel = page.getByRole("region", { name: "Dokumentänderungen", exact: true });
+  await expect(panel).toContainText("OpenAI Codex · gpt-6.2-sol · Denkaufwand: Hoch");
+  await expect(panel).not.toContainText("Übernommen");
+  await expect(panel).not.toContainText("Checkpoint");
+  await expect(panel).not.toContainText("Fortsetzung");
+  await expect(panel).not.toContainText("Continue at the caret");
+  await expect(panel.locator(".session-history-summary")).toHaveText("Die Prüftemperatur muss übereinstimmen.");
+  expect((await panel.boundingBox())!.width).toBeLessThanOrEqual(320);
+  await panel.locator(".session-history-summary").focus();
+  await page.keyboard.press("Enter");
+  const listBounds = (await panel.locator(".session-history-browser").boundingBox())!;
+  const bubbleBounds = (await panel.locator(".session-history-bubble").boundingBox())!;
+  expect(listBounds.width).toBeLessThanOrEqual(320);
+  expect(bubbleBounds.x).toBeGreaterThanOrEqual(listBounds.x + listBounds.width);
+  await panel.getByRole("button", { name: "Änderungsdetails schließen", exact: true }).click();
+  await expect(panel.locator(".session-history-summary")).toBeFocused();
+  await expect(panel.locator(".session-history-bubble")).toHaveCount(0);
+  await panel.locator(".session-history-summary").click();
+  await expect(panel.locator("ins")).toHaveText(" Die Prüftemperatur muss übereinstimmen.");
+  await expect(panel.locator("ins")).toHaveCSS("background-color", "rgb(220, 252, 231)");
+  await expect(panel.locator("del")).toHaveCount(0);
+  const undo = panel.getByRole("button", { name: "Diese Änderung rückgängig machen", exact: true });
+  await expect(undo).toBeEnabled();
+  await expect(undo).toHaveText("");
+  await expect(undo.locator("svg")).toBeVisible();
+  await shot(page, "document-change-history-refined-de-light", false);
+  await panel.screenshot({ path: `${appEvidence}/document-change-history-panel-de.png` });
+  await page.getByRole("button", { name: "Zum Dunkelmodus wechseln" }).click();
+  await page.setViewportSize({ width: 650, height: 800 });
+  await page.getByRole("contentinfo", { name: "Dokumentsitzung" }).getByRole("button", { name: /^Dokumentsitzung/ }).click();
+  await panel.locator(".session-history-summary").click();
+  await expect(panel.locator("ins")).toHaveCSS("background-color", "rgb(23, 61, 43)");
+  await expect(panel.locator(".session-history-summary")).toHaveCSS("color", "rgb(230, 238, 242)");
+  await expect(panel.locator(".session-history-summary")).toHaveCSS("background-color", "rgb(22, 31, 36)");
+  const narrowList = (await panel.locator(".session-history-browser").boundingBox())!;
+  const narrowBubble = (await panel.locator(".session-history-bubble").boundingBox())!;
+  expect(narrowBubble.y).toBeGreaterThanOrEqual(narrowList.y + narrowList.height);
+  await expect(undo).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "document-change-history-refined-de-dark-narrow", false);
+  await undo.click();
+  await expect(panel).toContainText("Rückgängig gemacht");
+  await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).not.toContainText("Die Prüftemperatur muss übereinstimmen.");
+});
 
 test("change history excludes explanations, unapplied previews and accepted operations that change nothing", async ({ page }) => {
   await activate(page, true);

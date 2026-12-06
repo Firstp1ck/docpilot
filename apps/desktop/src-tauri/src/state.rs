@@ -644,7 +644,11 @@ impl AppState {
             transcript.append_turn(agent_session::Entry::Turn {
                 id: request.request_id.clone(),
                 provider: request.provider,
-                model: request.model.clone(),
+                model: {
+                    let resolved = crate::providers::context::resolve(request.provider, request.model.as_deref()).0;
+                    (resolved != "Provider default").then_some(resolved)
+                },
+                inference: Some(agent_session::HistoryInference { thinking_effort: request.thinking_effort }),
                 action: request.action,
                 instruction: request.intent.clone(),
                 revision: request.context["fullDocument"]["revision"]

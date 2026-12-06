@@ -7,6 +7,7 @@ import type {
   AiResponse,
   AiProgress,
   ContextStatus,
+  HistoryTurn,
   SessionDecision,
   ApprovedSkill,
   Bridge,
@@ -23,7 +24,7 @@ import type {
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
-  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; decision?: SessionDecision }[] }>;
+  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
   skill: SkillState;
@@ -302,7 +303,7 @@ export function createDemoBridge(
       if (request.docId) {
         const session = conversation(request.docId);
         if (session.entries.some((e) => e.id === request.requestId)) failure("agent_session", "Request ID already belongs to another turn");
-        session.entries.push({ id: request.requestId, instruction: request.intent, response: output, provider: request.provider, action: request.action });
+        session.entries.push({ id: request.requestId, instruction: request.intent, response: output, provider: request.provider, action: request.action, model: contextStatus(request.docId, request.provider, request.model, {}).model, inference: { thinkingEffort: request.thinkingEffort ?? null } });
         persist();
       }
       return {
@@ -516,7 +517,7 @@ export function createDemoBridge(
     get_session_history: ({ docId }) => {
       const session = conversation(docId);
       return structuredClone({
-        turns: session.entries.filter(e => !e.decision).map(e => ({requestId:e.id,instruction:e.instruction ?? "",provider:e.provider ?? "claude",action:e.action ?? "edit"})),
+        turns: session.entries.filter(e => !e.decision).map(e => ({requestId:e.id,instruction:e.instruction ?? "",provider:e.provider ?? "claude",action:e.action ?? "edit",model:e.model,inference:e.inference})),
         decisions: session.entries.flatMap(e => e.decision ? [e.decision] : []),
       });
     },

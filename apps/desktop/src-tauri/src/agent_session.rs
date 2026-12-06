@@ -2,7 +2,7 @@
 use crate::{
     error::{Error, Result},
     prompt::Action,
-    providers::Provider,
+    providers::{Provider, ThinkingEffort},
     storage::atomic_write,
 };
 use serde::{Deserialize, Serialize};
@@ -86,9 +86,17 @@ pub struct BlockRemap {
     pub from: String,
     pub to: String,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryInference {
+    pub thinking_effort: Option<ThinkingEffort>,
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryTurn {
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inference: Option<HistoryInference>,
     pub request_id: String,
     pub instruction: String,
     pub provider: Provider,
@@ -163,6 +171,9 @@ pub enum Entry {
         id: String,
         provider: Provider,
         model: Option<String>,
+        // Older journals lack this record; a recorded null effort means provider default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inference: Option<HistoryInference>,
         action: Action,
         instruction: String,
         revision: Option<String>,
@@ -349,8 +360,12 @@ impl Transcript {
                     provider,
                     action,
                     instruction,
+                    model,
+                    inference,
                     ..
                 } => Some(HistoryTurn {
+                    model: model.clone(),
+                    inference: inference.clone(),
                     request_id: id.clone(),
                     instruction: instruction.clone(),
                     provider: *provider,

@@ -19,6 +19,9 @@ fn turn(id: usize, text: &str) -> Entry {
         id: format!("turn-{id}"),
         provider: Provider::Codex,
         model: Some("fixture-model".into()),
+        inference: Some(docpilot_lib::agent_session::HistoryInference {
+            thinking_effort: Some(docpilot_lib::providers::ThinkingEffort::High),
+        }),
         action: Action::Chat,
         instruction: format!("Preference {id}: {text}"),
         revision: Some("before".into()),
@@ -205,7 +208,9 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
     );
     assert!(state.session_history("../../foreign").is_err());
     assert!(state.session_history(&doc).unwrap().turns.is_empty());
-    let first = state.request(request(&doc, "first"), None).await.unwrap();
+    let mut first_request = request(&doc, "first");
+    first_request.thinking_effort = Some(docpilot_lib::providers::ThinkingEffort::High);
+    let first = state.request(first_request, None).await.unwrap();
     assert_eq!(first.session.unwrap().entries, 1);
     state
         .record_decision(
@@ -224,6 +229,9 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
         .unwrap();
     let history = state.session_history(&doc).unwrap();
     assert_eq!(history.turns.len(), 1);
+    let first_turn = serde_json::to_value(&history.turns[0]).unwrap();
+    assert_eq!(first_turn["model"], "fixture-model");
+    assert_eq!(first_turn["inference"]["thinkingEffort"], "high");
     assert_eq!(history.decisions.len(), 1);
     let next = state.request(request(&doc, "second"), None).await.unwrap();
     let seen: Value = serde_json::from_str(next.output["text"].as_str().unwrap()).unwrap();
@@ -501,6 +509,20 @@ fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
     assert_eq!(
         history["turns"][0]["instruction"],
         "Preference 0: Edit paragraph"
+    );
+
+    assert_eq!(history["turns"][0]["model"], "fixture-model");
+    assert_eq!(history["turns"][0]["inference"]["thinkingEffort"], "high");
+    let mut legacy_turn = serde_json::to_value(turn(100, "legacy")).unwrap();
+    legacy_turn.as_object_mut().unwrap().remove("inference");
+    let mut legacy_session = Transcript::load(&tmp.path().join("legacy.json"), "legacy").unwrap();
+    legacy_session
+        .append_turn(serde_json::from_value(legacy_turn).unwrap())
+        .unwrap();
+    assert!(
+        serde_json::to_value(legacy_session.history()).unwrap()["turns"][0]
+            .get("inference")
+            .is_none()
     );
 
     // Older decisions have no inverse metadata and still load unchanged.

@@ -174,6 +174,8 @@ export interface AppliedEdit {
 }
 export interface BlockRemap { from: string; to: string }
 export interface HistoryTurn {
+  model?: string | null;
+  inference?: { thinkingEffort: ThinkingEffort | null };
   requestId: string;
   instruction: string;
   provider: Provider;
