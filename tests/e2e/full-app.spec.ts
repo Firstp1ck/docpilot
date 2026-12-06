@@ -2801,14 +2801,14 @@ test("document session footer persists decisions and shows compaction at bottom 
   await page.getByRole("button", { name: /^Reject all/ }).click();
   await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toBeVisible();
   await footer.getByRole("button", { name: "Retry saving decisions" }).click();
-  await expect(footer).toContainText("2 records");
+  await expect(footer).toContainText("0 changes");
   await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toHaveCount(0);
   const before = await page.evaluate(() => JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!));
   const docId = before.documents[0].session.id;
   expect(before.conversations[docId].entries[1].decision.outcome).toBe("rejected");
   await page.reload();
   await open(page);
-  await expect(footer).toContainText("2 records");
+  await expect(footer).toContainText("0 changes");
   const after = await page.evaluate(() => JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!));
   expect(after.documents).toHaveLength(1);
   expect(after.documents[0].session.id).toBe(docId);
@@ -2816,7 +2816,7 @@ test("document session footer persists decisions and shows compaction at bottom 
   await shot(page, "document-session-footer-light");
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.setViewportSize({ width: 650, height: 800 });
-  await expect(footer).toContainText("2 records");
+  await expect(footer).toContainText("0 changes");
   const horizontalOverflow = await footer.evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(horizontalOverflow).toBe(false);
   await shot(page, "document-session-footer-dark-narrow");
@@ -2966,6 +2966,7 @@ for (const tracked of [false, true]) {
   const panel = page.getByRole("region", { name: "Document changes", exact: true });
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("article")).toHaveCount(2);
+  await expect(button).toContainText("2 changes");
   await expect(panel.getByRole("article", { name: "Edit 1", exact: true }).getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
   await panel.getByRole("article", { name: "Edit 1", exact: true }).locator("summary").click();
   await shot(page, "document-change-history-light", false);
@@ -2997,6 +2998,7 @@ for (const tracked of [false, true]) {
   await open(page);
   await button.click();
   await expect(panel.getByRole("article")).toHaveCount(2);
+  await expect(button).toContainText("2 changes");
   await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).toContainText("Undone");
   await expect(panel.getByRole("article", { name: "Edit 2", exact: true }).getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
   await panel.getByRole("article", { name: "Edit 2", exact: true }).getByRole("button", { name: "Undo this edit", exact: true }).click();
@@ -3054,3 +3056,49 @@ for (const tracked of [false, true]) {
     expect(copy.result.comments).toEqual(original.comments);
   });
 }
+
+test("change history excludes explanations, unapplied previews and accepted operations that change nothing", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await setTrackChanges(page, false);
+  const footer = page.getByRole("contentinfo", { name: "Document session" });
+  const button = footer.getByRole("button", { name: /^Document session/ });
+  await expect(button).toContainText("0 changes");
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Explain this document without changing it.");
+  await page.getByRole("button", { name: "Ask", exact: true }).last().click();
+  await expect(page.getByRole("button", { name: "Copy response", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Copy response", exact: true }).click();
+  await button.click();
+  const panel = page.getByRole("region", { name: "Document changes", exact: true });
+  await expect(panel).toContainText("No AI edits have been applied");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(button).toContainText("0 changes");
+  await button.click();
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path), call = api.call.bind(api);
+    api.call = async (command: string, ...args: unknown[]) => {
+      const result = await call(command, ...args);
+      if (command !== "request_proposal") return result;
+      const { request } = args[0] as { request: { context: { targets: {handle: string; text: string}[] } } };
+      return { ...result, output: { ...result.output, ops: result.output.ops.map((op: {target: string}) => ({ ...op, text: request.context.targets.find((target) => target.handle === op.target)!.text })) } };
+    };
+  });
+  await compose(page);
+  await page.getByRole("button", { name: "Change instruction", exact: true }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Keep this exact wording.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).last().click();
+  await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+  await expect(button).toContainText("0 changes");
+  await page.getByRole("button", { name: /^Accept all/ }).click();
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working copy opened");
+  await expect(page.getByRole("button", { name: "Undo DocPilot edit", exact: true })).toHaveCount(0);
+  await button.click();
+  await expect(panel).toContainText("No AI edits have been applied");
+  await expect(panel.getByRole("article")).toHaveCount(0);
+  await expect(button).toContainText("0 changes");
+  await shot(page, "document-change-history-only-applied", false);
+});

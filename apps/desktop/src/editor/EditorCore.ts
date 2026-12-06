@@ -2,7 +2,7 @@ import type { SuperDoc } from 'superdoc';
 import type { BrowserDocumentApi, SelectionTarget } from 'superdoc/ui';
 import { validateProposal, type EditOp, type EditProposal } from '../../../../protocol/src/index';
 import type { AppliedEdit } from '../api/types';
-import { readHistoryBlock, validateHistorySize, captureReviewState } from './change-history';
+import { readHistoryBlock, validateHistorySize, captureReviewState, isDocumentChange } from './change-history';
 
 type ParagraphType = 'paragraph' | 'heading' | 'listItem';
 export interface EditorTarget {
@@ -155,7 +155,7 @@ export class EditorCore {
         const after = await Promise.all([...ids].map(id => readHistoryBlock(this.doc, id)));
         const edit: AppliedEdit = { reviews: await captureReviewState(this.doc, previousReviews), id: crypto.randomUUID(), target: target.handle, createdAt: Date.now(), operations: ops.map(op => op.op), before: ops.every(op => op.op === 'insertParagraphAfter') ? null : before, after };
         validateHistorySize(edit);
-        edits.push(edit);
+        if (isDocumentChange(edit)) edits.push(edit);
       }
       await this.doc.history.endGroup(group); group = undefined;
       this.snapshots.delete(snapshot.id);

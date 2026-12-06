@@ -834,20 +834,20 @@ export function EditorWorkspace({
         trackAiChanges,
         new Set(review.sources.map((s) => s.id)),
       );
-      modifiedRef.current = true;
-      unsavedRef.current = true;
-      setModified(true);
+      if (edits.length) {
+        modifiedRef.current = true;
+        unsavedRef.current = true;
+        setModified(true);
+      }
       if (opened) rememberDecision(opened.session.id,review.requestId,"accepted",selected.map((op) => op.target),{ edits });
-      undoTurn.current = { requestId: review.requestId, targets: selected.map((op) => op.target), editIds: edits.map((edit) => edit.id) };
-      recordUndoRevision(
-        (await core.current.doc.blocks.list({ limit: 1 })).revision,
-      );
+      undoTurn.current = edits.length ? { requestId: review.requestId, targets: selected.map((op) => op.target), editIds: edits.map((edit) => edit.id) } : undefined;
+      recordUndoRevision(edits.length ? (await core.current.doc.blocks.list({ limit: 1 })).revision : undefined);
       const remaining = review.proposal.ops.filter(
         (op) => targets && !targets.includes(op.target),
       );
       setReview(undefined);
       task.setNotice(
-        t("history.accepted"),
+        t(edits.length ? "history.accepted" : "history.noChanges"),
       );
       if (remaining.length) {
         const full = await core.current.snapshot();

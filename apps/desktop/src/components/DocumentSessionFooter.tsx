@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { api, message, type BlockRemap, type SessionDecision, type ContextStatus, type Provider } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, message, type SessionHistory, type BlockRemap, type SessionDecision, type ContextStatus, type Provider } from "../api";
 import { captureDocumentContext } from "../editor/DocumentContext";
 import type { EditorCore } from "../editor/EditorCore";
 import { usePreferences } from "../preferences";
-import type { HistoryRow } from "../editor/change-history";
+import { documentHistory, type HistoryRow } from "../editor/change-history";
 import { IconChevronDown } from "./icons";
 import { DocumentChangeHistory } from "./DocumentChangeHistory";
 
@@ -27,6 +27,22 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<{ docId: string; data: SessionHistory }>();
+  const [historyError, setHistoryError] = useState("");
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyReload, setHistoryReload] = useState(0);
+  const historyModel = useMemo(() => documentHistory(history?.docId === docId ? history.data : { turns: [], decisions: [] }, pendingDecisions), [docId, history, pendingDecisions]);
+  useEffect(() => {
+    let disposed = false;
+    const timer = setTimeout(() => {
+      setHistoryLoading(true);
+      void api.call("get_session_history", { docId }).then((data) => {
+        if (!disposed) { setHistory({ docId, data }); setHistoryError(""); }
+      }).catch((e) => { if (!disposed) setHistoryError(message(e)); })
+        .finally(() => { if (!disposed) setHistoryLoading(false); });
+    }, 150);
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [docId, refresh, historyReload]);
   const historyButton = useRef<HTMLButtonElement>(null);
   const footer = useRef<HTMLElement>(null);
   function closeHistory() { setHistoryOpen(false); historyButton.current?.focus(); }
@@ -59,9 +75,9 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
   const detail = status ? `${status.model}. ${t("session.estimateHelp")}${reported ? ` ${t("session.reported", { input: number(reported.inputTokens), output: number(reported.outputTokens) })}` : ""}` : error;
   return <footer ref={footer} className={`document-footer${historyOpen ? " history-open" : ""}`} role="contentinfo" aria-label={t("session.footer")}>
     <button ref={historyButton} type="button" className="session-history" title={t("session.historyHelp")} aria-expanded={historyOpen} aria-controls="document-change-history" onClick={() => { if (historyOpen) closeHistory(); else { onExpand(); setHistoryOpen(true); } }}>
-      {t("session.documentSession")}{status ? ` · ${t("session.entries", { count: status.entries })}` : ""}<IconChevronDown className={historyOpen ? "history-chevron open" : "history-chevron"} />
+      {t("session.documentSession")}{history?.docId === docId ? ` · ${t(historyModel.rows.length === 1 ? "session.oneChange" : "session.entries", { count: historyModel.rows.length })}` : ""}<IconChevronDown className={historyOpen ? "history-chevron open" : "history-chevron"} />
     </button>
-    {historyOpen && <DocumentChangeHistory key={docId} docId={docId} core={core} refresh={refresh} pendingDecisions={pendingDecisions} locked={locked} close={closeHistory} onUndo={onUndo} />}
+    {historyOpen && <DocumentChangeHistory key={docId} core={core} refresh={refresh} model={historyModel} loading={historyLoading} loadError={historyError} retryHistory={() => setHistoryReload((value) => value + 1)} locked={locked} close={closeHistory} onUndo={onUndo} />}
     <div className="session-context" aria-live="polite">
       {memoryError ? <button className="session-retry" title={memoryError} onClick={retry}>{t("session.retry")}</button> : null}
       <span title={detail} aria-label={t("session.usage")} aria-busy={updating}>

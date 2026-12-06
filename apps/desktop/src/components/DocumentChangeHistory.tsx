@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, message, providerNames, type BlockRemap, type HistoryBlock, type SessionDecision, type SessionHistory } from "../api";
+import { message, providerNames, type BlockRemap, type HistoryBlock } from "../api";
 import type { EditorCore } from "../editor/EditorCore";
 import { documentHistory, inspectUndo, type HistoryRow } from "../editor/change-history";
 import { usePreferences, type TranslationKey } from "../preferences";
@@ -10,38 +10,23 @@ function blockFormat(block?: HistoryBlock | null) {
   return { style: node?.paragraph?.styleRef ?? node?.heading?.styleRef ?? node?.list?.styleRef,
     marker: node?.kind === "list" ? node.list?.items?.map((item) => item.marker).filter(Boolean).slice(0, 3).join(" ") : undefined };
 }
-export function DocumentChangeHistory({ docId, core, refresh, pendingDecisions, locked, close, onUndo }: {
-  docId: string; core?: EditorCore; refresh: number; pendingDecisions: SessionDecision[]; locked: boolean;
+export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo }: {
+  core?: EditorCore; refresh: number; model: ReturnType<typeof documentHistory>; loading: boolean; loadError: string; retryHistory: () => void; locked: boolean;
   close: () => void; onUndo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
 }) {
   const { t, locale } = usePreferences();
-  const [history, setHistory] = useState<SessionHistory>();
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [reload, setReload] = useState(0);
   const [pending, setPending] = useState<string>();
   const [notice, setNotice] = useState("");
   const [limit, setLimit] = useState(50);
   const [availability, setAvailability] = useState<Record<string, string | null>>({});
-  const model = useMemo(() => history ? documentHistory(history, pendingDecisions) : { rows: [], remaps: [] }, [history, pendingDecisions]);
   const rows = useMemo(() => model.rows.slice(0, limit), [model, limit]);
-  useEffect(() => {
-    let disposed = false;
-    const timer = setTimeout(() => {
-      setLoading(true);
-      void api.call("get_session_history", { docId }).then((next) => {
-      if (!disposed) { setHistory(next); setError(""); }
-    }).catch((e) => { if (!disposed) setError(message(e)); })
-      .finally(() => { if (!disposed) setLoading(false); });
-    }, 150);
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [docId, refresh, reload]);
   useEffect(() => {
     let disposed = false;
     setAvailability({});
     if (!core) return;
     const timer = setTimeout(() => {
-      void Promise.all(rows.map(async (row) => [row.id, row.edit ? await inspectUndo(core.doc, row.edit, model.remaps) ?? null : "history.legacy"] as const))
+      void Promise.all(rows.map(async (row) => [row.id, await inspectUndo(core.doc, row.edit, model.remaps) ?? null] as const))
       .then((entries) => { if (!disposed) setAvailability(Object.fromEntries(entries)); })
       .catch((e) => { if (!disposed) setError(message(e)); });
     }, 150);
@@ -62,10 +47,10 @@ export function DocumentChangeHistory({ docId, core, refresh, pendingDecisions, 
       <button type="button" className="bar-button icon-button" aria-label={t("history.close")} onClick={close}><IconClose /></button>
     </div>
     <p className="session-history-help">{t("history.unsaved")}</p>
-    {error && <div className="feedback error" role="alert">{error}<button type="button" onClick={() => setReload((n) => n + 1)}>{t("history.retry")}</button></div>}
+    {(error || loadError) && <div className="feedback error" role="alert">{error || loadError}<button type="button" onClick={() => { setError(""); retryHistory(); }}>{t("history.retry")}</button></div>}
     <div role="status" className="sr-only">{notice}</div>
     <div className="session-history-list">
-      {loading && !history ? <p role="status">{t("history.loading")}</p> : !model.rows.length ? !error && <p>{t("history.empty")}</p> : rows.map((row, index) => {
+      {loading && !model.rows.length ? <p role="status">{t("history.loading")}</p> : !model.rows.length ? !error && !loadError && <p>{t("history.empty")}</p> : rows.map((row, index) => {
         const available = availability[row.id] === null;
         const reason = availability[row.id];
         const undone = row.undone && !available;

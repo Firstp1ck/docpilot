@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { documentHistory, resolveBlockId, semanticNode } from "../../apps/desktop/src/editor/change-history";
+import { documentHistory, isDocumentChange, resolveBlockId, semanticNode } from "../../apps/desktop/src/editor/change-history";
 import type { AppliedEdit, SessionHistory } from "../../apps/desktop/src/api/types";
 const edit: AppliedEdit = {
   id: "edit-a", target: "b0", createdAt: 1000, operations: ["replaceText"], before: null,
   after: [{ nodeId: "p0", nodeType: "paragraph", text: "After", node: { kind: "paragraph", text: "After" } }],
 };
 describe("applied document history", () => {
-  it("shows applied cards and legacy acceptance, merges queued decisions once and marks only the selected edit undone", () => {
+  it("shows confirmed applied cards only, merges queued decisions once and marks only the selected edit undone", () => {
     const history: SessionHistory = {
       turns: [{ requestId: "r0", provider: "codex", instruction: "Edit both", action: "edit" }],
       decisions: [
@@ -18,8 +18,27 @@ describe("applied document history", () => {
     const undo = { eventId: "undo", requestId: "r0", outcome: "undone" as const, targets: ["b0"], undoneEditIds: ["edit-a"] };
     const rows = documentHistory(history, [history.decisions[2], undo]).rows;
     expect(rows.map(({ id, undone }) => ({ id, undone }))).toEqual([
-      { id: "edit-b", undone: false }, { id: "edit-a", undone: true }, { id: "legacy", undone: false },
+      { id: "edit-b", undone: false }, { id: "edit-a", undone: true },
     ]);
+  });
+  it("excludes explanations, unaccepted previews, legacy decisions and operations that changed nothing", () => {
+    const unchanged = { ...edit, before: edit.after[0] };
+    const history: SessionHistory = {
+      turns: [
+        { requestId: "explain", provider: "codex", instruction: "Explain this", action: "chat" },
+        { requestId: "edit", provider: "codex", instruction: "Clarify this", action: "edit" },
+        { requestId: "preview", provider: "codex", instruction: "Preview only", action: "edit" },
+      ],
+      decisions: [
+        { eventId: "explanation", requestId: "explain", outcome: "accepted", targets: [], edits: [edit] },
+        { eventId: "legacy", requestId: "edit", outcome: "accepted", targets: ["b0"] },
+        { eventId: "unchanged", requestId: "edit", outcome: "accepted", targets: ["b0"], edits: [unchanged] },
+        { eventId: "rejected", requestId: "preview", outcome: "rejected", targets: ["b0"] },
+      ],
+    };
+    expect(documentHistory(history).rows).toEqual([]);
+    expect(isDocumentChange(unchanged)).toBe(false);
+    expect(isDocumentChange({ ...unchanged, reviews: [{id: "revision", state: "created revision"}] })).toBe(true);
   });
   it("follows fresh identities after multiple reversals and repeat undo from an older checkpoint", () => {
     const aliases = [{ from: "p0", to: "p1" }, { from: "p0", to: "p2" }, { from: "p1", to: "p2" }, { from: "p2", to: "p3" }];

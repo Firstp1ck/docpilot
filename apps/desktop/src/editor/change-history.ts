@@ -4,7 +4,7 @@ import type { AppliedEdit, BlockRemap, HistoryBlock, HistoryTurn, SessionDecisio
 export interface HistoryRow {
   id: string;
   turn: HistoryTurn;
-  edit?: AppliedEdit;
+  edit: AppliedEdit;
   undone: boolean;
 }
 export function documentHistory(history: SessionHistory, pending: SessionDecision[] = []) {
@@ -16,22 +16,27 @@ export function documentHistory(history: SessionHistory, pending: SessionDecisio
   const remaps: BlockRemap[] = [];
   for (const decision of decisions) {
     const turn = turns.get(decision.requestId);
-    if (!turn) continue;
+    if (!turn || !["edit", "formatting", "autocomplete"].includes(turn.action)) continue;
     if (decision.outcome === "accepted") {
-      if (decision.edits?.length) {
-        rows.push(...decision.edits.map((edit) => ({ id: edit.id, turn, edit, undone: false })));
-      } else rows.push({ id: decision.eventId, turn, undone: false });
+      rows.push(...(decision.edits ?? []).filter(isDocumentChange).map((edit) => ({ id: edit.id, turn, edit, undone: false })));
     } else if (decision.outcome === "undone") {
       for (const row of rows) {
         if (row.turn.requestId !== decision.requestId) continue;
         if (decision.undoneEditIds?.length
           ? decision.undoneEditIds.includes(row.id)
-          : !decision.targets.length || !!row.edit && decision.targets.includes(row.edit.target) || !row.edit) row.undone = true;
+          : !decision.targets.length || decision.targets.includes(row.edit.target)) row.undone = true;
       }
       remaps.push(...decision.remaps ?? []);
     }
   }
   return { rows: rows.reverse(), remaps };
+}
+
+export function isDocumentChange(edit: AppliedEdit): boolean {
+  if (!edit.after.length) return false;
+  if (edit.continuation) return edit.continuation.suffix.length > 0;
+  return !edit.before || edit.after.length !== 1 || !!edit.reviews?.length
+    || semanticNode(edit.before.node) !== semanticNode(edit.after[0].node);
 }
 
 // Structural restoration assigns fresh paragraph identities. They are addresses,
