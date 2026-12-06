@@ -204,6 +204,7 @@ export interface Commands {
   select_reference_root: [undefined, string | null];
   scan_references: [undefined, ScanReport];
   clear_reference_root: [undefined, void];
+  set_reference_consent: [{ provider: Provider | null }, void];
   get_skill_state: [undefined, SkillState];
   generate_skill_draft: [{ request: AiRequest }, AiResponse];
   validate_skill_draft: [{ content: string }, ApprovedSkill];

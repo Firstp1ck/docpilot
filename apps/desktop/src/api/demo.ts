@@ -27,6 +27,7 @@ interface DemoData {
   conversations?: Record<string, { savedEntries?: number; entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
+  referenceConsentedProvider?: Provider | null;
   skill: SkillState;
   previous: ApprovedSkill | null;
   providers: ProviderStatus[];
@@ -374,15 +375,23 @@ export function createDemoBridge(
     select_reference_root: () => {
       invalidate();
       rootSelected = true;
-      data.referenceRoot = true; persist();
+      data.referenceRoot = true;
+      data.referenceConsentedProvider = null;
+      persist();
       scanned = false;
       return "Demo reference folder";
     },
     clear_reference_root: () => {
       invalidate();
       rootSelected = false;
-      data.referenceRoot = false; persist();
+      data.referenceRoot = false;
+      data.referenceConsentedProvider = null;
+      persist();
       scanned = false;
+    },
+    set_reference_consent: ({ provider }) => {
+      data.referenceConsentedProvider = rootSelected ? provider : null;
+      persist();
     },
     scan_references: () => {
       if (!rootSelected) failure("references", "Choose a reference root first");
@@ -582,6 +591,9 @@ export function createDemoBridge(
       providers: data.providers,
       hasApprovedSkill: !!data.skill.active,
       referenceRoot: rootSelected ? "Demo reference folder" : null,
+      referenceConsentedProvider: rootSelected
+        ? (data.referenceConsentedProvider ?? null)
+        : null,
       pdfExtraction: "unavailable",
       windowsQualification: "not executed on Linux",
     }),

@@ -111,7 +111,7 @@ pub struct AiProgress {
 pub type ProgressSink = Arc<dyn Fn(AiProgress) + Send + Sync>;
 
 // Native code units preserve folder names that JSON strings cannot represent.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 enum StoredReferencePath {
     #[cfg(unix)]
     Unix(Vec<u8>),
@@ -146,6 +146,11 @@ impl StoredReferencePath {
         }
     }
 }
+#[derive(Serialize, Deserialize)]
+struct StoredReferenceConsent {
+    root: StoredReferencePath,
+    provider: Provider,
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,7 +171,6 @@ impl AppState {
         private_dir(&root)?;
         let reference_path = Self::read_reference_root(&root)?;
         // A disconnected drive must not prevent opening documents or settings.
-        // Restoring a directory never restores provider-sharing consent.
         let references = reference_path.and_then(|path| {
             let mut references = References::select(&path).ok()?;
             references.scan().ok()?;
@@ -338,8 +342,39 @@ impl AppState {
         self.invalidate()?;
         let mut current = lock(&self.references)?;
         crate::storage::atomic_write(&self.root.join("reference-root.json"), &saved)?;
+        crate::storage::atomic_write(&self.root.join("reference-consent.json"), b"null")?;
         *current = references;
         Ok(display)
+    }
+    pub fn set_reference_consent(&self, provider: Option<Provider>) -> Result<()> {
+        let configured = Self::read_reference_root(&self.root)?;
+        let saved = match (provider, configured) {
+            (Some(provider), Some(path)) => Some(StoredReferenceConsent {
+                root: StoredReferencePath::from_path(&path),
+                provider,
+            }),
+            _ => None,
+        };
+        crate::storage::atomic_write(
+            &self.root.join("reference-consent.json"),
+            &serde_json::to_vec(&saved)?,
+        )
+    }
+    pub fn consented_reference_provider(&self) -> Result<Option<Provider>> {
+        if lock(&self.references)?.is_none() {
+            return Ok(None);
+        }
+        let Some(configured) = Self::read_reference_root(&self.root)? else {
+            return Ok(None);
+        };
+        let consent = match std::fs::read(self.root.join("reference-consent.json")) {
+            Ok(bytes) => serde_json::from_slice::<Option<StoredReferenceConsent>>(&bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(consent.and_then(|stored| {
+            (stored.root == StoredReferencePath::from_path(&configured)).then_some(stored.provider)
+        }))
     }
     pub fn default_provider(&self) -> Result<Provider> {
         let path = self.root.join("default-provider.json");

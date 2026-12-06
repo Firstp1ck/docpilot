@@ -1433,7 +1433,7 @@ test("inline AI: caret and range edit scope, Ctrl+K, formatting subset and one p
   await shot(page, "inline-selection-scope");
 });
 
-test("Settings preserves dirty editor, checkpoint freshness and provider preference without consent", async ({
+test("Settings preserves dirty editor, checkpoint freshness, provider preference and approved consent", async ({
   page,
 }) => {
   await activate(page, true);
@@ -1534,7 +1534,7 @@ test("Settings preserves dirty editor, checkpoint freshness and provider prefere
   await settings(page, "Reference sharing");
   await expect(
     page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
-  ).not.toBeChecked();
+  ).toBeChecked();
   await back(page);
   await page
     .getByRole("region", { name: "Saved drafts" })
@@ -2277,7 +2277,7 @@ test("instruction citation can be edited and updated inline without leaving the 
   await expect(page.locator(".answer")).toBeVisible();
 });
 
-test("configured reference directory stays visible after reload without restoring sharing consent", async ({ page }) => {
+test("configured reference directory and provider sharing consent persist across reload and reset on clear or provider switch", async ({ page }) => {
   await activate(page, true);
   await settings(page, "Reference sharing");
   await expect(page.locator(".reference-directory")).toContainText("No reference directory selected");
@@ -2286,8 +2286,13 @@ test("configured reference directory stays visible after reload without restorin
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
   await page.reload();
   await expect(page.locator(".reference-directory")).toContainText("Demo reference folder");
-  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).toBeChecked();
   await shot(page, "configured-reference-directory");
+  // Switching provider still requires explicit consent for the newly selected provider.
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("codex");
+  await settings(page, "Reference sharing");
+  await expect(page.getByRole("checkbox", { name: /I allow OpenAI Codex/ })).not.toBeChecked();
   await page.getByRole("button", { name: "Clear folder", exact: true }).click();
   await page.reload();
   await expect(page.locator(".reference-directory")).toContainText("No reference directory selected");

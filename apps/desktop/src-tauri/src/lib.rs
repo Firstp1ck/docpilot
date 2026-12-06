@@ -146,6 +146,10 @@ fn clear_reference_root(state: State<'_, AppState>) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
+fn set_reference_consent(state: State<'_, AppState>, provider: Option<Provider>) -> Result<()> {
+    state.set_reference_consent(provider)
+}
+#[tauri::command]
 fn scan_references(state: State<'_, AppState>) -> Result<references::ScanReport> {
     state.invalidate()?;
     lock(&state.references)?
@@ -437,9 +441,10 @@ fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> 
 #[tauri::command]
 fn get_diagnostics(state: State<'_, AppState>) -> Result<Value> {
     let configured = state.configured_reference_root()?;
+    let consented_provider = state.consented_reference_provider()?;
     let references = lock(&state.references)?;
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":references.as_ref().map(|r|r.display_root.clone()).or_else(|| configured.map(|path| path.to_string_lossy().into_owned())),"referenceAvailable":references.is_some(),"referenceReport":references.as_ref().map(references::References::scan_report),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":references.as_ref().map(|r|r.display_root.clone()).or_else(|| configured.map(|path| path.to_string_lossy().into_owned())),"referenceAvailable":references.is_some(),"referenceConsentedProvider":consented_provider,"referenceReport":references.as_ref().map(references::References::scan_report),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
     )
 }
 pub fn run() {
@@ -472,6 +477,7 @@ pub fn run() {
             select_reference_root,
             scan_references,
             clear_reference_root,
+            set_reference_consent,
             get_skill_state,
             generate_skill_draft,
             validate_skill_draft,

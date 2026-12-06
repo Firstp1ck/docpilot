@@ -2139,3 +2139,51 @@ fn autocomplete_prompt_requires_non_empty_suffix_and_context_filters_empty_turns
     assert!(instructions.contains("non-empty plain-text suffix"));
     assert!(instructions.contains("Never return an empty string"));
 }
+
+#[test]
+fn reference_sharing_consent_persists_per_folder_and_provider_across_restarts() {
+    use docpilot_lib::state::AppState;
+    let app_dir = tempfile::tempdir().unwrap();
+    let folder_a = tempfile::tempdir().unwrap();
+    let folder_b = tempfile::tempdir().unwrap();
+    fs::write(folder_a.path().join("sample.txt"), "Reference A").unwrap();
+    fs::write(folder_b.path().join("sample.txt"), "Reference B").unwrap();
+
+    let state = AppState::new(app_dir.path().to_path_buf()).unwrap();
+    state.set_reference_root(Some(folder_a.path())).unwrap();
+    assert_eq!(state.consented_reference_provider().unwrap(), None);
+    state.set_reference_consent(Some(Provider::Codex)).unwrap();
+    assert_eq!(
+        state.consented_reference_provider().unwrap(),
+        Some(Provider::Codex)
+    );
+
+    // Persists across AppState restart while the same folder remains available.
+    let restarted = AppState::new(app_dir.path().to_path_buf()).unwrap();
+    assert_eq!(
+        restarted.consented_reference_provider().unwrap(),
+        Some(Provider::Codex)
+    );
+
+    // Selecting a different reference folder clears stored consent.
+    restarted.set_reference_root(Some(folder_b.path())).unwrap();
+    assert_eq!(restarted.consented_reference_provider().unwrap(), None);
+    restarted.set_reference_consent(Some(Provider::Claude)).unwrap();
+    assert_eq!(
+        restarted.consented_reference_provider().unwrap(),
+        Some(Provider::Claude)
+    );
+
+    // Unchecking consent persists cleared state across restart.
+    restarted.set_reference_consent(None).unwrap();
+    let after_uncheck = AppState::new(app_dir.path().to_path_buf()).unwrap();
+    assert_eq!(after_uncheck.consented_reference_provider().unwrap(), None);
+
+    // Consent is not restored when the configured folder is unavailable on restart.
+    after_uncheck
+        .set_reference_consent(Some(Provider::Claude))
+        .unwrap();
+    drop(folder_b);
+    let unavailable = AppState::new(app_dir.path().to_path_buf()).unwrap();
+    assert_eq!(unavailable.consented_reference_provider().unwrap(), None);
+}

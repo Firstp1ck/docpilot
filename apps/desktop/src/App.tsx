@@ -89,16 +89,25 @@ function AppShell() {
         setSkill(skill);
         setStatuses(statuses);
         setProvider(preference);
-        const { referenceRoot: root, referenceAvailable, referenceReport } = diagnostics as {
+        const {
+          referenceRoot: root,
+          referenceAvailable,
+          referenceConsentedProvider,
+          referenceReport,
+        } = diagnostics as {
           referenceRoot?: string | null;
           referenceAvailable?: boolean;
+          referenceConsentedProvider?: Provider | null;
           referenceReport?: ScanReport | null;
         };
         if (root)
           setReferences({
             root,
             report: referenceReport ?? null,
-            consentedProvider: null,
+            consentedProvider:
+              referenceAvailable === false
+                ? null
+                : (referenceConsentedProvider ?? null),
             unavailable: referenceAvailable === false,
           });
         setView(hashView() ?? (skill.active ? "documents" : "setup"));

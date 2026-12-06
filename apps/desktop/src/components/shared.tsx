@@ -445,13 +445,19 @@ export function ReferencePicker({
           <input
             type="checkbox"
             checked={state.consentedProvider === provider}
-            disabled={disabled || state.unavailable}
-            onChange={(e) =>
+            disabled={disabled || state.unavailable || task.busy}
+            onChange={(e) => {
+              const next = e.target.checked ? provider : null;
               onChange({
                 ...state,
-                consentedProvider: e.target.checked ? provider : null,
-              })
-            }
+                consentedProvider: next,
+              });
+              void api
+                .call("set_reference_consent", { provider: next })
+                .catch(() => {
+                  onChange(state);
+                });
+            }}
           />
           <span>
             {t("shared.consentPrefix")}
