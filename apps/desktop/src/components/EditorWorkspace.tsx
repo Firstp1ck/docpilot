@@ -62,6 +62,7 @@ import {
   IconClose,
   IconDocBrand,
   IconEdit,
+  IconLocate,
   IconSave,
   IconSettings,
   IconSparkles,
@@ -2473,30 +2474,52 @@ export function EditorWorkspace({
                         {t("editor.mode.ask")}
                       </button>
                     </div>
-                    <label className="scope-options">
-                      {t("editor.textToSend")}
-                      <select
-                        aria-label={t("editor.textToSend")}
-                        disabled={task.busy}
-                        value={scope ? "document" : "selection"}
-                        onChange={(e) =>
-                          setScope(e.target.value === "document")
-                        }
-                      >
-                        <option value="selection">
-                          {context?.collapsed
-                            ? t("editor.scope.thisParagraph")
-                            : context
-                              ? t("editor.scope.selectedParagraphs", {
-                                  count: context.ids.length,
-                                })
-                              : t("editor.scope.chooseBody")}
-                        </option>
-                        <option value="document">
-                          {t("editor.scope.document")}
-                        </option>
-                      </select>
-                    </label>
+                    <div className="scope-options">
+                      <label htmlFor="ai-scope-select">
+                        {t("editor.textToSend")}
+                      </label>
+                      <div className="scope-select-row">
+                        <select
+                          id="ai-scope-select"
+                          aria-label={t("editor.textToSend")}
+                          disabled={task.busy}
+                          value={scope ? "document" : "selection"}
+                          onChange={(e) =>
+                            setScope(e.target.value === "document")
+                          }
+                        >
+                          <option value="selection">
+                            {context?.collapsed
+                              ? t("editor.scope.thisParagraph")
+                              : context
+                                ? t("editor.scope.selectedParagraphs", {
+                                    count: context.ids.length,
+                                  })
+                                : t("editor.scope.chooseBody")}
+                          </option>
+                          <option value="document">
+                            {t("editor.scope.document")}
+                          </option>
+                        </select>
+                        {context && (
+                          <button
+                            type="button"
+                            className="bar-button icon-button show-paragraph-btn"
+                            aria-label={t("editor.showParagraph")}
+                            title={t("editor.showParagraph")}
+                            onClick={() =>
+                              void revealParagraphs(
+                                context.ids,
+                                { start: 0, end: 0 },
+                                t("editor.paragraphRevealError"),
+                              )
+                            }
+                          >
+                            <IconLocate size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     {context?.excerpt && !scope && (
                       <blockquote className="selection-excerpt">
                         {t("editor.selectedExcerpt", {
@@ -2553,21 +2576,6 @@ export function EditorWorkspace({
                         disabled={task.busy || locked}
                       />
                     </div>
-                    {context && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() =>
-                          void revealParagraphs(
-                            context.ids,
-                            { start: 0, end: 0 },
-                            t("editor.paragraphRevealError"),
-                          )
-                        }
-                      >
-                        {t("editor.showParagraph")}
-                      </button>
-                    )}
                     {!connectionReady && (
                       <div className="feedback warning">
                         {t("editor.warnTestConnection", {
@@ -2795,15 +2803,20 @@ export function EditorWorkspace({
                       </ol>
                     )}
                     <article className="proposal" key={selectedCard.id}>
-                      <h4>
-                        {t("editor.paragraphNum", { num: target.ordinal + 1 })}
-                      </h4>
-                      <button
-                        className="text-button small"
-                        onClick={() => void showTarget()}
-                      >
-                        {t("editor.showParagraph")}
-                      </button>
+                      <div className="proposal-head">
+                        <h4>
+                          {t("editor.paragraphNum", { num: target.ordinal + 1 })}
+                        </h4>
+                        <button
+                          type="button"
+                          className="bar-button icon-button show-paragraph-btn"
+                          aria-label={t("editor.showParagraph")}
+                          title={t("editor.showParagraph")}
+                          onClick={() => void showTarget()}
+                        >
+                          <IconLocate size={15} />
+                        </button>
+                      </div>
                       <div className="before">
                         <span>
                           {t("editor.beforeStyle", { style: target.style })}

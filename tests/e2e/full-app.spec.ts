@@ -3487,6 +3487,10 @@ test("AI assistant hides clutter, shows citation-only excerpt, and applies custo
   await expect(deDialog.getByText(/Änderungsvorschauen/i)).toHaveCount(0);
   await expect(deDialog.locator("blockquote.selection-excerpt")).toHaveText("„value“");
   await expect(deDialog.getByRole("combobox", { name: "Prompt-Vorlagen", exact: true })).toBeVisible();
+  const showParagraphBtn = deDialog.getByRole("button", { name: "Absatz anzeigen", exact: true });
+  await expect(showParagraphBtn).toBeVisible();
+  await expect(showParagraphBtn).toHaveText("");
+  await expect(showParagraphBtn.locator("svg")).toHaveCount(1);
   await shot(page, "ai-bubble-clean-dark-de", false);
 
   // Reload and verify custom template persisted in localStorage.
