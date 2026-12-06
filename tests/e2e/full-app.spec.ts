@@ -3216,6 +3216,11 @@ test("history jump-to reveals the changed paragraph, auto-save is on by default,
   const autoSaveSwitch = page.getByRole("switch", { name: "Auto-save AI changes", exact: true });
   await expect(autoSaveSwitch).toBeVisible();
   await expect(autoSaveSwitch).toHaveAttribute("aria-checked", "true");
+  const switchBox = (await autoSaveSwitch.boundingBox())!;
+  const saveCheckpointBox = (await page.getByRole("button", { name: "Save checkpoint", exact: true }).boundingBox())!;
+  const docNameBox = (await page.locator(".document-name strong").boundingBox())!;
+  expect(switchBox.x).toBeLessThan(saveCheckpointBox.x);
+  expect(saveCheckpointBox.x + saveCheckpointBox.width).toBeLessThanOrEqual(docNameBox.x);
 
   // With auto-save ON by default, accepting an AI edit checkpoints automatically without clicking Save checkpoint.
   await compose(page);

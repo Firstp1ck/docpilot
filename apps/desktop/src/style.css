@@ -3060,7 +3060,13 @@ body {
   opacity: 0.45;
 }
 
-/* Header auto-save switch */
+/* Header auto-save switch and quick-save group (Word-style left cluster) */
+.bar-quick-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
 .app .bar-switch {
   display: inline-flex;
   align-items: center;

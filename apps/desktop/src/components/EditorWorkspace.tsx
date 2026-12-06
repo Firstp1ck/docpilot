@@ -1988,7 +1988,38 @@ export function EditorWorkspace({
             </div>
           )}
         </div>
-        {opened && <span className="bar-divider" aria-hidden="true" />}
+        {opened && (
+          <>
+            <span className="bar-divider" aria-hidden="true" />
+            <div className="bar-quick-save">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSaveAiChanges}
+                aria-label={t("editor.autoSaveAi")}
+                title={t("editor.autoSaveHelp")}
+                className={`bar-switch${autoSaveAiChanges ? " is-on" : ""}`}
+                onClick={() => setAutoSaveAiChanges(!autoSaveAiChanges)}
+              >
+                <span className="bar-switch-track" aria-hidden="true">
+                  <span className="bar-switch-thumb" />
+                </span>
+                <span className="bar-switch-label">{t("editor.autoSaveShort")}</span>
+              </button>
+              <button
+                type="button"
+                className="bar-button icon-button bar-utility checkpoint-button"
+                aria-label={t("editor.saveCheckpoint")}
+                title={t("editor.saveCheckpoint")}
+                disabled={!ready || locked || blocked}
+                onClick={() => void save(false)}
+              >
+                <IconSave />
+              </button>
+            </div>
+            <span className="bar-divider" aria-hidden="true" />
+          </>
+        )}
         <div className="document-name">
           {opened && (
             <>
@@ -2065,30 +2096,6 @@ export function EditorWorkspace({
                   <IconUndo />
                 </button>
               )}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoSaveAiChanges}
-                aria-label={t("editor.autoSaveAi")}
-                title={t("editor.autoSaveHelp")}
-                className={`bar-switch${autoSaveAiChanges ? " is-on" : ""}`}
-                onClick={() => setAutoSaveAiChanges(!autoSaveAiChanges)}
-              >
-                <span className="bar-switch-track" aria-hidden="true">
-                  <span className="bar-switch-thumb" />
-                </span>
-                <span className="bar-switch-label">{t("editor.autoSaveShort")}</span>
-              </button>
-              <button
-                type="button"
-                className="bar-button icon-button bar-utility checkpoint-button"
-                aria-label={t("editor.saveCheckpoint")}
-                title={t("editor.saveCheckpoint")}
-                disabled={!ready || locked || blocked}
-                onClick={() => void save(false)}
-              >
-                <IconSave />
-              </button>
               <button
                 className={`bar-button ai-bar-button${cards.length ? " has-review" : ""}`}
                 disabled={!ready || locked}
