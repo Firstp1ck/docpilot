@@ -18,6 +18,15 @@ use tauri::{Manager, State, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
+fn get_default_provider(state: State<'_, AppState>) -> Result<Provider> {
+    state.default_provider()
+}
+#[tauri::command]
+fn set_default_provider(state: State<'_, AppState>, provider: Provider) -> Result<()> {
+    state.set_default_provider(provider)
+}
+
+#[tauri::command]
 async fn inspect_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatus>> {
     state.inspect_providers().await
 }
@@ -283,6 +292,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_default_provider,
+            set_default_provider,
             inspect_providers,
             install_provider,
             get_install_plan,

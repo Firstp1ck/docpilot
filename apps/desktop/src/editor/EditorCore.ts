@@ -87,6 +87,14 @@ export class EditorCore {
     while (this.snapshots.size > 8) this.snapshots.delete(this.snapshots.keys().next().value!);
     return snapshot;
   }
+  restrictSnapshot(
+    snapshot: EditorSnapshot,
+    targets: EditorTarget[],
+  ): EditorSnapshot {
+    const scoped = { ...snapshot, targets };
+    this.snapshots.set(snapshot.id, scoped);
+    return scoped;
+  }
   private async verify(snapshot: EditorSnapshot, targets: EditorTarget[]) {
     if (snapshot.sessionId !== this.sessionId || snapshot.skillHash !== this.skillHash) throw new Error('Document or approved skill changed. Request a fresh preview.');
     const blocks = await this.doc.blocks.list({ includeText: true, limit: 128 });

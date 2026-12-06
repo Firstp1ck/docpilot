@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   api,
   message,
+  providerNames,
   type ApprovedSkill,
   type Provider,
   type ProviderStatus,
@@ -11,12 +12,17 @@ import { EditorWorkspace } from "./components/EditorWorkspace";
 import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
 import { SkillManager } from "./components/SkillManager";
-import type { ReferenceState } from "./components/shared";
-type View = "documents" | "skill" | "providers" | "setup";
-const views: View[] = ["documents", "skill", "providers", "setup"];
+import { ReferencePicker, type ReferenceState } from "./components/shared";
+type View = "documents" | "skill" | "providers" | "references" | "setup";
+const tabs = ["providers", "skill", "references"] as const;
+const labels = {
+  providers: "AI provider",
+  skill: "Writing skill",
+  references: "Reference sharing",
+};
 function hashView(): View | undefined {
   const value = location.hash.slice(1) as View;
-  return views.includes(value) ? value : undefined;
+  return ["documents", ...tabs, "setup"].includes(value) ? value : undefined;
 }
 export function App() {
   const [skill, setSkill] = useState<SkillState>(),
@@ -37,17 +43,18 @@ export function App() {
       api.call("get_skill_state"),
       api.call("inspect_providers"),
       api.call("get_diagnostics"),
+      api.call("get_default_provider"),
     ])
-      .then(([skill, statuses, diagnostics]) => {
-        if (live) {
-          setSkill(skill);
-          setStatuses(statuses);
-          const root = (diagnostics as { referenceRoot?: string | null })
-            .referenceRoot;
-          if (root)
-            setReferences({ root, report: null, consentedProvider: null });
-          setView(hashView() ?? (skill.active ? "documents" : "setup"));
-        }
+      .then(([skill, statuses, diagnostics, preference]) => {
+        if (!live) return;
+        setSkill(skill);
+        setStatuses(statuses);
+        setProvider(preference);
+        const root = (diagnostics as { referenceRoot?: string | null })
+          .referenceRoot;
+        if (root)
+          setReferences({ root, report: null, consentedProvider: null });
+        setView(hashView() ?? (skill.active ? "documents" : "setup"));
       })
       .catch((e) => {
         if (live) setError(message(e));
@@ -68,25 +75,36 @@ export function App() {
     location.hash = next;
     setView(next);
   }
+  async function changeProvider(next: Provider) {
+    try {
+      await api.call("set_default_provider", { provider: next });
+      setProvider(next);
+    } catch (e) {
+      setNotice(`Could not save default provider. ${message(e)}`);
+    }
+  }
   function onStatus(status: ProviderStatus) {
-    setStatuses((previous) =>
-      previous.map((s) => (s.provider === status.provider ? status : s)),
+    setStatuses((old) =>
+      old.map((s) => (s.provider === status.provider ? status : s)),
     );
   }
   async function onActivate(approved: ApprovedSkill) {
-    setSkill((previous) => ({
+    setSkill((old) => ({
       active: approved,
-      canRollback: !!previous?.active || !!previous?.canRollback,
+      canRollback: !!old?.active || !!old?.canRollback,
     }));
-    const state = await api.call("get_skill_state");
-    setSkill(state);
+    setSkill(await api.call("get_skill_state"));
     setNotice(`Writing skill activated · ${approved.skillHash.slice(0, 12)}`);
     if (view === "setup") navigate("documents");
+  }
+  function regenerate() {
+    setWizardKey((n) => n + 1);
+    navigate("setup");
   }
   const props = skill
     ? {
         provider,
-        onProvider: setProvider,
+        onProvider: changeProvider,
         skill,
         onActivate,
         references,
@@ -94,75 +112,17 @@ export function App() {
         statuses,
       }
     : undefined;
-  function setup() {
-    navigate("setup");
-  }
-  function regenerate() {
-    setWizardKey((n) => n + 1);
-    navigate("setup");
-  }
+  const settings = tabs.includes(view as (typeof tabs)[number]);
   return (
     <div className="app">
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
-      <header className="app-header">
-        <a className="brand" href="#documents">
-          <span className="brand-mark" aria-hidden="true">
-            D<span>↗</span>
-          </span>
-          DocPilot
-        </a>
-        <nav aria-label="Main navigation">
-          <a
-            href="#documents"
-            aria-current={view === "documents" ? "page" : undefined}
-          >
-            Documents
-          </a>
-          <a
-            href="#skill"
-            aria-current={
-              view === "skill" || view === "setup" ? "page" : undefined
-            }
-          >
-            Writing skill
-          </a>
-          <a
-            href="#providers"
-            aria-current={view === "providers" ? "page" : undefined}
-          >
-            AI connections
-          </a>
-        </nav>
-        <span className="local-note">Your files stay on your computer</span>
-      </header>
-      {api.demo && (
-        <div className="demo-banner">
-          Browser demo · synthetic documents and simulated AI. Native file
-          validation, CLI execution and disk recovery are available only in the
-          desktop app.
-        </div>
-      )}
-      {notice && (
-        <div className="app-notice" role="status">
-          {notice}
-          <button
-            className="text-button"
-            aria-label="Dismiss notification"
-            onClick={() => setNotice("")}
-          >
-            ×
-          </button>
-        </div>
-      )}
       <main id="main-content">
         {error ? (
           <div role="alert" className="page feedback error">
             Could not load DocPilot. {error}
-            <button className="secondary" onClick={() => location.reload()}>
-              Retry
-            </button>
+            <button onClick={() => location.reload()}>Retry</button>
           </div>
         ) : !props ? (
           <p className="page" role="status">
@@ -180,15 +140,141 @@ export function App() {
               <EditorWorkspace
                 skill={props.skill}
                 provider={provider}
-                onProvider={setProvider}
                 references={references}
-                onSetup={() => (skill?.active ? navigate("skill") : setup())}
+                connectionReady={
+                  api.demo ||
+                  statuses.some(
+                    (status) =>
+                      status.provider === provider &&
+                      status.healthState === "ready",
+                  )
+                }
+                onSetup={() => navigate(skill?.active ? "skill" : "setup")}
+                onSettings={() => navigate("providers")}
+                onSharing={() => navigate("references")}
                 visible={view === "documents"}
               />
             </div>
-            <div hidden={view !== "providers"} className="page">
-              <ProviderPanel statuses={statuses} onStatus={onStatus} />
-            </div>
+            {view !== "documents" && (
+              <header className="settings-bar">
+                <button
+                  className="secondary"
+                  onClick={() => navigate("documents")}
+                >
+                  ← Back to document
+                </button>
+                <strong>DocPilot · {settings ? "Settings" : "Setup"}</strong>
+              </header>
+            )}
+            {settings && (
+              <div className="settings-view">
+                <h1>Settings</h1>
+                <div
+                  role="tablist"
+                  aria-label="Settings"
+                  className="settings-tabs"
+                  onKeyDown={(e) => {
+                    const index = tabs.indexOf(view as (typeof tabs)[number]);
+                    const next =
+                      e.key === "ArrowRight"
+                        ? (index + 1) % 3
+                        : e.key === "ArrowLeft"
+                          ? (index + 2) % 3
+                          : e.key === "Home"
+                            ? 0
+                            : e.key === "End"
+                              ? 2
+                              : -1;
+                    if (next >= 0) {
+                      e.preventDefault();
+                      navigate(tabs[next]);
+                      document.getElementById(`tab-${tabs[next]}`)?.focus();
+                    }
+                  }}
+                >
+                  {tabs.map((tab) => (
+                    <button
+                      key={tab}
+                      id={`tab-${tab}`}
+                      role="tab"
+                      aria-selected={view === tab}
+                      aria-controls={`panel-${tab}`}
+                      tabIndex={view === tab ? 0 : -1}
+                      onClick={() => navigate(tab)}
+                    >
+                      {labels[tab]}
+                    </button>
+                  ))}
+                </div>
+                <section
+                  role="tabpanel"
+                  id="panel-providers"
+                  aria-labelledby="tab-providers"
+                  hidden={view !== "providers"}
+                >
+                  <fieldset className="default-provider">
+                    <legend>Default AI provider</legend>
+                    {(["claude", "codex", "agy"] as Provider[]).map((p) => (
+                      <label className="check" key={p}>
+                        <input
+                          type="radio"
+                          name="default-provider"
+                          checked={provider === p}
+                          onChange={() => void changeProvider(p)}
+                        />
+                        {providerNames[p]}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <p className="automatic-disclosure">
+                    Automatic suggestions send up to 1,500 preceding and 300
+                    following characters at an ordinary body caret, plus your
+                    approved writing skill, to {providerNames[provider]} after a
+                    typing pause. Manual continuation sends the same context.
+                    Reference sharing must be approved for this provider when a
+                    folder is selected.
+                  </p>
+                  <ProviderPanel statuses={statuses} onStatus={onStatus} />
+                </section>
+                <section
+                  role="tabpanel"
+                  id="panel-skill"
+                  aria-labelledby="tab-skill"
+                  hidden={view !== "skill"}
+                >
+                  {skill?.active ? (
+                    <SkillManager
+                      key={skill.active.skillHash}
+                      {...props}
+                      onSetup={regenerate}
+                    />
+                  ) : (
+                    <div className="page">
+                      <h2>Create a writing skill</h2>
+                      <p>
+                        Approve writing and formatting guidance to enable AI.
+                      </p>
+                      <button onClick={() => navigate("setup")}>
+                        Create writing skill
+                      </button>
+                    </div>
+                  )}
+                </section>
+                <section
+                  role="tabpanel"
+                  id="panel-references"
+                  aria-labelledby="tab-references"
+                  hidden={view !== "references"}
+                >
+                  <h2>Reference sharing</h2>
+                  <ReferencePicker
+                    state={references}
+                    onChange={setReferences}
+                    provider={provider}
+                  />
+                </section>
+              </div>
+            )}
             <div hidden={view !== "setup"}>
               <SkillWizard
                 key={wizardKey}
@@ -197,25 +283,19 @@ export function App() {
                 onSkip={() => navigate("documents")}
               />
             </div>
-            <div hidden={view !== "skill"}>
-              {skill?.active ? (
-                <SkillManager
-                  key={skill.active.skillHash}
-                  {...props}
-                  onSetup={regenerate}
-                />
-              ) : (
-                <div className="page">
-                  <h1>Create a writing skill</h1>
-                  <p>
-                    AI needs your approved writing and formatting guidance
-                    before it can help.
-                  </p>
-                  <button onClick={setup}>Create writing skill</button>
-                </div>
-              )}
-            </div>
           </>
+        )}
+        {notice && (
+          <div className="app-notice" role="status">
+            {notice}
+            <button
+              className="text-button"
+              aria-label="Dismiss notification"
+              onClick={() => setNotice("")}
+            >
+              ×
+            </button>
+          </div>
         )}
       </main>
     </div>

@@ -114,6 +114,21 @@ impl AppState {
             generation: AtomicU64::new(0),
         })
     }
+    pub fn default_provider(&self) -> Result<Provider> {
+        let path = self.root.join("default-provider.json");
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Provider::Claude),
+            Err(error) => Err(error.into()),
+        }
+    }
+    pub fn set_default_provider(&self, provider: Provider) -> Result<()> {
+        crate::storage::atomic_write(
+            &self.root.join("default-provider.json"),
+            &serde_json::to_vec(&provider)?,
+        )?;
+        self.invalidate()
+    }
     pub fn reconcile_status(&self, mut status: ProviderStatus) -> Result<ProviderStatus> {
         use crate::providers::{AuthState, HealthState};
         let mut statuses = lock(&self.statuses)?;

@@ -16,6 +16,7 @@ import {
   filename,
   message,
   newRequest,
+  providerNames,
   type Chunk,
   type OpenedDocument,
   type Provider,
@@ -28,7 +29,12 @@ import {
   type Suggestion,
 } from "../editor/AutocompleteController";
 import { docxFile, exportDocx } from "../editor/SuperDocHost";
-import { ProviderSelect } from "./ProviderPanel";
+import {
+  captureInline,
+  scopeTargets,
+  type InlineContext,
+} from "../editor/InlineContext";
+import type { SelectionTarget } from "superdoc/ui";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { CopyButton, Feedback, useTask, type ReferenceState } from "./shared";
 interface Review {
@@ -56,16 +62,20 @@ const reviewer = {
 export function EditorWorkspace({
   skill,
   provider,
-  onProvider,
+  onSettings,
+  onSharing,
   onSetup,
   references,
+  connectionReady,
   visible,
 }: {
   skill: SkillState;
   provider: Provider;
-  onProvider: (p: Provider) => void;
+  onSettings: () => void;
+  onSharing: () => void;
   onSetup: () => void;
   references: ReferenceState;
+  connectionReady: boolean;
   visible: boolean;
 }) {
   const [opened, setOpened] = useState<OpenedDocument>(),
@@ -87,6 +97,33 @@ export function EditorWorkspace({
     [review, setReview] = useState<Review>(),
     [answer, setAnswer] = useState<{ text: string; sources: Chunk[] }>(),
     [coverage, setCoverage] = useState<{ covered: number; total: number }>();
+  const [popup, setPopup] = useState(false),
+    [passive, setPassive] = useState(false),
+    [scope, setScope] = useState(false),
+    [context, setContext] = useState<InlineContext>(),
+    [activeCard, setActiveCard] = useState(0),
+    [allChanges, setAllChanges] = useState(false),
+    [menu, setMenu] = useState<"file" | "demo">(),
+    [position, setPosition] = useState<{
+      left: number;
+      top?: number;
+      bottom?: number;
+      docked: boolean;
+    }>({ left: 12, bottom: 12, docked: true }),
+    [pillPosition, setPillPosition] = useState<{ left: number; top: number }>();
+  const scrollportRef = useRef<HTMLElement>(null),
+    savedScroll = useRef({ top: 0, left: 0 });
+  const popupRef = useRef<HTMLDivElement>(null),
+    promptRef = useRef<HTMLTextAreaElement>(null),
+    menuRef = useRef<HTMLDivElement>(null),
+    demoRef = useRef<HTMLDivElement>(null),
+    fileButton = useRef<HTMLButtonElement>(null),
+    resumeComposer = useRef(false),
+    popupOpen = useRef(false),
+    captureEpoch = useRef(0),
+    overlayEpoch = useRef(0),
+    composing = useRef(false);
+  popupOpen.current = popup;
   const [undoRevision, setUndoRevision] = useState<string>();
   const editor = useRef<SuperDocRef>(null),
     core = useRef<EditorCore | undefined>(undefined),
@@ -101,8 +138,8 @@ export function EditorWorkspace({
   const identity = useRef({ provider, skillHash, docId: opened?.session.id });
   identity.current = { provider, skillHash, docId: opened?.session.id };
   const consent = !references.root || references.consentedProvider === provider;
-  const consentRef = useRef(consent);
-  consentRef.current = consent;
+  const consentRef = useRef(consent && connectionReady);
+  consentRef.current = consent && connectionReady;
   const file = useMemo(
     () =>
       opened
@@ -119,6 +156,7 @@ export function EditorWorkspace({
     opened?.session.id,
     references.root,
     references.consentedProvider,
+    connectionReady,
   ]);
   useEffect(() => {
     let live = true;
@@ -142,6 +180,9 @@ export function EditorWorkspace({
     setSuggestion(undefined);
     setUndoRevision(undefined);
     setCompletionNotice("");
+    setContext(undefined);
+    setPassive(false);
+    captureEpoch.current++;
     completion.current?.dispose();
     completion.current = undefined;
     core.current?.setSkillHash(skillHash);
@@ -155,15 +196,45 @@ export function EditorWorkspace({
     opened?.session.id,
     references.root,
     references.consentedProvider,
+    connectionReady,
   ]);
   useEffect(() => {
     if (!visible) {
+      overlayEpoch.current++;
+      captureEpoch.current++;
+      if (scrollportRef.current)
+        savedScroll.current = {
+          top: scrollportRef.current.scrollTop,
+          left: scrollportRef.current.scrollLeft,
+        };
       switchEpoch.current++;
       task.cancel();
       completion.current?.invalidate();
-      setReview(undefined);
-      setAnswer(undefined);
+      setPopup(false);
+      setPassive(false);
+      setMenu(undefined);
+    } else if (readyRef.current) {
+      connectCompletion();
+      if (resumeComposer.current) {
+        resumeComposer.current = false;
+        void capture().then(() => {
+          setPopup(true);
+          requestAnimationFrame(() => promptRef.current?.focus());
+        });
+      } else
+        document
+          .querySelector<HTMLElement>(
+            '.production-editor [aria-label="SuperDoc body (v2)"]',
+          )
+          ?.focus({ preventScroll: true });
     }
+    if (visible && scrollportRef.current)
+      requestAnimationFrame(() =>
+        scrollportRef.current?.scrollTo(
+          savedScroll.current.left,
+          savedScroll.current.top,
+        ),
+      );
   }, [visible]);
   useEffect(() => {
     const clear = () => completion.current?.invalidate(),
@@ -198,7 +269,11 @@ export function EditorWorkspace({
       sessionId,
       skillHash,
       async (context, signal, manual) => {
-        if (!consentRef.current || epoch !== switchEpoch.current)
+        if (
+          !consentRef.current ||
+          popupOpen.current ||
+          epoch !== switchEpoch.current
+        )
           throw new Error("AI context changed.");
         const request = {
           ...newRequest(
@@ -234,12 +309,16 @@ export function EditorWorkspace({
           signal.removeEventListener("abort", cancel);
         }
       },
-      setSuggestion,
+      (value) => {
+        setSuggestion(value);
+        if (value) setPassive(false);
+      },
       `${provider}:default`,
       setCompletionNotice,
     );
   }
   function load(next: OpenedDocument) {
+    overlayEpoch.current++;
     switchEpoch.current++;
     completion.current?.dispose();
     task.cancel();
@@ -252,18 +331,26 @@ export function EditorWorkspace({
     setReview(undefined);
     setAnswer(undefined);
     setSuggestion(undefined);
+    setPopup(false);
+    setPassive(false);
+    setContext(undefined);
+    setScope(false);
+    setMenu(undefined);
     setError("");
     setDiskStatus("Working copy opened. Original untouched.");
     setOpened(next);
     setLoadKey((n) => n + 1);
-    setSessions((old) => [...old.filter((s) => s.id !== next.session.id), next.session]);
+    setSessions((old) => [
+      ...old.filter((s) => s.id !== next.session.id),
+      next.session,
+    ]);
   }
   async function open(sessionId?: string) {
     if (savingRef.current || mutating.current) return;
     if (
       unsavedRef.current &&
       !window.confirm(
-        "Open another document? Edits since the last saved checkpoint will be lost. Save a checkpoint first to keep them.",
+        "Replace the current working copy? Edits since the last saved checkpoint will be lost. Save a checkpoint first to keep them.",
       )
     )
       return;
@@ -313,19 +400,22 @@ export function EditorWorkspace({
             bytes,
           });
       if (!session) {
-        setDiskStatus("Save cancelled. Your working copy stays open.");
+        setDiskStatus("Save cancelled. Edits kept.");
         return;
       }
       setOpened({ ...opened, session });
-      setSessions((old) => [...old.filter((s) => s.id !== session.id), session]);
+      setSessions((old) => [
+        ...old.filter((s) => s.id !== session.id),
+        session,
+      ]);
       setDiskStatus(
-        publish
-          ? "Reviewed copy saved. Original untouched."
-          : "Working checkpoint saved.",
+        publish ? "Reviewed copy saved." : "Working checkpoint saved.",
       );
       // Keep modifiedRef set: future exports must include live edits, rather than reusing the opening bytes.
-      setModified(false);
-      unsavedRef.current = false;
+      if (!publish) {
+        setModified(false);
+        unsavedRef.current = false;
+      }
     } catch (e) {
       setDiskStatus("Not saved. Your edits are still open.");
       setError(
@@ -337,22 +427,51 @@ export function EditorWorkspace({
     }
   }
   async function run() {
-    if (!core.current || !opened || !skill.active || !consent) return;
+    if (
+      !core.current ||
+      !opened ||
+      !skill.active ||
+      !connectionReady ||
+      !consent ||
+      task.busy ||
+      savingRef.current ||
+      mutating.current
+    )
+      return;
     completion.current?.invalidate();
     setReview(undefined);
     setAnswer(undefined);
     setError("");
     const epoch = switchEpoch.current;
     await task.run(async (id, valid) => {
-      const snapshot = await core.current!.snapshot();
+      const fullSnapshot = await core.current!.snapshot();
+      const snapshot = core.current!.restrictSnapshot(
+        fullSnapshot,
+        scopeTargets(fullSnapshot, context, scope, mode === "formatting"),
+      );
       if (!valid() || epoch !== switchEpoch.current) return;
       setCoverage({ covered: snapshot.covered, total: snapshot.total });
+      if (
+        (mode === "edit" || mode === "formatting") &&
+        !snapshot.targets.some((target) => target.allowed.length)
+      )
+        throw new Error(
+          "This scope has no eligible paragraph. Human revisions, comments and unsupported paragraphs remain protected. Choose another scope.",
+        );
       const request = {
         ...newRequest(provider, mode, prompt),
         requestId: id,
         docId: opened.session.id,
         snapshot: snapshot.id,
         context: {
+          selectedText: scope
+            ? snapshot.targets.map((t) => t.text).join("\n")
+            : (context?.excerpt ?? ""),
+          scope: scope
+            ? "Document (bounded)"
+            : context?.collapsed
+              ? "This paragraph"
+              : `Selected paragraphs (${snapshot.targets.length})`,
           targets: snapshot.targets.map(({ handle, text, style, allowed }) => ({
             handle,
             text,
@@ -391,6 +510,8 @@ export function EditorWorkspace({
             ]),
           ),
         });
+        setActiveCard(0);
+        setAllChanges(false);
         setReview({ snapshot, proposal, sources: response.sources });
       } else {
         validate("answer", response.output);
@@ -437,8 +558,19 @@ export function EditorWorkspace({
         (op) => targets && !targets.includes(op.target),
       );
       setReview(undefined);
+      task.setNotice(
+        "DocPilot edit accepted. Undo DocPilot edit is available until the next content change.",
+      );
       if (remaining.length) {
-        const next = await core.current.snapshot();
+        const full = await core.current.snapshot();
+        const next = core.current.restrictSnapshot(
+          full,
+          full.targets.filter((t) =>
+            review.snapshot.targets.some(
+              (before) => before.nativeId === t.nativeId,
+            ),
+          ),
+        );
         const remapped = remaining.map((op) => {
           const before = review.snapshot.targets.find(
             (t) => t.handle === op.target,
@@ -455,6 +587,9 @@ export function EditorWorkspace({
             throw new Error(
               "An edit changed a remaining target. Run again for fresh previews.",
             );
+          after.allowed = after.allowed.filter((operation) =>
+            before.allowed.includes(operation),
+          );
           return { ...op, target: after.handle };
         });
         setReview({
@@ -501,83 +636,587 @@ export function EditorWorkspace({
   }
   const locked = saving || changing;
   const blocked = core.current?.publicationBlocked;
-  const cards = review ? coalesceCards(review.proposal) : [];
+  const cards = review
+    ? coalesceCards(review.proposal).sort(
+        (a, b) =>
+          review.snapshot.targets.find((t) => t.handle === a.target)!.ordinal -
+          review.snapshot.targets.find((t) => t.handle === b.target)!.ordinal,
+      )
+    : [];
+  useEffect(
+    () =>
+      setActiveCard((index) => Math.min(index, Math.max(0, cards.length - 1))),
+    [cards.length],
+  );
+  const selectedCard =
+    cards[Math.min(activeCard, Math.max(0, cards.length - 1))];
+  const target =
+    selectedCard &&
+    review?.snapshot.targets.find((t) => t.handle === selectedCard.target);
+  const scopeLabel = scope
+    ? "Document (bounded)"
+    : context?.collapsed
+      ? "This paragraph"
+      : context
+        ? `Selected paragraphs (${context.ids.length})`
+        : "Choose body text";
+  function editorFocus() {
+    const instance = editor.current?.getInstance();
+    if (context) instance?.ui.selection.apply(context.target);
+    document
+      .querySelector<HTMLElement>(
+        '.production-editor [role="textbox"][aria-label="SuperDoc body (v2)"]',
+      )
+      ?.focus();
+  }
+  function reviewSharing() {
+    resumeComposer.current = true;
+    onSharing();
+  }
+  function collapse() {
+    overlayEpoch.current++;
+    setPopup(false);
+    setPassive(false);
+    editorFocus();
+  }
+  async function capture(passiveOnly = false) {
+    const instance = editor.current?.getInstance();
+    if (!instance || !readyRef.current || composing.current) return;
+    const generation = ++captureEpoch.current;
+    if (!passiveOnly) setContext(undefined);
+    try {
+      const next = await captureInline(instance);
+      if (
+        generation !== captureEpoch.current ||
+        (popupOpen.current && passiveOnly)
+      )
+        return;
+      setCoverage(next.coverage);
+      const native = instance.ui.selection.getSnapshot();
+      if (native.activeCommentIds.length || native.activeChangeIds.length) {
+        setPassive(false);
+        if (!passiveOnly)
+          task.setNotice(
+            "This paragraph contains a human revision or comment. Choose another body paragraph, or explicitly choose Document (bounded).",
+          );
+        return;
+      }
+      setContext(next);
+      setCoverage(next.coverage);
+      if (passiveOnly) setPassive(true);
+    } catch (e) {
+      if (!passiveOnly) {
+        setContext(undefined);
+        task.setNotice(message(e));
+      }
+    }
+  }
+  function toggleMenu(next: "file" | "demo") {
+    overlayEpoch.current++;
+    completion.current?.invalidate();
+    setPassive(false);
+    setPopup(false);
+    setMenu(menu === next ? undefined : next);
+  }
+  async function showComposer() {
+    const generation = ++overlayEpoch.current;
+    completion.current?.invalidate();
+    setPassive(false);
+    setMenu(undefined);
+    try {
+      if (!review && !answer && !task.busy) {
+        setScope(false);
+        await capture();
+        if (core.current) {
+          const blocks = await core.current.doc.blocks.list({ limit: 128 });
+          if (generation === overlayEpoch.current)
+            setCoverage({ covered: blocks.blocks.length, total: blocks.total });
+        }
+      }
+      if (generation !== overlayEpoch.current) return;
+      setPopup(true);
+      requestAnimationFrame(() => {
+        if (generation === overlayEpoch.current) promptRef.current?.focus();
+      });
+    } catch (error) {
+      if (generation === overlayEpoch.current) task.setNotice(message(error));
+    }
+  }
+  async function manualContinuation() {
+    if (!consent || !connectionReady || !skill.active || locked || task.busy)
+      return;
+    const instance = editor.current?.getInstance(),
+      activeCore = core.current,
+      generation = overlayEpoch.current;
+    if (!instance || !activeCore || !context?.collapsed) {
+      task.setNotice(
+        "Place a caret in ordinary body text to suggest a continuation.",
+      );
+      return;
+    }
+    try {
+      if (
+        (await activeCore.doc.blocks.list({ limit: 1 })).revision !==
+        context.revision
+      )
+        throw new Error("Document changed. Choose a fresh caret.");
+      const applied = await instance.ui.selection.applyAndWait(context.target);
+      if (!applied.ok)
+        throw new Error(
+          "The caret could not be restored. Click in the document and try again.",
+        );
+      const revision = (await activeCore.doc.blocks.list({ limit: 1 }))
+        .revision;
+      if (generation !== overlayEpoch.current || activeCore !== core.current)
+        return;
+      if (revision !== context.revision)
+        throw new Error("Document changed. Choose a fresh caret.");
+      setPopup(false);
+      popupOpen.current = false;
+      setPassive(false);
+      document
+        .querySelector<HTMLElement>(
+          '.production-editor [aria-label="SuperDoc body (v2)"]',
+        )
+        ?.focus({ preventScroll: true });
+      await completion.current?.trigger();
+    } catch (error) {
+      if (generation === overlayEpoch.current) task.setNotice(message(error));
+    }
+  }
+  async function showTarget(next = target) {
+    if (!next) return;
+    try {
+      const result = await editor
+        .current!.getInstance()!
+        .ui.viewport.scrollIntoView({
+          target: {
+            kind: "text",
+            blockId: next.nativeId,
+            range: { start: 0, end: next.text.length },
+          },
+          block: "center",
+          behavior: "auto",
+        });
+      if (!result.success)
+        task.setNotice(
+          "Paragraph could not be revealed. Its change remains available here.",
+        );
+    } catch {
+      task.setNotice(
+        "Paragraph could not be revealed. Its change remains available here.",
+      );
+    }
+  }
+  useLayoutEffect(() => {
+    if (!ready || !visible) return;
+    const instance = editor.current?.getInstance();
+    if (!instance) return;
+    function place() {
+      const ui = instance!.ui;
+      const address: SelectionTarget | undefined = target
+        ? {
+            kind: "selection",
+            start: { kind: "text", blockId: target.nativeId, offset: 0 },
+            end: {
+              kind: "text",
+              blockId: target.nativeId,
+              offset: target.text.length,
+            },
+          }
+        : context?.target;
+      const rect = address
+        ? ui.viewport.getRect({ target: address }).rect
+        : undefined;
+      const end = passive
+        ? ui.selection.getAnchorRect({ placement: "end" })
+        : undefined;
+      const host = ui.viewport.getHost()?.getBoundingClientRect();
+      // Native comment cards occupy a separate lane, outside public text-target geometry.
+      const commentRects = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".production-editor .comment-placeholder",
+        ),
+      )
+        .map((element) => element.getBoundingClientRect())
+        .filter((rect) => rect.width > 0 && rect.height > 0);
+      const commentEdges = commentRects
+        .filter((rect) => rect.left > window.innerWidth / 2)
+        .map((rect) => rect.left - 12);
+      const right = Math.min(
+        window.innerWidth - 12,
+        host?.right ?? window.innerWidth - 12,
+        ...commentEdges,
+      );
+      if (end && end.top >= 96 && end.bottom < window.innerHeight - 44) {
+        // Put the pill below the final painted line, never on selected text or in the comment margin.
+        setPillPosition({
+          left: Math.max(12, Math.min(end.left, right - 54)),
+          top: end.bottom + 8,
+        });
+      } else setPillPosition(undefined);
+      const width = Math.min(
+        review || answer ? 460 : 380,
+        window.innerWidth - 24,
+      );
+      // Measure intrinsic content, not the shorter dock: otherwise docking and anchoring can oscillate.
+      const naturalHeight = popupRef.current
+        ? Array.from(popupRef.current.children).reduce(
+            (height, child) => height + child.scrollHeight,
+            2,
+          )
+        : 400;
+      const height = Math.min(naturalHeight, window.innerHeight - 112);
+      const left = Math.max(
+        12,
+        Math.min(rect?.left ?? window.innerWidth - width - 24, right - width),
+      );
+      const overlapsComment = (x: number, y: number, h: number) =>
+        commentRects.some(
+          (comment) =>
+            x < comment.right + 8 &&
+            x + width > comment.left - 8 &&
+            y < comment.bottom + 8 &&
+            y + h > comment.top - 8,
+        );
+      if (
+        rect &&
+        !overlapsComment(left, rect.bottom + 8, height) &&
+        rect.top >= 96 &&
+        rect.bottom + 8 + height <= window.innerHeight - 12
+      )
+        setPosition({ left, top: rect.bottom + 8, docked: false });
+      else if (
+        rect &&
+        !overlapsComment(left, rect.top - height - 8, height) &&
+        rect.top - height - 8 >= 100 &&
+        rect.top <= window.innerHeight - 12
+      )
+        setPosition({ left, top: rect.top - height - 8, docked: false });
+      else {
+        const dockLeft = Math.max(
+          12,
+          Math.min(((host?.left ?? 0) + right - width) / 2, right - width - 12),
+        );
+        const dockHeight = Math.min(height, 560);
+        const candidates = [dockLeft, Math.max(12, right - width - 12), 12];
+        setPosition({
+          left:
+            candidates.find(
+              (x) =>
+                !overlapsComment(
+                  x,
+                  window.innerHeight - 12 - dockHeight,
+                  dockHeight,
+                ),
+            ) ?? dockLeft,
+          bottom: 12,
+          docked: true,
+        });
+      }
+    }
+    place();
+    const stop = instance.ui.viewport.observe(place);
+    const resize = new ResizeObserver(place);
+    if (popupRef.current) resize.observe(popupRef.current);
+    window.addEventListener("resize", place);
+    return () => {
+      stop();
+      resize.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [ready, visible, popup, passive, context, target, review, answer]);
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (event: PointerEvent) => {
+      if (
+        !menuRef.current?.contains(event.target as Node) &&
+        !demoRef.current?.contains(event.target as Node)
+      )
+        setMenu(undefined);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setMenu(undefined);
+        if (menu === "file") fileButton.current?.focus();
+        else
+          demoRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      }
+    };
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
+  useEffect(() => {
+    const clear = () => {
+      captureEpoch.current++;
+      overlayEpoch.current++;
+      setPassive(false);
+    };
+    window.addEventListener("blur", clear);
+    return () => window.removeEventListener("blur", clear);
+  }, []);
+  const draftSessions = sessions;
+  const warnings = draftSessions.filter(
+    (s) =>
+      s.recoveryState.state === "needs_recovery" ||
+      ["pending", "conflict"].includes(s.publishState.state),
+  );
+  function reject(all = false) {
+    if (!review || !selectedCard) return;
+    const ops = all
+      ? []
+      : review.proposal.ops.filter((op) => op.target !== selectedCard.target);
+    setReview(
+      ops.length
+        ? { ...review, proposal: { ...review.proposal, ops } }
+        : undefined,
+    );
+  }
+  function changeInstruction() {
+    setReview(undefined);
+    setAnswer(undefined);
+    setCoverage(undefined);
+    requestAnimationFrame(() => promptRef.current?.focus());
+  }
   return (
     <div className="workspace">
-      <RecoveryBanner
-        sessions={sessions.filter(s => s.id !== opened?.session.id)}
-        disabled={locked}
-        onResume={(id) => void open(id)}
-      />
-      <div className="document-bar">
-        <div className="document-name">
-          <span className="doc-icon" aria-hidden="true">
-            W
-          </span>
-          <div>
-            <strong>
-              {opened ? filename(opened.session.originalPath) : "Your document"}
-            </strong>
-            <div>
-              <span className="badge">Working Copy</span>
-              <span className="muted">
-                {modified
-                  ? " Unsaved edits"
-                  : opened
-                    ? " Original untouched"
-                    : " Open a Word document to begin"}
-              </span>
-            </div>
-          </div>
-        </div>
-        <div className="actions">
+      <header className="document-bar" aria-label="Document bar">
+        <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
+          D<span aria-hidden="true">↗</span>
+        </span>
+        <div
+          className="file-control"
+          ref={menuRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setMenu(undefined);
+              fileButton.current?.focus();
+            }
+            if (e.key === "ArrowDown" && !menu) {
+              e.preventDefault();
+              toggleMenu("file");
+              requestAnimationFrame(() =>
+                menuRef.current
+                  ?.querySelector<HTMLButtonElement>(".file-menu button")
+                  ?.focus(),
+              );
+              return;
+            }
+            if (
+              ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) &&
+              menu
+            ) {
+              const buttons = Array.from(
+                menuRef.current!.querySelectorAll<HTMLButtonElement>(
+                  ".file-menu button:not(:disabled)",
+                ),
+              );
+              const index = buttons.indexOf(
+                document.activeElement as HTMLButtonElement,
+              );
+              const next =
+                e.key === "Home"
+                  ? 0
+                  : e.key === "End"
+                    ? buttons.length - 1
+                    : e.key === "ArrowDown"
+                      ? (index + 1) % buttons.length
+                      : (index - 1 + buttons.length) % buttons.length;
+              e.preventDefault();
+              buttons[next]?.focus();
+            }
+          }}
+        >
           <button
-            className="secondary"
-            disabled={locked}
-            onClick={() => void open()}
+            ref={fileButton}
+            className="bar-button"
+            aria-haspopup="dialog"
+            aria-expanded={menu === "file"}
+            onClick={() => {
+              toggleMenu("file");
+            }}
           >
-            Open .docx
+            File <span aria-hidden="true">⌄</span>
+            {draftSessions.length > 0 && (
+              <span
+                className={warnings.length ? "draft-cue warning" : "draft-cue"}
+              >
+                {warnings.length
+                  ? `Recovery (${warnings.length})`
+                  : `Drafts (${draftSessions.length})`}
+              </span>
+            )}
           </button>
+          {menu === "file" && (
+            <div className="file-menu" role="dialog" aria-label="File menu">
+              <button
+                className="menu-action"
+                disabled={locked}
+                onClick={() => void open()}
+              >
+                Open .docx
+              </button>
+              <button
+                className="menu-action"
+                disabled={!ready || locked || blocked}
+                onClick={() => {
+                  setMenu(undefined);
+                  void save(false);
+                }}
+              >
+                Save working checkpoint
+              </button>
+              {undoRevision && (
+                <button
+                  className="menu-action"
+                  disabled={locked}
+                  onClick={() => {
+                    setMenu(undefined);
+                    void undo();
+                  }}
+                >
+                  Undo DocPilot edit
+                </button>
+              )}
+              <RecoveryBanner
+                sessions={draftSessions}
+                disabled={locked}
+                onResume={(id) => void open(id)}
+              />
+              {!draftSessions.length && (
+                <p className="muted">No saved drafts yet.</p>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="document-name">
+          <strong
+            tabIndex={0}
+            title={
+              opened ? filename(opened.session.originalPath) : "Your document"
+            }
+          >
+            {opened ? filename(opened.session.originalPath) : "Your document"}
+          </strong>
+          {opened && <span className="working-label">Working copy</span>}
+        </div>
+        {modified && (
+          <span className="checkpoint-status" title="Changes since checkpoint">
+            Changes since checkpoint
+          </span>
+        )}
+        <span
+          role="status"
+          aria-label="Document status"
+          className={`disk-status ${diskStatus.startsWith("Working copy opened.") ? "initial-status" : ""}`}
+          tabIndex={0}
+          title={diskStatus}
+        >
+          {diskStatus}
+        </span>
+        <div className="bar-actions">
           <button
-            className="secondary"
+            className="bar-button checkpoint-button"
             disabled={!ready || locked || blocked}
             onClick={() => void save(false)}
           >
-            Save Working Checkpoint
+            Save checkpoint
           </button>
           <button
+            className="reviewed-save"
             disabled={!ready || locked || blocked}
             onClick={() => void save(true)}
           >
-            {saving ? "Saving…" : "Save Reviewed Copy"}
+            Save Reviewed Copy
+          </button>
+          <button
+            className="bar-button ai-bar-button"
+            disabled={!ready || locked}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void showComposer()}
+          >
+            {cards.length ? `Review (${cards.length})` : "AI"}
+          </button>
+          {undoRevision && (
+            <button
+              className="bar-button undo-button"
+              disabled={locked}
+              title="Undo DocPilot edit"
+              aria-label="Undo DocPilot edit"
+              onClick={() => void undo()}
+            >
+              <span aria-hidden="true">↶</span>
+              <span className="wide-label">Undo DocPilot edit</span>
+            </button>
+          )}
+          {api.demo && (
+            <div className="demo-control" ref={demoRef}>
+              <button
+                className="demo-badge"
+                aria-expanded={menu === "demo"}
+                onClick={() => {
+                  toggleMenu("demo");
+                }}
+              >
+                Demo
+              </button>
+              {menu === "demo" && (
+                <div
+                  className="demo-disclosure"
+                  role="dialog"
+                  aria-label="Browser demo"
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setMenu(undefined);
+                  }}
+                >
+                  Synthetic documents and simulated AI. Native file validation,
+                  CLI execution and disk recovery are available only in the
+                  desktop app.
+                  <button
+                    className="text-button"
+                    onClick={() => setMenu(undefined)}
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            className="bar-button settings-button"
+            title="Settings"
+            aria-label="Settings"
+            onClick={onSettings}
+          >
+            <span aria-hidden="true">⚙</span>
+            <span className="wide-label">Settings</span>
           </button>
         </div>
+      </header>
+      <div className="workspace-alerts">
+        <Feedback error={error} />
+        {task.notice && (
+          <div role="status" className="workspace-notice">
+            {task.notice}
+          </div>
+        )}
+        {!popup && completionNotice && (
+          <div role="status" className="workspace-notice">
+            {completionNotice}
+            <button className="text-button" onClick={() => void showComposer()}>
+              AI options
+            </button>
+          </div>
+        )}
       </div>
-      <div className="context-bar">
-        <ProviderSelect
-          provider={provider}
-          onChange={onProvider}
-          disabled={locked}
-        />
-        <span
-          className="hash-pill"
-          title={skillHash || "Create a writing skill to enable AI"}
-        >
-          {skillHash
-            ? `Skill ${skillHash.slice(0, 12)}`
-            : "AI off · no approved skill"}
-        </span>
-        <span role="status" aria-label="Document status">
-          {opened
-            ? ready
-              ? diskStatus
-              : "Opening document…"
-            : "Ready to open a document"}
-        </span>
-      </div>
-      <Feedback error={error} />
       {blocked && (
-        <div role="alert" className="feedback error">
+        <div role="alert" className="blocking-alert feedback error">
           An AI edit could not be safely restored. Saving is blocked. Resume the
           last verified checkpoint to recover.
           <button
@@ -597,222 +1236,668 @@ export function EditorWorkspace({
           </button>
         </div>
       )}
-      <div className="work-grid">
-        <div className="document-area">
-          {!file ? (
-            <div className="document-empty">
-              <div className="paper-illustration" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-              <h1>A clear page for your next document</h1>
-              <p>
-                Open a .docx file to edit, refine and review.
-                <br />
-                DocPilot keeps your original file untouched.
-              </p>
-              <button disabled={locked} onClick={() => void open()}>
-                Open .docx
+      {!file ? (
+        <div className="document-landing">
+          <div className="document-empty">
+            <div className="paper-illustration" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </div>
+            <h1>A clear page for your next document</h1>
+            <p>
+              Open a .docx file to edit, refine and review.
+              <br />
+              Your original file stays untouched.
+            </p>
+            <button disabled={locked} onClick={() => void open()}>
+              Open .docx
+            </button>
+            {!skill.active && (
+              <button className="text-button" onClick={onSetup}>
+                Set up writing skill
               </button>
-              {api.demo && (
-                <small>
-                  Browser demo opens the synthetic human-review fixture.
-                </small>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="continuation-bar">
-                <button
-                  className="secondary small"
-                  disabled={
-                    !ready || !skill.active || !consent || locked || task.busy
-                  }
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void completion.current?.trigger()}
-                >
-                  Suggest continuation
-                </button>
-                <span className="muted">
-                  Ctrl + Space · Enter to insert · Esc to dismiss
-                </span>
-                {undoRevision && (
-                  <button
-                    className="secondary small"
-                    disabled={locked}
-                    onClick={() => void undo()}
-                  >
-                    Undo DocPilot edit
-                  </button>
-                )}
-              </div>
-              {completionNotice && (
-                <div role="status" className="feedback warning">
-                  {completionNotice}
-                  {completion.current?.manualOnly && (
-                    <button
-                      className="secondary small"
-                      onClick={() => {
-                        completion.current?.retryAutomatic();
-                        setCompletionNotice("");
-                      }}
-                    >
-                      Retry automatic suggestions
-                    </button>
-                  )}
-                </div>
-              )}
-              <section
-                aria-label="Document editor"
-                className="production-editor"
-                inert={locked}
-                onBlurCapture={() => completion.current?.invalidate()}
-                onCompositionStart={() => completion.current?.composition(true)}
-                onCompositionEnd={() => completion.current?.composition(false)}
-                onPointerDownCapture={() => completion.current?.invalidate()}
-                onKeyDownCapture={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === "Escape") {
-                    completion.current?.invalidate();
-                    return;
-                  }
-                  if (e.key === "Enter" && suggestion) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void completion.current
-                      ?.accept()
-                      .catch((error) => setError(message(error)));
-                    return;
-                  }
-                  if (e.ctrlKey && e.code === "Space") {
-                    e.preventDefault();
-                    if (!task.busy) void completion.current?.trigger();
-                    return;
-                  }
-                  completion.current?.invalidate();
-                }}
-              >
-                <SuperDocEditor
-                  key={loadKey}
-                  ref={editor}
-                  document={file}
-                  documentMode="editing"
-                  user={reviewer}
-                  ui={editorUI}
-                  zoom={editorZoom}
-                  onReady={() => {
-                    const instance = editor.current!.getInstance()!;
-                    core.current = new EditorCore(
-                      instance,
-                      opened!.session.id,
-                      identity.current.skillHash,
-                    );
-                    readyRef.current = true;
-                    setReady(true);
-                    connectCompletion();
-                  }}
-                  onEditorUpdate={() => {
-                    if (readyRef.current) {
-                      modifiedRef.current = true;
-                      unsavedRef.current = true;
-                      setModified(true);
-                      if (!mutating.current) {
-                        task.cancel();
-                        core.current?.invalidateSnapshots();
-                        setReview(undefined);
-                        setAnswer(undefined);
-                        setCoverage(undefined);
-                        setUndoRevision(undefined);
-                        if (!savingRef.current) completion.current?.input();
-                      }
-                    }
-                  }}
-                  onContentError={(e) => setError(String(e.error))}
-                  onException={(e) => setError(JSON.stringify(e))}
-                />
-              </section>
-            </>
-          )}
-        </div>
-        <aside className="copilot" aria-label="AI Copilot & Review">
-          <div className="copilot-title">
-            <span aria-hidden="true">✦</span>
-            <h2>AI Copilot & Review</h2>
+            )}
+            {api.demo && (
+              <small>
+                Browser demo opens the synthetic human-review fixture.
+              </small>
+            )}
           </div>
-          {!skill.active ? (
-            <div className="blocked-ai">
-              <h3>Your words, your rules</h3>
-              <p>
-                Create and approve a writing skill to enable AI. You can edit
-                and save your document now.
-              </p>
-              <button onClick={onSetup}>Set up writing skill</button>
-            </div>
-          ) : (
-            <>
-              {!review && !answer && (
-                <>
-                  <p className="muted">
-                    AI uses your approved skill. Review each suggestion before
-                    it changes your document.
-                  </p>
-                  <label>
-                    Action mode
-                    <select
-                      aria-label="Action mode"
-                      value={mode}
-                      disabled={task.busy || locked}
-                      onChange={(e) => {
-                        setMode(e.target.value as typeof mode);
-                        setReview(undefined);
-                        setAnswer(undefined);
-                      }}
+          <div className="landing-drafts">
+            <RecoveryBanner
+              sessions={draftSessions}
+              disabled={locked}
+              onResume={(id) => void open(id)}
+            />
+            {!draftSessions.length && (
+              <div className="empty-drafts">
+                <h2>Saved drafts</h2>
+                <p>Your saved working checkpoints will appear here.</p>
+                <h2>Draft recovery</h2>
+                <p>No drafts need attention.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <section
+          ref={scrollportRef}
+          aria-label="Document editor"
+          className="production-editor"
+          inert={locked}
+          onBlurCapture={() => {
+            completion.current?.invalidate();
+            setPassive(false);
+            captureEpoch.current++;
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+            setPassive(false);
+            completion.current?.composition(true);
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+            completion.current?.composition(false);
+          }}
+          onContextMenu={() => {
+            setPassive(false);
+            captureEpoch.current++;
+            completion.current?.invalidate();
+          }}
+          onPointerDownCapture={() => {
+            captureEpoch.current++;
+            setPassive(false);
+            completion.current?.invalidate();
+          }}
+          onPointerUp={(e) => {
+            if (
+              !(e.target as HTMLElement).closest(
+                '[role="textbox"][aria-label="SuperDoc body (v2)"], .superdoc-page',
+              )
+            )
+              return;
+            const epoch = ++captureEpoch.current;
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                if (epoch === captureEpoch.current && !popupOpen.current)
+                  void capture(true);
+              }),
+            );
+          }}
+          onKeyDownCapture={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const element = e.target as HTMLElement;
+            const eligible =
+              !!element.closest(
+                '[role="textbox"][aria-label="SuperDoc body (v2)"]',
+              ) &&
+              !element.closest(
+                ".superdoc-comment,.comment-input, .superdoc-toolbar",
+              );
+            if (!eligible) return;
+            setPassive(false);
+            captureEpoch.current++;
+            if (e.key === "Escape") {
+              completion.current?.invalidate();
+              if (popup) collapse();
+              return;
+            }
+            if (e.ctrlKey && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              e.stopPropagation();
+              void showComposer();
+              return;
+            }
+            if (e.key === "Enter" && suggestion) {
+              e.preventDefault();
+              e.stopPropagation();
+              void completion.current
+                ?.accept()
+                .catch((e) => setError(message(e)));
+              return;
+            }
+            if (e.ctrlKey && e.code === "Space") {
+              e.preventDefault();
+              if (consent && connectionReady && !task.busy && !locked) {
+                completion.current?.invalidate();
+                setPopup(false);
+                popupOpen.current = false;
+                void completion.current
+                  ?.trigger()
+                  .catch((e) => task.setNotice(message(e)));
+              }
+              return;
+            }
+            completion.current?.invalidate();
+          }}
+        >
+          <SuperDocEditor
+            key={loadKey}
+            ref={editor}
+            document={file}
+            documentMode="editing"
+            user={reviewer}
+            ui={editorUI}
+            zoom={editorZoom}
+            onReady={() => {
+              const instance = editor.current!.getInstance()!;
+              core.current = new EditorCore(
+                instance,
+                opened!.session.id,
+                identity.current.skillHash,
+              );
+              readyRef.current = true;
+              setReady(true);
+              connectCompletion();
+            }}
+            onEditorUpdate={() => {
+              if (readyRef.current) {
+                modifiedRef.current = true;
+                unsavedRef.current = true;
+                setModified(true);
+                if (!mutating.current) {
+                  captureEpoch.current++;
+                  task.cancel();
+                  core.current?.invalidateSnapshots();
+                  setReview(undefined);
+                  setAnswer(undefined);
+                  setCoverage(undefined);
+                  setUndoRevision(undefined);
+                  setPassive(false);
+                  setContext(undefined);
+                  task.setNotice("Document changed. Preview again.");
+                  if (!savingRef.current && !popupOpen.current)
+                    completion.current?.input();
+                }
+              }
+            }}
+            onContentError={(e) => setError(String(e.error))}
+            onException={(e) => setError(JSON.stringify(e))}
+          />
+        </section>
+      )}
+      {visible && passive && !popup && !suggestion && !menu && pillPosition && (
+        <button
+          className="inline-ai-pill"
+          style={{ position: "fixed", ...pillPosition }}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void showComposer()}
+          aria-label="AI for selected text"
+        >
+          ✦ AI
+        </button>
+      )}
+      {visible && popup && (
+        <div
+          ref={popupRef}
+          role="dialog"
+          aria-modal="false"
+          aria-label={
+            review
+              ? "Review AI changes"
+              : answer
+                ? "AI response"
+                : "Inline AI composer"
+          }
+          className={`inline-popover ${review || answer ? "review-popover" : ""} ${position.docked ? "docked" : ""}`}
+          style={{
+            left: position.left,
+            top: position.top,
+            bottom: position.bottom,
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              collapse();
+            }
+            if (e.ctrlKey && e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (!review && !answer) void run();
+            }
+          }}
+        >
+          <header className="popover-header">
+            <strong>
+              {review
+                ? `Change ${Math.min(activeCard + 1, cards.length)} of ${cards.length}`
+                : answer
+                  ? "Response"
+                  : "Write with AI"}
+            </strong>
+            <button
+              className="text-button"
+              aria-label="Collapse AI"
+              onClick={collapse}
+            >
+              ×
+            </button>
+          </header>
+          <div className="popover-body">
+            {!skill.active ? (
+              <div>
+                <h3>Your words, your rules</h3>
+                <p>
+                  Approve a writing skill to enable AI. Manual editing and
+                  saving remain available.
+                </p>
+                <button onClick={onSetup}>Set up writing skill</button>
+              </div>
+            ) : (
+              <>
+                {!review && !answer && (
+                  <>
+                    <div
+                      className="mode-tabs"
+                      role="group"
+                      aria-label="AI mode"
                     >
-                      <option value="edit">Edit & Format</option>
-                      <option value="formatting">
-                        Format headings & lists
-                      </option>
-                      <option value="research">Research & Draft</option>
-                      <option value="chat">Ask about document</option>
-                    </select>
-                  </label>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={tracked}
-                      disabled={locked}
-                      onChange={(e) => setTracked(e.target.checked)}
-                    />
-                    Track AI Changes
-                  </label>
-                  <label>
-                    What would you like to do?
-                    <textarea
-                      aria-label="AI instruction"
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      placeholder="For example: make the final paragraph clearer."
-                      rows={4}
-                      disabled={locked}
-                    />
-                  </label>
-                  <p className="privacy-note">
-                    Selected document text and your skill are sent to your AI
-                    provider.
-                    {references.root
-                      ? " Consented reference excerpts may also be sent."
-                      : ""}
-                  </p>
-                  {!consent && (
-                    <div className="feedback warning">
-                      Reference sharing is not approved for this provider.{" "}
-                      <button className="text-button" onClick={onSetup}>
-                        Review sharing in Writing skill
+                      <button
+                        className={
+                          mode === "edit" || mode === "formatting"
+                            ? "selected"
+                            : ""
+                        }
+                        aria-pressed={mode === "edit" || mode === "formatting"}
+                        disabled={task.busy}
+                        onClick={() => setMode("edit")}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className={
+                          mode === "chat" || mode === "research"
+                            ? "selected"
+                            : ""
+                        }
+                        aria-pressed={mode === "chat" || mode === "research"}
+                        disabled={task.busy}
+                        onClick={() => setMode("chat")}
+                      >
+                        Ask
                       </button>
                     </div>
-                  )}
+                    <div className="intent-shortcuts">
+                      {mode === "edit" || mode === "formatting" ? (
+                        <button
+                          className="text-button"
+                          aria-pressed={mode === "formatting"}
+                          disabled={task.busy}
+                          onClick={() => {
+                            setMode("formatting");
+                            setPrompt(
+                              "Format headings and lists consistently using the approved skill.",
+                            );
+                          }}
+                        >
+                          Format headings &amp; lists
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            className="text-button"
+                            aria-pressed={mode === "research"}
+                            disabled={task.busy}
+                            onClick={() => setMode("research")}
+                          >
+                            Research with references
+                          </button>
+                          {!references.root && (
+                            <button
+                              className="text-button"
+                              onClick={reviewSharing}
+                            >
+                              Choose a reference folder
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <fieldset className="scope-options" disabled={task.busy}>
+                      <legend>Text to send</legend>
+                      <label className="check">
+                        <input
+                          type="radio"
+                          name="scope"
+                          checked={!scope}
+                          onChange={() => setScope(false)}
+                        />
+                        {context?.collapsed
+                          ? "This paragraph"
+                          : context
+                            ? `Selected paragraphs (${context.ids.length})`
+                            : "Choose body text"}
+                      </label>
+                      <label className="check">
+                        <input
+                          type="radio"
+                          name="scope"
+                          checked={scope}
+                          onChange={() => setScope(true)}
+                        />
+                        Document (bounded)
+                      </label>
+                    </fieldset>
+                    {context?.excerpt && !scope && (
+                      <p className="selection-excerpt">
+                        Selected excerpt: “{context.excerpt}”
+                        <small>
+                          Edit previews include the full affected paragraphs.
+                        </small>
+                      </p>
+                    )}
+                    <label>
+                      Instruction
+                      <textarea
+                        ref={promptRef}
+                        aria-label="AI instruction"
+                        value={prompt}
+                        onChange={(e) => setPrompt(e.target.value)}
+                        placeholder="Describe the change or ask a question…"
+                        rows={3}
+                        disabled={task.busy || locked}
+                      />
+                    </label>
+                    {(mode === "edit" || mode === "formatting") && (
+                      <label className="check track-check">
+                        <input
+                          type="checkbox"
+                          checked={tracked}
+                          disabled={locked}
+                          onChange={(e) => setTracked(e.target.checked)}
+                        />
+                        Track AI Changes
+                      </label>
+                    )}
+                    {context && (
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          void editor
+                            .current!.getInstance()!
+                            .ui.viewport.scrollIntoView({
+                              target: {
+                                kind: "text",
+                                blockId: context.ids[0],
+                                range: { start: 0, end: 0 },
+                              },
+                              block: "center",
+                              behavior: "auto",
+                            })
+                            .then((result) => {
+                              if (!result.success)
+                                task.setNotice(
+                                  "Paragraph could not be revealed. Choose a fresh body selection.",
+                                );
+                            })
+                            .catch((e) => task.setNotice(message(e)));
+                        }}
+                      >
+                        Show paragraph
+                      </button>
+                    )}
+                    <p className="privacy-note">
+                      {scopeLabel} → {providerNames[provider]} · Active skill{" "}
+                      {skillHash.slice(0, 12)}.
+                      {references.root
+                        ? " Indexed reference excerpts may also be sent after approval."
+                        : " No reference excerpts."}
+                    </p>
+                    {!connectionReady && (
+                      <div className="feedback warning">
+                        Test the {providerNames[provider]} connection before
+                        sending document text.
+                        <button className="text-button" onClick={onSettings}>
+                          AI connection settings
+                        </button>
+                      </div>
+                    )}
+                    {!consent && (
+                      <div className="feedback warning">
+                        Allow reference sharing with {providerNames[provider]}{" "}
+                        to use AI with this folder
+                        <button className="text-button" onClick={reviewSharing}>
+                          Review sharing
+                        </button>
+                      </div>
+                    )}
+                    <details className="completion-options">
+                      <summary>
+                        Continuation &amp; automatic suggestions
+                      </summary>
+                      <p>
+                        Suggestions send up to 1,500 preceding and 300 following
+                        characters and your approved skill to{" "}
+                        {providerNames[provider]}.{" "}
+                        {references.root
+                          ? "Matching reference sharing consent is required."
+                          : "No reference folder is selected."}
+                      </p>
+                      <button
+                        className="secondary small"
+                        disabled={
+                          !context?.collapsed ||
+                          !consent ||
+                          !connectionReady ||
+                          task.busy ||
+                          locked
+                        }
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void manualContinuation()}
+                      >
+                        Suggest continuation · Ctrl+Space
+                      </button>
+                      {completion.current?.manualOnly && (
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            completion.current?.retryAutomatic();
+                            setCompletionNotice("");
+                          }}
+                        >
+                          Retry automatic suggestions
+                        </button>
+                      )}
+                      {completionNotice && (
+                        <p role="status">{completionNotice}</p>
+                      )}
+                    </details>
+                  </>
+                )}
+                {(review || answer) && (
+                  <div className="instruction-summary">
+                    <strong>Your instruction</strong>
+                    <p>{prompt}</p>
+                    <button
+                      className="text-button"
+                      onClick={changeInstruction}
+                      disabled={locked}
+                    >
+                      Change instruction
+                    </button>
+                    <small>
+                      Changing the instruction discards this preview.
+                    </small>
+                    {review && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={tracked}
+                          disabled={locked}
+                          onChange={(e) => setTracked(e.target.checked)}
+                        />
+                        Track AI Changes
+                      </label>
+                    )}
+                  </div>
+                )}
+                {coverage && (
+                  <p
+                    className={
+                      coverage.covered < coverage.total
+                        ? "coverage warning"
+                        : "coverage"
+                    }
+                  >
+                    {coverage.covered} of {coverage.total} document blocks
+                    inspected.{" "}
+                    {coverage.covered < coverage.total
+                      ? "Partial review."
+                      : "Human revisions and unsupported paragraphs are protected."}{" "}
+                    {scopeLabel}
+                    {review
+                      ? ` · ${review.snapshot.targets.filter((t) => t.allowed.length).length} eligible targets`
+                      : ""}
+                  </p>
+                )}
+                <Feedback error={task.error} />
+                {task.error && (
+                  <button className="text-button" onClick={onSettings}>
+                    AI connection settings
+                  </button>
+                )}
+                {answer && (
+                  <section className="answer">
+                    <h3>Response</h3>
+                    <p>{answer.text}</p>
+                    <CopyButton text={answer.text} label="Copy response" />
+                    <Citations sources={answer.sources} />
+                  </section>
+                )}
+                {review && selectedCard && target && (
+                  <section aria-label="Proposed changes">
+                    <div className="review-navigation">
+                      <button
+                        className="secondary small"
+                        disabled={activeCard <= 0 || locked}
+                        onClick={() => {
+                          setActiveCard((i) => i - 1);
+                          void showTarget(
+                            review.snapshot.targets.find(
+                              (t) => t.handle === cards[activeCard - 1]?.target,
+                            ),
+                          );
+                        }}
+                      >
+                        Previous
+                      </button>
+                      <button
+                        className="secondary small"
+                        disabled={activeCard >= cards.length - 1 || locked}
+                        onClick={() => {
+                          setActiveCard((i) => i + 1);
+                          void showTarget(
+                            review.snapshot.targets.find(
+                              (t) => t.handle === cards[activeCard + 1]?.target,
+                            ),
+                          );
+                        }}
+                      >
+                        Next
+                      </button>
+                      <button
+                        className="text-button"
+                        aria-expanded={allChanges}
+                        onClick={() => setAllChanges(!allChanges)}
+                      >
+                        All changes ({cards.length})
+                      </button>
+                    </div>
+                    {allChanges && (
+                      <ol className="all-changes">
+                        {cards.map((card, i) => {
+                          const row = review.snapshot.targets.find(
+                            (t) => t.handle === card.target,
+                          )!;
+                          return (
+                            <li key={card.id}>
+                              <button
+                                className="menu-action"
+                                aria-current={
+                                  i === activeCard ? "true" : undefined
+                                }
+                                onClick={() => {
+                                  setActiveCard(i);
+                                  void showTarget(row);
+                                }}
+                              >
+                                Paragraph {row.ordinal + 1} ·{" "}
+                                {row.text.slice(0, 72) || "Empty paragraph"}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                    <article className="proposal" key={selectedCard.id}>
+                      <h4>Paragraph {target.ordinal + 1}</h4>
+                      <button
+                        className="text-button small"
+                        onClick={() => void showTarget()}
+                      >
+                        Show paragraph
+                      </button>
+                      <div className="before">
+                        <span>Before · {target.style}</span>
+                        <p>{target.text || "(Empty paragraph)"}</p>
+                      </div>
+                      <div className="after">
+                        <span>Proposed</span>
+                        {selectedCard.ops.map((op, i) => (
+                          <OperationPreview
+                            key={i}
+                            op={op}
+                            before={target.text}
+                          />
+                        ))}
+                      </div>
+                    </article>
+                    <Citations sources={review.sources} />
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+          {skill.active && (
+            <footer className="popover-footer">
+              {review ? (
+                <>
+                  <div className="actions">
+                    <button
+                      disabled={locked}
+                      onClick={() => void accept([selectedCard.target])}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={locked}
+                      onClick={() => reject()}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                  <div className="actions">
+                    <button
+                      className="secondary small"
+                      disabled={locked}
+                      onClick={() => void accept()}
+                    >
+                      Accept all ({cards.length})
+                    </button>
+                    <button
+                      className="text-button small"
+                      disabled={locked}
+                      onClick={() => reject(true)}
+                    >
+                      Reject all ({cards.length})
+                    </button>
+                  </div>
+                </>
+              ) : (
+                !answer && (
                   <div className="actions">
                     <button
                       disabled={
@@ -821,13 +1906,19 @@ export function EditorWorkspace({
                         locked ||
                         blocked ||
                         !prompt.trim() ||
-                        !consent
+                        !consent ||
+                        !connectionReady ||
+                        (!context && !scope)
                       }
                       onClick={() => void run()}
                     >
-                      {task.busy ? "Working…" : "Run"}
+                      {task.busy
+                        ? "Working…"
+                        : mode === "edit" || mode === "formatting"
+                          ? "Preview changes"
+                          : "Ask"}
                     </button>
-                    {task.busy && (
+                    {task.busy ? (
                       <button
                         className="secondary"
                         onClick={() => {
@@ -839,154 +1930,17 @@ export function EditorWorkspace({
                       >
                         Cancel
                       </button>
+                    ) : (
+                      <small>Ctrl+Enter to send</small>
                     )}
                   </div>
-                </>
+                )
               )}
-              {(review || answer) && (
-                <div className="instruction-summary">
-                  <strong>Your instruction</strong>
-                  <p>{prompt}</p>
-                  <button
-                    className="secondary small"
-                    onClick={() => {
-                      setReview(undefined);
-                      setAnswer(undefined);
-                    }}
-                  >
-                    Change instruction
-                  </button>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={tracked}
-                      disabled={locked}
-                      onChange={(e) => setTracked(e.target.checked)}
-                    />
-                    Track AI Changes
-                  </label>
-                </div>
-              )}
-              {coverage && (
-                <p
-                  className={
-                    coverage.covered < coverage.total
-                      ? "feedback warning"
-                      : "coverage"
-                  }
-                >
-                  {coverage.covered} / {coverage.total} blocks covered
-                  {coverage.covered < coverage.total
-                    ? ". This is a partial document review."
-                    : ". Human revisions and unsupported paragraphs are protected from AI edits."}
-                </p>
-              )}
-              <Feedback error={task.error} notice={task.notice} />
-              {answer && (
-                <section className="answer">
-                  <h3>Response</h3>
-                  <p>{answer.text}</p>
-                  <CopyButton text={answer.text} label="Copy response" />
-                  <Citations sources={answer.sources} />
-                </section>
-              )}
-              {review && (
-                <section aria-label="Proposed changes">
-                  <div className="review-heading">
-                    <h3>
-                      {cards.length} proposed{" "}
-                      {cards.length === 1 ? "change" : "changes"}
-                    </h3>
-                    <div className="actions">
-                      <button
-                        className="secondary small"
-                        disabled={locked}
-                        onClick={() => void accept()}
-                      >
-                        Accept All
-                      </button>
-                      <button
-                        className="secondary small"
-                        disabled={locked}
-                        onClick={() => setReview(undefined)}
-                      >
-                        Reject All
-                      </button>
-                    </div>
-                  </div>
-                  {cards.map((card) => {
-                    const target = review.snapshot.targets.find(
-                      (t) => t.handle === card.target,
-                    )!;
-                    return (
-                      <article className="proposal" key={card.id}>
-                        <h4>Paragraph {target.ordinal + 1}</h4>
-                        <div className="before">
-                          <span>Before</span>
-                          <p>{target.text || "(Empty paragraph)"}</p>
-                        </div>
-                        <div className="after">
-                          <span>Proposed</span>
-                          {card.ops.map((op, i) => (
-                            <OperationPreview
-                              key={i}
-                              op={op}
-                              before={target.text}
-                            />
-                          ))}
-                        </div>
-                        <Citations
-                          sources={review.sources.filter((s) =>
-                            card.sources.includes(s.id),
-                          )}
-                        />
-                        <div className="actions">
-                          <button
-                            disabled={locked}
-                            onClick={() => void accept([card.target])}
-                          >
-                            Accept
-                          </button>
-                          <button
-                            className="secondary"
-                            disabled={locked}
-                            onClick={() => {
-                              const ops = review.proposal.ops.filter(
-                                (op) => op.target !== card.target,
-                              );
-                              setReview(
-                                ops.length
-                                  ? {
-                                      ...review,
-                                      proposal: { ...review.proposal, ops },
-                                    }
-                                  : undefined,
-                              );
-                            }}
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </section>
-              )}
-              {!review && !answer && !task.busy && (
-                <div className="review-empty">
-                  <span aria-hidden="true">✓</span>
-                  <p>
-                    Suggestions appear here.
-                    <br />
-                    You choose what to keep.
-                  </p>
-                </div>
-              )}
-            </>
+            </footer>
           )}
-        </aside>
-      </div>
-      {suggestion && (
+        </div>
+      )}
+      {visible && suggestion && !popup && (
         <div
           role="status"
           aria-label="Continuation suggestion"
@@ -1023,11 +1977,12 @@ export function EditorWorkspace({
     </div>
   );
 }
+
 function Citations({ sources }: { sources: Chunk[] }) {
   if (!sources.length) return null;
   return (
     <details className="citations" open>
-      <summary>Reference sources · untrusted excerpts</summary>
+      <summary>Sources for this proposal</summary>
       {sources.map((source) => (
         <div key={source.id}>
           <strong>

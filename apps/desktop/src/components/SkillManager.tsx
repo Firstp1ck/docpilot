@@ -1,23 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import { SkillReview, type SkillProps } from "./SkillWizard";
-import { ProviderSelect } from "./ProviderPanel";
-import { Feedback, ReferencePicker, SectionHeading, useTask } from "./shared";
+import { Feedback, SectionHeading, useTask } from "./shared";
 export function SkillManager(props: SkillProps & { onSetup: () => void }) {
   const [content, setContent] = useState(props.skill.active?.content ?? "");
-  const [referencesOpen, setReferencesOpen] = useState(false);
-  useEffect(() => {
-    if (props.references.root && props.references.consentedProvider !== props.provider) setReferencesOpen(true);
-  }, [props.references.root, props.references.consentedProvider, props.provider]);
   const task = useTask();
   return (
     <div className="page">
       <SectionHeading
         title="Writing skill"
         description="One approved set of writing and formatting rules, used for every AI action."
-      >
-        <ProviderSelect provider={props.provider} onChange={props.onProvider} />
-      </SectionHeading>
+      ></SectionHeading>
       <div className="skill-meta">
         <div>
           <strong>Active SHA-256</strong>
@@ -69,21 +62,6 @@ export function SkillManager(props: SkillProps & { onSetup: () => void }) {
           }}
         />
       </div>
-      <details
-        className="reference-settings"
-        open={referencesOpen}
-        onToggle={(e) => setReferencesOpen(e.currentTarget.open)}
-      >
-        <summary>Reference folder & sharing</summary>
-        <ReferencePicker
-          state={props.references}
-          onChange={props.onReferences}
-          provider={props.provider}
-        />
-        <button className="secondary" onClick={props.onSetup}>
-          Regenerate from Reference Folder
-        </button>
-      </details>
     </div>
   );
 }

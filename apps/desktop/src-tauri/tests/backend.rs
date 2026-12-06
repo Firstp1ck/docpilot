@@ -1660,3 +1660,17 @@ fn validated_legacy_draft_clears_stale_needs_recovery_flag() {
         original_bytes
     );
 }
+
+#[test]
+fn default_provider_preference_survives_restart_without_reference_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = docpilot_lib::state::AppState::new(dir.path().to_path_buf()).unwrap();
+    assert_eq!(state.default_provider().unwrap(), Provider::Claude);
+    state.set_default_provider(Provider::Codex).unwrap();
+    drop(state);
+    let restarted = docpilot_lib::state::AppState::new(dir.path().to_path_buf()).unwrap();
+    assert_eq!(restarted.default_provider().unwrap(), Provider::Codex);
+    assert!(restarted.references.lock().unwrap().is_none());
+    std::fs::write(dir.path().join("default-provider.json"), b"\"unknown\"").unwrap();
+    assert!(restarted.default_provider().is_err());
+}

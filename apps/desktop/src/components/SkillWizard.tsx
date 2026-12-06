@@ -3,6 +3,7 @@ import {
   api,
   assertResponse,
   newRequest,
+  providerNames,
   type ApprovedSkill,
   type Provider,
   type ProviderStatus,
@@ -80,6 +81,13 @@ export function SkillWizard(
         {step === 0 && (
           <>
             <h2>Connect an AI tool</h2>
+            <p>
+              After approval, automatic suggestions send up to 1,500 preceding
+              and 300 following characters and your writing skill to{" "}
+              {providerNames[props.provider]} when you pause typing. Manual
+              continuation uses the same context. Review the named provider and
+              reference sharing in Settings.
+            </p>
             <p>
               Use an existing account. Signing in and testing a connection are
               separate steps.

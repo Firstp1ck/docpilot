@@ -39,7 +39,11 @@ test.afterEach(async ({ page }) => {
 });
 async function shot(page: Page, name: string) {
   const started = performance.now();
-  await page.screenshot({ path: `${appEvidence}/${name}.png`, fullPage: true });
+  await page.screenshot({
+    path: `${appEvidence}/${name}.png`,
+    fullPage: true,
+    animations: "disabled",
+  });
   console.log(
     `Screenshot ${name}: ${Math.round(performance.now() - started)} ms`,
   );
@@ -79,6 +83,80 @@ async function open(page: Page) {
   await expect(
     page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^File.*Drafts \(1\)/ }),
+  ).toBeVisible();
+}
+async function settings(
+  page: Page,
+  tab: "AI provider" | "Writing skill" | "Reference sharing",
+) {
+  if (
+    await page
+      .getByRole("button", { name: "Settings", exact: true })
+      .isVisible()
+  )
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+  else if (
+    !(await page.getByRole("tab", { name: tab, exact: true }).isVisible())
+  )
+    await page.goto(
+      `/#${tab === "Writing skill" ? "skill" : tab === "Reference sharing" ? "references" : "providers"}`,
+    );
+  await page.getByRole("tab", { name: tab, exact: true }).click();
+}
+async function back(page: Page) {
+  await page.getByRole("button", { name: "← Back to document" }).click();
+}
+async function compose(page: Page, documentScope = true) {
+  const button = page.getByRole("button", { name: /^(AI|Review \(\d+\))$/ });
+  if (
+    !(await page
+      .getByRole("dialog", {
+        name: /Inline AI composer|Review AI changes|AI response/,
+      })
+      .isVisible())
+  )
+    await button.click();
+  if (
+    documentScope &&
+    (await page
+      .getByRole("radio", { name: "Document (bounded)", exact: true })
+      .isVisible())
+  )
+    await page
+      .getByRole("radio", { name: "Document (bounded)", exact: true })
+      .check();
+}
+async function checkpoint(page: Page) {
+  if (
+    await page
+      .getByRole("button", { name: "Save checkpoint", exact: true })
+      .isVisible()
+  )
+    await page
+      .getByRole("button", { name: "Save checkpoint", exact: true })
+      .click();
+  else {
+    await page.getByRole("button", { name: /^File/ }).click();
+    await page
+      .getByRole("button", { name: "Save working checkpoint", exact: true })
+      .click();
+  }
+}
+async function continuation(page: Page) {
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Space");
+}
+async function provider(page: Page, value: string) {
+  await settings(page, "AI provider");
+  await page.getByRole("radio", { name: value, exact: true }).check();
+  await back(page);
 }
 function oracle(path: string) {
   return JSON.parse(
@@ -189,7 +267,7 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   await expect(
     page.getByRole("heading", { name: "A clear page for your next document" }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Writing skill", exact: true }).click();
+  await settings(page, "Writing skill");
   await expect(page.getByLabel("Active skill hash")).toHaveText(
     createHash("sha256").update(content).digest("hex"),
   );
@@ -202,7 +280,7 @@ test("providers: canonical Windows install plans, integrity refusal, copy comman
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "AI connections", exact: true }).click();
+  await settings(page, "AI provider");
   await expect(
     page.getByRole("heading", { name: "AI connections", exact: true }),
   ).toBeVisible();
@@ -239,7 +317,7 @@ test("skill manager: escaped preview, activate revision, rollback and restart pe
   page,
 }) => {
   await activate(page);
-  await page.getByRole("link", { name: "Writing skill", exact: true }).click();
+  await settings(page, "Writing skill");
   const hash = await page.getByLabel("Active skill hash").textContent();
   const editor = page.getByRole("textbox", { name: "Writing skill content" });
   await editor.fill(
@@ -269,6 +347,7 @@ test("manual editor: no approved skill, original-byte publish, collision and rec
     .getByRole("button", { name: "Open a document without AI" })
     .click();
   await open(page);
+  await compose(page);
   await expect(
     page.getByRole("button", { name: "Set up writing skill" }),
   ).toBeVisible();
@@ -284,7 +363,7 @@ test("manual editor: no approved skill, original-byte publish, collision and rec
   await expect(
     page.getByRole("status", { name: "Document status" }),
   ).toContainText("Not saved");
-  await page.getByRole("button", { name: "Save Working Checkpoint" }).click();
+  await checkpoint(page);
   await expect(
     page.getByRole("status", { name: "Document status" }),
   ).toContainText("Working checkpoint saved.");
@@ -292,7 +371,9 @@ test("manual editor: no approved skill, original-byte publish, collision and rec
   await expect(
     page.getByRole("region", { name: "Saved drafts" }),
   ).toBeVisible();
-  await expect(page.getByRole("region", {name: "Draft recovery"})).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Draft recovery" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Resume Draft" }).click();
   await expect(
     page.getByRole("status", { name: "Document status" }),
@@ -303,31 +384,51 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   page,
 }) => {
   await activate(page, true);
-  await page.getByRole("link", { name: "Writing skill", exact: true }).click();
-  await page.getByText("Reference folder & sharing", { exact: true }).click();
+  await settings(page, "Writing skill");
+  await settings(page, "Reference sharing");
   await page
     .getByRole("button", { name: "Select Reference Directory" })
     .click();
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await back(page);
   await open(page);
+  await compose(page);
   const instruction = page.getByRole("textbox", { name: "AI instruction" });
   await instruction.fill(
     "Clarify the last ordinary paragraph using the reference release guidance.",
   );
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(
     page.getByRole("region", { name: "Proposed changes" }),
   ).toBeVisible();
   await expect(page.getByText("A.md · Release approval")).toBeVisible();
   await expect(page.getByText("B.txt · Text")).toBeVisible();
-  await expect(page.getByText(/3 \/ 3 blocks covered/)).toBeVisible();
+  await expect(
+    page.getByText(/3 of 3 document blocks inspected/),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Accept", exact: true })
     .scrollIntoViewIfNeeded();
+  const reviewBounds = await page
+    .getByRole("dialog", { name: "Review AI changes", exact: true })
+    .boundingBox();
+  const comments = await page.locator(".comment-placeholder:visible").all();
+  expect(comments.length).toBeGreaterThan(0);
+  for (const comment of comments) {
+    const bounds = await comment.boundingBox();
+    expect(reviewBounds!.x + reviewBounds!.width).toBeLessThanOrEqual(
+      bounds!.x - 8,
+    );
+  }
   await shot(page, "07-review-proposal");
-  await page.getByRole("button", { name: "Reject All", exact: true }).click();
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("button", { name: /^Reject all/ }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await page.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(
     page.getByRole("region", { name: "Proposed changes" }),
@@ -349,7 +450,7 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   await page
     .getByRole("button", { name: "Undo DocPilot edit", exact: true })
     .click();
-  await page.getByRole("button", { name: "Save Working Checkpoint" }).click();
+  await checkpoint(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provider switch invalidates", async ({
@@ -363,9 +464,7 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
   });
   await body.click();
   await page.keyboard.press("Control+End");
-  await page
-    .getByRole("button", { name: "Suggest continuation", exact: true })
-    .click();
+  await continuation(page);
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toBeVisible();
@@ -374,9 +473,7 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Suggest continuation", exact: true })
-    .click();
+  await continuation(page);
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toBeVisible();
@@ -385,19 +482,19 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
   await expect(body).toContainText("Continue carefully.");
-  await page
-    .getByRole("button", { name: "Suggest continuation", exact: true })
-    .click();
-  await page
-    .getByRole("combobox", { name: "Active AI provider" })
-    .selectOption("codex");
+  await continuation(page);
+  await provider(page, "OpenAI Codex");
+  await compose(page);
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Clarify the last paragraph.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
     page.getByRole("region", { name: "Proposed changes" }),
@@ -405,7 +502,10 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
   await expect(
     page.getByText("Request cancelled. Late results will be ignored."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await page.getByRole("button", { name: "Reject", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Accept", exact: true }),
@@ -416,42 +516,60 @@ test("multiple cards: per-card acceptance retains safe remaining targets, Accept
 }) => {
   await activate(page, true);
   await open(page);
+  await compose(page);
   await page
     .getByRole("checkbox", { name: "Track AI Changes", exact: true })
     .uncheck();
+  await compose(page);
   const instruction = page.getByRole("textbox", { name: "AI instruction" });
   await instruction.fill("Clarify all ordinary paragraphs.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.locator(".proposal")).toHaveCount(2);
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review (2)", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Change 1 of 2", { exact: true })).toBeVisible();
   await page
     .getByRole("button", { name: "Accept", exact: true })
     .first()
     .click();
   await expect(page.locator(".proposal")).toHaveCount(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByRole("button", { name: "Accept All", exact: true }).click();
+  await page.getByRole("button", { name: /^Accept all/ }).click();
   await expect(page.locator(".proposal")).toHaveCount(0);
   await instruction.fill("Make the last paragraph a bullet list.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".proposal .after ul li")).toContainText(
     "Review the released value",
   );
   await page.getByRole("button", { name: "Reject", exact: true }).click();
   await instruction.fill("Make the last paragraph a simple table.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".proposal table")).toContainText("Quality lead");
   await shot(page, "13-table-preview");
   await page.getByRole("button", { name: "Reject", exact: true }).click();
+  await compose(page);
   await page
-    .getByLabel("Action mode", { exact: true })
-    .selectOption("formatting");
+    .getByRole("button", { name: "Format headings & lists", exact: true })
+    .click();
   await instruction.fill("Format the final paragraph as a heading.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".proposal .after")).toContainText(
     "Paragraph style: Heading1",
   );
   await shot(page, "14-heading-preview");
-  await page.getByRole("button", { name: "Reject All", exact: true }).click();
+  await page.getByRole("button", { name: /^Reject all/ }).click();
   const saved = await save(page, "multiple-accepted");
   expect(saved.result.paragraphs).toEqual([
     "obsolete valuereviewed value",
@@ -474,7 +592,7 @@ test("live final-keystroke export and checkpoint recovery use current editor byt
   await body.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" CHECKPOINT MARKER 617");
-  await page.getByRole("button", { name: "Save Working Checkpoint" }).click();
+  await checkpoint(page);
   await expect(
     page.getByRole("status", { name: "Document status" }),
   ).toContainText("Working checkpoint saved.");
@@ -492,24 +610,29 @@ test("research and questions: A+B cited answers, response copy, provider consent
   page,
 }) => {
   await activate(page, true);
-  await page.getByRole("link", { name: "Writing skill", exact: true }).click();
+  await settings(page, "Writing skill");
   await expect(
     page.getByRole("heading", { name: "Writing skill", exact: true }),
   ).toBeVisible();
-  await page.getByText("Reference folder & sharing", { exact: true }).click();
+  await settings(page, "Reference sharing");
   await page
     .getByRole("button", { name: "Select Reference Directory" })
     .click();
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await back(page);
   await open(page);
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
   await page
-    .getByRole("combobox", { name: "Action mode", exact: true })
-    .selectOption("research");
+    .getByRole("button", { name: "Research with references", exact: true })
+    .click();
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Research release approval and urgent exceptions.");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".answer")).toContainText(
     "two independent reviewers",
   );
@@ -521,31 +644,56 @@ test("research and questions: A+B cited answers, response copy, provider consent
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     "two independent reviewers",
   );
+  await page.evaluate(() =>
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async () => {
+        throw new Error("Simulated clipboard denial");
+      },
+    }),
+  );
+  await page
+    .locator(".answer")
+    .getByRole("button", { name: "Copied", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("Copy is unavailable");
+  await expect(
+    page.getByRole("button", { name: "Copy response", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".answer")).toContainText(
+    "two independent reviewers",
+  );
   await page.getByRole("button", { name: "Change instruction" }).click();
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
   await page
-    .getByRole("combobox", { name: "Action mode", exact: true })
-    .selectOption("chat");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".answer")).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Active AI provider" })
-    .selectOption("codex");
+  await provider(page, "OpenAI Codex");
+  await compose(page);
   await expect(page.locator(".answer")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Run", exact: true }),
+    page
+      .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+      .last(),
   ).toBeDisabled();
   await expect(
-    page.getByText("Reference sharing is not approved for this provider."),
+    page.getByText(
+      "Allow reference sharing with OpenAI Codex to use AI with this folder",
+    ),
   ).toBeVisible();
+  await provider(page, "Claude Code");
+  await compose(page);
+  await compose(page);
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page
-    .getByRole("combobox", { name: "Active AI provider" })
-    .selectOption("claude");
-  await page
-    .getByRole("combobox", { name: "Action mode", exact: true })
-    .selectOption("edit");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".proposal")).toBeVisible();
-  await page.getByRole("link", { name: "Writing skill", exact: true }).click();
+  await settings(page, "Writing skill");
   await expect(
     page.getByRole("heading", { name: "Writing skill", exact: true }),
   ).toBeVisible();
@@ -562,9 +710,9 @@ test("research and questions: A+B cited answers, response copy, provider consent
       .filter({ hasText: "Writing skill activated" })
       .first(),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await back(page);
   await expect(
-    page.getByRole("heading", { name: "AI Copilot & Review" }),
+    page.getByRole("button", { name: "AI", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".proposal")).toHaveCount(0);
 });
@@ -595,7 +743,52 @@ for (const size of [
       .getByRole("button", { name: "Approve & Activate Skill" })
       .click();
     await open(page);
+    const bar = await page.locator(".document-bar").boundingBox();
+    expect(bar?.height).toBe(48);
+    expect(bar?.y).toBe(0);
+    const toolbar = await page
+      .getByRole("toolbar", { name: "Toolbar", exact: true })
+      .boundingBox();
+    expect(toolbar?.y).toBeLessThanOrEqual(48);
+    expect(
+      await page
+        .locator(".production-editor")
+        .evaluate((el) => el.getBoundingClientRect().width),
+    ).toBe(size.width);
+    await expect(page.locator(".copilot")).toHaveCount(0);
     await shot(page, `11-editor-${size.width}`);
+    await page
+      .getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })
+      .click();
+    await page.keyboard.press("Control+Home");
+    await expect(
+      page.getByText("Keep this human comment", { exact: true }),
+    ).toBeVisible();
+    await shot(page, `11-comments-${size.width}`);
+    await page.getByRole("button", { name: "AI", exact: true }).click();
+    const composer = page.getByRole("dialog", {
+      name: "Inline AI composer",
+      exact: true,
+    });
+    await expect(composer).toBeVisible();
+    const popover = await composer.boundingBox();
+    const comment = page.getByRole("dialog", {
+      name: "Comment by Human Reviewer",
+      exact: true,
+    });
+    if (await comment.isVisible()) {
+      const bounds = await comment.boundingBox();
+      expect(
+        popover!.x + popover!.width <= bounds!.x - 8 ||
+          popover!.x >= bounds!.x + bounds!.width + 8 ||
+          popover!.y + popover!.height <= bounds!.y - 8 ||
+          popover!.y >= bounds!.y + bounds!.height + 8,
+      ).toBe(true);
+    }
+    await shot(page, `11-composer-comments-${size.width}`);
+    await page
+      .getByRole("button", { name: "Collapse AI", exact: true })
+      .click();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -607,11 +800,9 @@ for (const size of [
     });
     await expect(saveButton).toBeInViewport();
     await expect(
-      page.getByRole("heading", { name: "AI Copilot & Review" }),
+      page.getByRole("button", { name: "AI", exact: true }),
     ).toBeInViewport();
-    await page
-      .getByRole("link", { name: "Writing skill", exact: true })
-      .click();
+    await settings(page, "Writing skill");
     await expect(
       page.getByRole("heading", { name: "Writing skill", exact: true }),
     ).toBeVisible();
@@ -623,130 +814,946 @@ for (const size of [
     ).toBe(true);
   });
 
-test("human typing elsewhere clears displayed cards and cancels pending previews", async ({page}) => {
+test("human typing elsewhere clears displayed cards and cancels pending previews", async ({
+  page,
+}) => {
   await activate(page, true);
   await open(page);
-  const body = page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true});
-  const instruction = page.getByRole("textbox", {name: "AI instruction"});
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await compose(page);
+  const instruction = page.getByRole("textbox", { name: "AI instruction" });
   await instruction.fill("Clarify the last paragraph.");
-  await page.getByRole("button", {name: "Run", exact: true}).click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await expect(page.locator(".proposal")).toHaveCount(1);
-  await body.click();
+  await body.getByText("obsolete value", { exact: true }).click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("UNRELATED HUMAN EDIT ");
   await expect(page.locator(".proposal")).toHaveCount(0);
   const frozen = new Date("2026-01-01T00:00:00Z");
-  await page.clock.install({time: frozen});
+  await page.clock.install({ time: frozen });
   await page.clock.pauseAt(frozen);
-  await page.getByRole("button", {name: "Run", exact: true}).click({force: true});
-  await expect(page.getByRole("button", {name: "Cancel", exact: true})).toBeVisible();
-  await body.click({force: true});
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click({ force: true });
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeVisible();
+  await body
+    .getByText("obsolete value", { exact: true })
+    .click({ force: true });
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("SECOND HUMAN EDIT ");
   await page.clock.runFor(1000);
   await expect(page.locator(".proposal")).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Run", exact: true})).toBeEnabled();
+  await expect(
+    page
+      .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+      .last(),
+  ).toBeEnabled();
   await page.clock.resume();
-  await page.getByLabel("Action mode", {exact: true}).selectOption("chat");
-  await page.getByRole("button", {name: "Run", exact: true}).click();
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last()
+    .click();
   await page.clock.runFor(1000);
   await expect(page.locator(".answer")).toBeVisible();
-  await body.click();
+  await body.getByText("obsolete value", { exact: true }).click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.insertText("ANSWER CONTEXT EDIT ");
   await expect(page.locator(".answer")).toHaveCount(0);
   await shot(page, "human-update-cleared-proposals");
 });
 
-test("native serialized ready checkpoint is visibly resumable after process restart and WebView reload", async ({page}) => {
+test("native serialized ready checkpoint is visibly resumable after process restart and WebView reload", async ({
+  page,
+}) => {
   const path = `${appEvidence}/native-ready-checkpoint.json`;
   const opened = JSON.parse(await readFile(path, "utf8"));
   expect(opened.session.recoveryState.state).toBe("ready");
   expect(opened.session.publishState.state).toBe("draft");
   await page.addInitScript((nativeDocument) => {
-    Object.assign(window, {isTauri: true, __TAURI_INTERNALS__: {invoke: async (command: string) => {
-      switch (command) {
-        case "get_skill_state": return {active: null, canRollback: false};
-        case "inspect_providers": return [];
-        case "get_diagnostics": return {referenceRoot: null};
-        case "list_sessions": return [nativeDocument.session];
-        case "resume_document": return nativeDocument;
-        default: throw new Error(`Unexpected native test command ${command}`);
-      }
-    }}});
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string) => {
+          switch (command) {
+            case "get_default_provider":
+              return "claude";
+            case "get_skill_state":
+              return { active: null, canRollback: false };
+            case "inspect_providers":
+              return [];
+            case "get_diagnostics":
+              return { referenceRoot: null };
+            case "list_sessions":
+              return [nativeDocument.session];
+            case "resume_document":
+              return nativeDocument;
+            default:
+              throw new Error(`Unexpected native test command ${command}`);
+          }
+        },
+      },
+    });
   }, opened);
   await page.goto("/?mode=qualification");
-  await page.getByRole("button", {name: "Open a document without AI"}).click();
-  const saved = page.getByRole("region", {name: "Saved drafts"});
-  await expect(saved.getByRole("button", {name: "Resume Draft"})).toBeVisible();
-  await expect(page.getByRole("region", {name: "Draft recovery"})).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Open a document without AI" })
+    .click();
+  const saved = page.getByRole("region", { name: "Saved drafts" });
+  await expect(
+    saved.getByRole("button", { name: "Resume Draft" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Draft recovery" }),
+  ).toHaveCount(0);
   await shot(page, "native-ready-checkpoint-resume");
-  await saved.getByRole("button", {name: "Resume Draft"}).click();
-  await expect(page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true})).toBeVisible();
+  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).toBeVisible();
   await page.reload();
-  await expect(saved.getByRole("button", {name: "Resume Draft"})).toBeVisible();
-  await saved.getByRole("button", {name: "Resume Draft"}).click();
-  await expect(page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true})).toBeVisible();
+  await expect(
+    saved.getByRole("button", { name: "Resume Draft" }),
+  ).toBeVisible();
+  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).toBeVisible();
 });
 
-
-test("reference consent CTA reveals sharing and Clear folder releases the provider gate", async ({page}) => {
+test("reference consent CTA reveals sharing and Clear folder releases the provider gate", async ({
+  page,
+}) => {
   await activate(page, true);
-  await page.getByRole("link", {name:"Writing skill", exact:true}).click();
-  await page.getByText("Reference folder & sharing", {exact:true}).click();
-  await page.getByRole("button", {name:"Select Reference Directory"}).click();
-  await expect(page.getByRole("checkbox", {name:/I allow Claude Code/})).toBeVisible();
-  await page.getByRole("checkbox", {name:/I allow Claude Code/}).check();
-  await page.getByRole("link", {name:"Documents", exact:true}).click();
+  await settings(page, "Writing skill");
+  await settings(page, "Reference sharing");
+  await page
+    .getByRole("button", { name: "Select Reference Directory" })
+    .click();
+  await expect(
+    page.getByRole("checkbox", { name: /I allow Claude Code/ }),
+  ).toBeVisible();
+  await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
+  await back(page);
   await open(page);
-  await page.getByRole("combobox", {name:"Active AI provider"}).selectOption("codex");
-  const run = page.getByRole("button", {name:"Run", exact:true});
+  await provider(page, "OpenAI Codex");
+  await compose(page);
+  const run = page
+    .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
+    .last();
   await expect(run).toBeDisabled();
-  await page.getByRole("button", {name:"Review sharing in Writing skill"}).click();
-  await expect(page.locator("details.reference-settings")).toHaveAttribute("open", "");
-  await expect(page.getByRole("checkbox", {name:/I allow OpenAI Codex/})).toBeVisible();
+  await page.getByRole("button", { name: "Review sharing" }).click();
+  await expect(
+    page.getByRole("tab", { name: "Reference sharing", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
+  ).toBeVisible();
   await shot(page, "reference-sharing-auto-open");
-  await page.getByRole("button", {name:"Clear folder", exact:true}).click();
-  await expect(page.getByRole("checkbox", {name:/I allow/})).toHaveCount(0);
-  await page.getByRole("link", {name:"Documents", exact:true}).click();
-  await expect(page.getByText("Reference sharing is not approved for this provider.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear folder", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /I allow/ })).toHaveCount(0);
+  await back(page);
+  await expect(
+    page.getByText(
+      "Allow reference sharing with OpenAI Codex to use AI with this folder",
+    ),
+  ).toHaveCount(0);
 });
 
-test("switching resumed drafts retains prior sessions and damaged drafts direct users to Open .docx", async ({page}) => {
-  const opened = JSON.parse(await readFile(`${appEvidence}/native-ready-checkpoint.json`, "utf8"));
+test("switching resumed drafts retains prior sessions and damaged drafts direct users to Open .docx", async ({
+  page,
+}) => {
+  const opened = JSON.parse(
+    await readFile(`${appEvidence}/native-ready-checkpoint.json`, "utf8"),
+  );
   await page.addInitScript((nativeDocument) => {
     const sessions = [
-      {...nativeDocument.session, id:"draft-a", originalPath:"/original/A.docx"},
-      {...nativeDocument.session, id:"draft-b", originalPath:"/original/B.docx"},
-      {...nativeDocument.session, id:"damaged", originalPath:"/original/Damaged.docx", recoveryState:{state:"needs_recovery", reason:"Working copy is missing"}},
-      {...nativeDocument.session, id:"conflict", originalPath:"/original/Conflict.docx", publishState:{state:"conflict", destination:"/existing.docx"}},
-      {...nativeDocument.session, id:"pending", originalPath:"/original/Pending.docx", publishState:{state:"pending", destination:"/pending.docx", hash:"hash"}},
+      {
+        ...nativeDocument.session,
+        id: "draft-a",
+        originalPath: "/original/A.docx",
+      },
+      {
+        ...nativeDocument.session,
+        id: "draft-b",
+        originalPath: "/original/B.docx",
+      },
+      {
+        ...nativeDocument.session,
+        id: "damaged",
+        originalPath: "/original/Damaged.docx",
+        recoveryState: {
+          state: "needs_recovery",
+          reason: "Working copy is missing",
+        },
+      },
+      {
+        ...nativeDocument.session,
+        id: "conflict",
+        originalPath: "/original/Conflict.docx",
+        publishState: { state: "conflict", destination: "/existing.docx" },
+      },
+      {
+        ...nativeDocument.session,
+        id: "pending",
+        originalPath: "/original/Pending.docx",
+        publishState: {
+          state: "pending",
+          destination: "/pending.docx",
+          hash: "hash",
+        },
+      },
     ];
-    Object.assign(window, {isTauri:true, __TAURI_INTERNALS__:{invoke:async (command:string, args?:{sessionId:string}) => {
-      switch(command) {
-        case "get_skill_state": return {active:null, canRollback:false};
-        case "inspect_providers": return [];
-        case "get_diagnostics": return {referenceRoot:null};
-        case "list_sessions": return sessions;
-        case "resume_document": return {...nativeDocument, session:sessions.find(s => s.id === args?.sessionId)};
-        default: throw new Error(`Unexpected native test command ${command}`);
-      }
-    }}});
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args?: { sessionId: string }) => {
+          switch (command) {
+            case "get_default_provider":
+              return "claude";
+            case "get_skill_state":
+              return { active: null, canRollback: false };
+            case "inspect_providers":
+              return [];
+            case "get_diagnostics":
+              return { referenceRoot: null };
+            case "list_sessions":
+              return sessions;
+            case "resume_document":
+              return {
+                ...nativeDocument,
+                session: sessions.find((s) => s.id === args?.sessionId),
+              };
+            default:
+              throw new Error(`Unexpected native test command ${command}`);
+          }
+        },
+      },
+    });
   }, opened);
   await page.goto("/");
-  await page.getByRole("button", {name:"Open a document without AI"}).click();
-  const saved = page.getByRole("region", {name:"Saved drafts"});
-  const warnings = page.getByRole("region", {name:"Draft recovery"});
-  const damaged = warnings.locator(".recovery-row").filter({hasText:"Damaged.docx"});
-  await expect(damaged.getByRole("button", {name:"Resume Draft"})).toHaveCount(0);
-  await expect(damaged).toContainText("Use Open .docx to reopen the untouched original.");
+  await page
+    .getByRole("button", { name: "Open a document without AI" })
+    .click();
+  const saved = page.getByRole("region", { name: "Saved drafts" });
+  const warnings = page.getByRole("region", { name: "Draft recovery" });
+  const damaged = warnings
+    .locator(".recovery-row")
+    .filter({ hasText: "Damaged.docx" });
+  await expect(
+    damaged.getByRole("button", { name: "Resume Draft" }),
+  ).toHaveCount(0);
+  await expect(damaged).toContainText(
+    "Use Open .docx to reopen the untouched original.",
+  );
   for (const name of ["Conflict.docx", "Pending.docx"]) {
-    await expect(warnings.locator(".recovery-row").filter({hasText:name}).getByRole("button", {name:"Resume Draft"})).toBeEnabled();
+    await expect(
+      warnings
+        .locator(".recovery-row")
+        .filter({ hasText: name })
+        .getByRole("button", { name: "Resume Draft" }),
+    ).toBeEnabled();
   }
+  await expect(
+    warnings.locator(".recovery-row").filter({ hasText: "Pending.docx" }),
+  ).toContainText("publication pending");
   await shot(page, "draft-recovery-guidance");
-  await saved.locator(".recovery-row").filter({hasText:"A.docx"}).getByRole("button", {name:"Resume Draft"}).click();
-  await expect(page.getByRole("textbox", {name:"SuperDoc body (v2)", exact:true})).toBeVisible();
-  await saved.locator(".recovery-row").filter({hasText:"B.docx"}).getByRole("button", {name:"Resume Draft"}).click();
-  await expect(saved.locator(".recovery-row").filter({hasText:"A.docx"}).getByRole("button", {name:"Resume Draft"})).toBeVisible();
+  await saved
+    .locator(".recovery-row")
+    .filter({ hasText: "A.docx" })
+    .getByRole("button", { name: "Resume Draft" })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /^File/ }).click();
+  await saved
+    .locator(".recovery-row")
+    .filter({ hasText: "B.docx" })
+    .getByRole("button", { name: "Resume Draft" })
+    .click();
+  await page.getByRole("button", { name: /^File/ }).click();
+  await expect(
+    saved
+      .locator(".recovery-row")
+      .filter({ hasText: "A.docx" })
+      .getByRole("button", { name: "Resume Draft" }),
+  ).toBeVisible();
   await shot(page, "resumed-drafts-retained");
+});
+
+test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popup", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    (window as unknown as { sent: unknown[] }).sent = [];
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_proposal" || command === "request_completion")
+        (window as unknown as { sent: unknown[] }).sent.push(args[0]);
+      return call(command, ...args);
+    };
+  });
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await body.click();
+  await expect(
+    page.getByRole("button", { name: "AI for selected text", exact: true }),
+  ).toBeVisible();
+  expect(await body.evaluate((el) => el.contains(document.activeElement))).toBe(
+    true,
+  );
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("dialog", { name: "Inline AI composer" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: "Selected paragraphs (1)", exact: true }),
+  ).toBeChecked();
+  await expect(page.locator(".selection-excerpt")).toContainText("value");
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify this paragraph.");
+  await page.getByRole("textbox", { name: "AI instruction" }).press("Enter");
+  await expect(
+    page.getByRole("textbox", { name: "AI instruction" }),
+  ).toHaveValue("Clarify this paragraph.\n");
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .press("Control+Enter");
+  await expect(page.getByText("Change 1 of 1", { exact: true })).toBeVisible();
+  const request = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          sent: {
+            request: { context: { targets: unknown[]; selectedText: string } };
+          }[];
+        }
+      ).sent.at(-1)!.request,
+  );
+  expect(request.context.targets).toHaveLength(1);
+  expect(request.context.selectedText.trim()).toBe("value");
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await expect(
+    page.getByRole("button", { name: "Review (1)", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await back(page);
+  await page.getByRole("button", { name: "Review (1)", exact: true }).click();
+  await expect(page.getByText("Change 1 of 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Change instruction" }).click();
+  await page
+    .getByRole("button", { name: "Format headings & lists", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.locator(".proposal .after")).toContainText(
+    "Paragraph style:",
+  );
+  const formatting = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          sent: {
+            request: {
+              action: string;
+              context: { targets: { allowed: string[] }[] };
+            };
+          }[];
+        }
+      ).sent.at(-1)!.request,
+  );
+  expect(formatting.action).toBe("formatting");
+  expect(formatting.context.targets).toHaveLength(1);
+  expect(formatting.context.targets[0].allowed.sort()).toEqual([
+    "setList",
+    "setParagraphStyle",
+  ]);
+  await page.getByRole("button", { name: /^Reject all/ }).click();
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await continuation(page);
+  await expect(
+    page.getByRole("status", { name: "Continuation suggestion" }),
+  ).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("dialog", { name: "Inline AI composer" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status", { name: "Continuation suggestion" }),
+  ).toHaveCount(0);
+  await page
+    .getByText("Continuation & automatic suggestions", { exact: true })
+    .click();
+  await page
+    .getByRole("button", {
+      name: "Suggest continuation · Ctrl+Space",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("status", { name: "Continuation suggestion" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "AI instruction" }).press("Escape");
+  expect(await body.evaluate((el) => el.contains(document.activeElement))).toBe(
+    true,
+  );
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("status", { name: "Continuation suggestion" }),
+  ).toHaveCount(0);
+  await shot(page, "inline-selection-scope");
+});
+
+test("Settings preserves dirty editor, checkpoint freshness and provider preference without consent", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" LIVE SETTING ROUNDTRIP");
+  await expect(
+    page.getByText("Changes since checkpoint", { exact: true }),
+  ).toBeVisible();
+  await body.evaluate((el) => {
+    (window as unknown as { liveEditor: Element }).liveEditor = el;
+  });
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  const scroll = await page.locator(".production-editor").evaluate((el) => {
+    el.scrollTop = 120;
+    return el.scrollTop;
+  });
+  await settings(page, "AI provider");
+  await page
+    .getByRole("tab", { name: "AI provider", exact: true })
+    .press("ArrowRight");
+  await expect(
+    page.getByRole("tab", { name: "Writing skill", exact: true }),
+  ).toBeFocused();
+  await page
+    .getByRole("tab", { name: "Writing skill", exact: true })
+    .press("ArrowRight");
+  await expect(
+    page.getByRole("tab", { name: "Reference sharing", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page
+    .getByRole("button", { name: "Select Reference Directory" })
+    .click();
+  await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
+  await settings(page, "AI provider");
+  await page.getByRole("radio", { name: "OpenAI Codex", exact: true }).check();
+  await back(page);
+  await expect(body).toContainText("LIVE SETTING ROUNDTRIP");
+  await expect
+    .poll(() =>
+      page.locator(".production-editor").evaluate((el) => el.scrollTop),
+    )
+    .toBe(scroll);
+  await page.keyboard.press("Control+k");
+  await expect(page.locator(".selection-excerpt")).toContainText("ROUNDTRIP");
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+z");
+  await expect(body).not.toContainText("LIVE SETTING ROUNDTRIP");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(body).toContainText("LIVE SETTING ROUNDTRIP");
+  expect(
+    await body.evaluate(
+      (el) => el === (window as unknown as { liveEditor: Element }).liveEditor,
+    ),
+  ).toBe(true);
+  await expect(
+    page.getByText("Changes since checkpoint", { exact: true }),
+  ).toBeVisible();
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify.");
+  await expect(
+    page.getByRole("button", { name: "Preview changes", exact: true }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "Review sharing", exact: true })
+    .click();
+  await expect(
+    page.getByRole("tab", { name: "Reference sharing", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
+  ).not.toBeChecked();
+  await back(page);
+  await checkpoint(page);
+  await body.getByText("obsolete value", { exact: true }).click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" UNSAVED AFTER CHECKPOINT");
+  await save(page, "settings-dirty-export");
+  await expect(
+    page.getByText("Changes since checkpoint", { exact: true }),
+  ).toBeVisible();
+  page.on("dialog", (d) => void d.accept());
+  await page.reload();
+  await settings(page, "AI provider");
+  await expect(
+    page.getByRole("radio", { name: "OpenAI Codex", exact: true }),
+  ).toBeChecked();
+  await settings(page, "Reference sharing");
+  await expect(
+    page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
+  ).not.toBeChecked();
+  await back(page);
+  await page.getByRole("button", { name: "Resume Draft", exact: true }).click();
+  await expect(body).toContainText("LIVE SETTING ROUNDTRIP");
+  await expect(body).not.toContainText("UNSAVED AFTER CHECKPOINT");
+});
+
+test("four document-level cards across pages remain reachable when collapsed and invalidate on unrelated typing", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  const duplicate = "Check the value. ".repeat(210);
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(duplicate);
+  }
+  await compose(page);
+  await page
+    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
+    .uncheck();
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify all ordinary paragraphs.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.getByText("Change 1 of 4", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Change 2 of 4", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Previous", exact: true }).click();
+  await expect(page.getByText("Change 1 of 4", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "All changes (4)", exact: true })
+    .click();
+  await expect(page.locator(".all-changes button")).toHaveCount(4);
+  await page.locator(".all-changes button").last().click();
+  await expect(page.getByText("Change 4 of 4", { exact: true })).toBeVisible();
+  await shot(page, "four-card-last-paragraph");
+  await expect(
+    page.getByRole("button", { name: "Accept", exact: true }),
+  ).toBeInViewport();
+  await page.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Review (3)", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await expect(
+    page.getByRole("button", { name: "Review (3)", exact: true }),
+  ).toBeVisible();
+  await body.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("UNRELATED EDIT ");
+  await expect(page.getByRole("button", { name: /^Review \(/ })).toHaveCount(0);
+  await expect(
+    page.getByText("Document changed. Preview again.", { exact: true }),
+  ).toBeVisible();
+  await compose(page);
+  await expect(
+    page.getByRole("textbox", { name: "AI instruction" }),
+  ).toHaveValue("Clarify all ordinary paragraphs.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.getByRole("button", { name: /^Reject all/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Reject all/ }).click();
+  await expect(page.locator(".proposal")).toHaveCount(0);
+});
+
+test("unapproved reference folder dispatches no document AI through actions, shortcuts or typing", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await settings(page, "Reference sharing");
+  await page
+    .getByRole("button", { name: "Select Reference Directory" })
+    .click();
+  await back(page);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    (window as unknown as { dispatches: number }).dispatches = 0;
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (["request_proposal", "request_completion"].includes(command))
+        (window as unknown as { dispatches: number }).dispatches++;
+      return call(command, ...args);
+    };
+  });
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" CONSENT GATE");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Control+Space");
+  await page.keyboard.press("Control+k");
+  const prompt = page.getByRole("textbox", { name: "AI instruction" });
+  await prompt.fill("Clarify.");
+  await page
+    .getByRole("radio", { name: "Document (bounded)", exact: true })
+    .check();
+  await expect(
+    page.getByRole("button", { name: "Preview changes", exact: true }),
+  ).toBeDisabled();
+  await prompt.press("Control+Enter");
+  await page
+    .getByRole("button", { name: "Format headings & lists", exact: true })
+    .click();
+  await prompt.press("Control+Enter");
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await prompt.press("Control+Enter");
+  await page
+    .getByRole("button", { name: "Research with references", exact: true })
+    .click();
+  await prompt.press("Control+Enter");
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { dispatches: number }).dispatches,
+    ),
+  ).toBe(0);
+  await page
+    .getByRole("button", { name: "Review sharing", exact: true })
+    .click();
+  await expect(
+    page.getByRole("tab", { name: "Reference sharing", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
+  await back(page);
+  await compose(page);
+  await page
+    .locator(".popover-footer")
+    .getByRole("button", { name: "Ask", exact: true })
+    .click();
+  await expect(page.locator(".answer")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { dispatches: number }).dispatches,
+    ),
+  ).toBe(1);
+});
+
+test("scoped proposals reject an out-of-scope target and formatting text writes", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    api.call = async (
+      command: string,
+      ...args: {
+        request: { action: string; context: { targets: { handle: string }[] } };
+      }[]
+    ) => {
+      const response = await call(command, ...args);
+      if (
+        command === "request_proposal" &&
+        ["edit", "formatting"].includes(args[0].request.action)
+      ) {
+        const target =
+          args[0].request.action === "edit"
+            ? "not-in-scope"
+            : args[0].request.context.targets[0].handle;
+        return {
+          ...response,
+          output: {
+            ...response.output,
+            ops: [{ op: "replaceText", target, text: "OUT OF SCOPE WRITE" }],
+          },
+        };
+      }
+      return response;
+    };
+  });
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("radio", { name: "This paragraph", exact: true }),
+  ).toBeChecked();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(/target|scope|allow/i);
+  await expect(page.locator(".proposal")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Format headings & lists", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    /allowed|operation|qualified/i,
+  );
+  await expect(body).not.toContainText("OUT OF SCOPE WRITE");
+});
+
+test("200 percent UI scale keeps File, review and save reachable with docked AI and reduced motion", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 720, height: 450 });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 720,
+    height: 450,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await activate(page, true);
+  await open(page);
+  await expect(
+    page.getByRole("button", { name: "Save Reviewed Copy", exact: true }),
+  ).toBeInViewport();
+  await page.getByRole("button", { name: /^File/ }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("button", { name: "Open .docx", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /^File/ })).toBeFocused();
+  await compose(page);
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify all ordinary paragraphs.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review (2)", exact: true }),
+  ).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Accept", exact: true }),
+  ).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Reject all (2)", exact: true }),
+  ).toBeInViewport();
+  expect(
+    await page
+      .locator(".inline-popover")
+      .evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe("none");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await shot(page, "200-percent-ui-review");
+});
+
+test("bounded document scope discloses partial coverage before dispatch", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  for (let i = 0; i < 130; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(`Bounded paragraph ${i + 1}`);
+  }
+  await compose(page);
+  await expect(
+    page.getByText(/128 of 133 document blocks inspected\. Partial review\./),
+  ).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify the final inspected paragraph.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(page.getByText("Change 1 of 1", { exact: true })).toBeVisible();
+  await expect(page.getByText("Paragraph 128", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/128 of 133 document blocks inspected\. Partial review\./),
+  ).toBeVisible();
+  await shot(page, "bounded-partial-review");
+});
+
+test("unsafe remap keeps the accepted change and requires a new preview for the remainder", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/editor/EditorCore.ts";
+    const { EditorCore } = await import(path);
+    const apply = EditorCore.prototype.apply,
+      snapshot = EditorCore.prototype.snapshot;
+    let applied = false;
+    EditorCore.prototype.apply = async function (...args: unknown[]) {
+      await apply.apply(this, args);
+      applied = true;
+    };
+    EditorCore.prototype.snapshot = async function () {
+      const result = await snapshot.call(this);
+      if (applied)
+        for (const target of result.targets)
+          target.fingerprint = "unverifiable-remap";
+      return result;
+    };
+  });
+  await compose(page);
+  await page
+    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
+    .uncheck();
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify all ordinary paragraphs.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review (2)", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("remaining target");
+  await expect(page.getByText(/DocPilot edit accepted/)).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).toContainText("Review the released value");
+  await expect(page.getByRole("button", { name: /^Review \(/ })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Undo DocPilot edit", exact: true }),
+  ).toBeVisible();
+});
+
+test("failed guarded rollback blocks both saves and resumes the verified checkpoint", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/editor/EditorCore.ts";
+    const { EditorCore } = await import(path);
+    const apply = EditorCore.prototype.apply;
+    EditorCore.prototype.apply = async function (
+      proposal: unknown,
+      tracked: boolean,
+      sources: Set<string>,
+    ) {
+      const undo = this.doc.history.undo,
+        replace = this.doc.replace;
+      let commits = 0;
+      this.doc.history.undo = async () => {
+        throw new Error("Simulated unavailable rollback");
+      };
+      this.doc.replace = async (
+        ...args: [{ target: unknown }, { dryRun: boolean }]
+      ) => {
+        if (!args[1].dryRun && ++commits === 2)
+          return { success: false, failure: { code: "simulated-failure" } };
+        return replace(...args);
+      };
+      try {
+        return await apply.call(this, proposal, tracked, sources);
+      } finally {
+        this.doc.history.undo = undo;
+        this.doc.replace = replace;
+      }
+    };
+  });
+  await compose(page);
+  await page
+    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
+    .uncheck();
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Clarify all ordinary paragraphs.");
+  await page
+    .getByRole("button", { name: "Preview changes", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Review (2)", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Accept all (2)", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save checkpoint", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Save Reviewed Copy", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", {
+      name: "Resume verified checkpoint",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await expect(
+    page.getByRole("button", {
+      name: "Resume verified checkpoint",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await shot(page, "blocked-save-recovery");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page
+    .getByRole("button", { name: "Resume verified checkpoint", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save Reviewed Copy", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
+  ).not.toContainText("Review the released value");
 });

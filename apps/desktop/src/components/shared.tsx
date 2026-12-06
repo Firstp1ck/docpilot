@@ -88,35 +88,40 @@ export function CopyButton({
   label?: string;
 }) {
   const [copied, setCopied] = useState(false),
+    [copying, setCopying] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     setCopied(false);
     setError("");
   }, [text]);
+  async function copy() {
+    if (copying) return;
+    setCopying(true);
+    setCopied(false);
+    setError("");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      setError("Copy is unavailable. Select the text and copy it manually.");
+    } finally {
+      setCopying(false);
+    }
+  }
   return (
     <>
       <button
         className="secondary small"
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(text)
-            .then(() => {
-              setCopied(true);
-              setError("");
-            })
-            .catch(() =>
-              setError(
-                "Copy is unavailable. Select the command and copy it manually.",
-              ),
-            )
-        }
+        disabled={copying}
+        onClick={() => void copy()}
       >
-        {copied ? "Copied" : label}
+        {copying ? "Copying…" : copied ? "Copied" : label}
       </button>
       {error && <span role="alert">{error}</span>}
     </>
   );
 }
+
 export function MarkdownPreview({ content }: { content: string }) {
   // React text children escape markup, including HTML and links supplied by a model or reference file.
   return (
@@ -217,11 +222,21 @@ export function ReferencePicker({
       >
         {task.busy ? "Scanning…" : "Select Reference Directory"}
       </button>
-      {state.root && <button className="secondary" disabled={disabled || task.busy}
-        onClick={() => void task.run(async (_, valid) => {
-          await api.call("clear_reference_root");
-          if (valid()) onChange({ root: null, report: null, consentedProvider: null });
-        })}>Clear folder</button>}
+      {state.root && (
+        <button
+          className="secondary"
+          disabled={disabled || task.busy}
+          onClick={() =>
+            void task.run(async (_, valid) => {
+              await api.call("clear_reference_root");
+              if (valid())
+                onChange({ root: null, report: null, consentedProvider: null });
+            })
+          }
+        >
+          Clear folder
+        </button>
+      )}
       {state.root && <p className="path">{state.root}</p>}
       {state.report && (
         <div className="scan-report">

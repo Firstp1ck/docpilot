@@ -20,6 +20,8 @@ import type {
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
+  defaultProvider?: Provider;
+  referenceRoot?: boolean;
   skill: SkillState;
   previous: ApprovedSkill | null;
   providers: ProviderStatus[];
@@ -116,7 +118,7 @@ export function createDemoBridge(
           }),
         ),
       };
-  let rootSelected = false,
+  let rootSelected = data.referenceRoot ?? false,
     scanned = false,
     generation = 0;
   const jobs = new Map<
@@ -211,7 +213,7 @@ export function createDemoBridge(
           allowed: string[];
         }[];
         const target = targets
-          ?.filter((t) => t.allowed.includes("replaceText"))
+          ?.filter((t) => t.allowed.includes(request.action === "formatting" ? "setParagraphStyle" : "replaceText"))
           .at(-1);
         if (!target)
           failure(
@@ -304,6 +306,11 @@ export function createDemoBridge(
       args: Commands[K][0],
     ) => Commands[K][1] | Promise<Commands[K][1]>;
   } = {
+    get_default_provider: () => data.defaultProvider ?? "claude",
+    set_default_provider: ({provider}) => {
+      if (!["claude", "codex", "agy"].includes(provider)) failure("provider", "Unknown provider");
+      invalidate(); data.defaultProvider = provider; persist();
+    },
     inspect_providers: () => structuredClone(data.providers),
     get_install_plan: ({ provider, route }) => demoInstallPlan(provider, route),
     probe_provider: async ({ provider, requestId }) => {
@@ -328,12 +335,14 @@ export function createDemoBridge(
     select_reference_root: () => {
       invalidate();
       rootSelected = true;
+      data.referenceRoot = true; persist();
       scanned = false;
       return "Demo reference folder";
     },
     clear_reference_root: () => {
       invalidate();
       rootSelected = false;
+      data.referenceRoot = false; persist();
       scanned = false;
     },
     scan_references: () => {

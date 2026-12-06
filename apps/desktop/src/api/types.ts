@@ -124,6 +124,8 @@ export interface AiResponse {
   warnings: string[];
 }
 export interface Commands {
+  get_default_provider: [undefined, Provider];
+  set_default_provider: [{ provider: Provider }, void];
   inspect_providers: [undefined, ProviderStatus[]];
   get_install_plan: [{ provider: Provider; route: InstallRoute }, InstallPlan];
   probe_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
