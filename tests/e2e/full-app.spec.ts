@@ -682,7 +682,8 @@ test("German AI actions and document scope stay readable in a short viewport", a
   await expect(page.locator(".completion-options")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Aktionsbereich", exact: true }).selectOption("document");
   const coverage = page.locator(".coverage");
-  await expect(coverage).toContainText("85 von 85 Dokumentblöcken geprüft.");
+  await expect(coverage).not.toContainText("Dokumentblöcken geprüft.");
+  await expect(coverage).toContainText("Menschliche Überarbeitungen");
   await expect(coverage).not.toContainText("Dieser Absatz");
   await coverage.scrollIntoViewIfNeeded();
   expect(await coverage.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

@@ -3330,10 +3330,11 @@ body {
 .app .template-picker {
   width: auto;
   max-width: 62%;
-  min-height: 26px;
-  height: 26px;
-  padding: 2px 8px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px;
   font-size: 11.5px;
+  line-height: 1.25;
   font-weight: 500;
   border-radius: 6px;
   border: 1px solid var(--line);

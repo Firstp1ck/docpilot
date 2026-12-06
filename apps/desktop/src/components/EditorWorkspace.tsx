@@ -2692,14 +2692,15 @@ export function EditorWorkspace({
                         : "coverage"
                     }
                   >
-                    <p>
-                      {t("editor.blocksInspected", {
-                        covered: coverage.covered,
-                        total: coverage.total,
-                      })}{" "}
-                      {coverage.covered < coverage.total &&
-                        t("editor.partialReview")}
-                    </p>
+                    {coverage.covered < coverage.total && (
+                      <p>
+                        {t("editor.blocksInspected", {
+                          covered: coverage.covered,
+                          total: coverage.total,
+                        })}{" "}
+                        {t("editor.partialReview")}
+                      </p>
+                    )}
                     <p>{t("editor.humanProtected")}</p>
                     {review && (
                       <p>
