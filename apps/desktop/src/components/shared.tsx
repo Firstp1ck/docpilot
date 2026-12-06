@@ -12,7 +12,6 @@ import { usePreferences } from "../preferences";
 import {
   IconCheck,
   IconCopy,
-  IconGlobe,
   IconMoon,
   IconSun,
   IconTrash,
@@ -28,7 +27,7 @@ export function HeaderPreferences({ className = "" }: { className?: string }) {
     <div className={`bar-preferences ${className}`.trim()}>
       <button
         type="button"
-        className="bar-button icon-button"
+        className="bar-button icon-button bar-utility"
         aria-label={themeLabel}
         title={themeLabel}
         onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
@@ -37,13 +36,12 @@ export function HeaderPreferences({ className = "" }: { className?: string }) {
       </button>
       <button
         type="button"
-        className="bar-button lang-button"
+        className="bar-button icon-button bar-utility lang-button"
         aria-label={langLabel}
         title={langLabel}
         onClick={() => setLocale(locale === "en" ? "de" : "en")}
       >
-        <IconGlobe size={14} />
-        <span>{locale.toUpperCase()}</span>
+        {locale.toUpperCase()}
       </button>
     </div>
   );

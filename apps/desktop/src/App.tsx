@@ -217,7 +217,7 @@ function AppShell() {
               <header className="settings-bar">
                 <button
                   type="button"
-                  className="bar-button icon-button"
+                  className="bar-button icon-button bar-utility"
                   aria-label={t("app.backToDocument")}
                   title={t("app.backToDocument")}
                   onClick={() => navigate("documents")}

@@ -1022,9 +1022,20 @@ body {
 }
 .bar-actions {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
   flex-shrink: 0;
+}
+.bar-utilities {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.app .bar-utility {
+  color: var(--muted);
+}
+.app .bar-utility:hover:not(:disabled) {
+  color: var(--ink);
 }
 .app .reviewed-save {
   font-size: 12px;
@@ -1038,14 +1049,27 @@ body {
   align-items: center;
 }
 .app .ai-bar-button {
-  border-color: #b7d3cb;
+  border-color: #d4dde0;
+  color: var(--ink);
+  background: transparent;
+  font-weight: 500;
+  padding: 0 10px;
+}
+.app .ai-bar-button svg {
   color: var(--accent);
-  background: #edf6f3;
-  font-weight: 600;
-  min-width: 40px;
 }
 .app .ai-bar-button:hover:not(:disabled) {
-  background: #dfeee9;
+  background: #edf2f4;
+  border-color: #c2cfd4;
+}
+.app .ai-bar-button.has-review {
+  border-color: #a8ccc2;
+  color: var(--accent);
+  background: #eaf5f1;
+  font-weight: 600;
+}
+.app .ai-bar-button.has-review:hover:not(:disabled) {
+  background: #dceee8;
 }
 .file-control,
 .demo-control {
@@ -1549,14 +1573,9 @@ body {
   gap: 2px;
 }
 .app .lang-button {
-  padding: 0 8px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.03em;
-  color: var(--muted);
-}
-.app .lang-button:hover:not(:disabled) {
-  color: var(--ink);
+  letter-spacing: 0.04em;
 }
 .editor-bar-prefs {
   margin-left: 0;
@@ -2001,16 +2020,32 @@ body {
   border-color: transparent;
   color: var(--ink);
 }
+:root[data-theme="dark"] .app .bar-utility {
+  color: var(--muted);
+}
 :root[data-theme="dark"] .app .bar-button:hover:not(:disabled) {
   background: #233038;
+  color: var(--ink);
   box-shadow: none;
 }
 :root[data-theme="dark"] .app .ai-bar-button {
+  background: transparent;
+  border-color: #32434d;
+  color: var(--ink);
+}
+:root[data-theme="dark"] .app .ai-bar-button svg {
+  color: #5bc2b4;
+}
+:root[data-theme="dark"] .app .ai-bar-button:hover:not(:disabled) {
+  background: #233038;
+  border-color: #3f535f;
+}
+:root[data-theme="dark"] .app .ai-bar-button.has-review {
   background: #18302c;
   border-color: #2d5c54;
   color: #6bd0c2;
 }
-:root[data-theme="dark"] .app .ai-bar-button:hover:not(:disabled) {
+:root[data-theme="dark"] .app .ai-bar-button.has-review:hover:not(:disabled) {
   background: #1e3d38;
 }
 :root[data-theme="dark"] .draft-cue {

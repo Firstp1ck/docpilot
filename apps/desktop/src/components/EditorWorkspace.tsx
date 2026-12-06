@@ -1119,84 +1119,18 @@ export function EditorWorkspace({
             </div>
           )}
         </div>
-        <span className="bar-divider" aria-hidden="true" />
+        {opened && <span className="bar-divider" aria-hidden="true" />}
         <div className="document-name">
-          <strong
-            tabIndex={0}
-            title={
-              opened
-                ? filename(opened.session.originalPath)
-                : t("editor.yourDocument")
-            }
-          >
-            {opened
-              ? filename(opened.session.originalPath)
-              : t("editor.yourDocument")}
-          </strong>
           {opened && (
-            <span className="working-label">{t("editor.workingCopy")}</span>
-          )}
-        </div>
-        {modified && (
-          <span
-            className="checkpoint-status"
-            title={t("editor.changesSinceCheckpoint")}
-          >
-            {t("editor.changesSinceCheckpoint")}
-          </span>
-        )}
-        <span
-          role="status"
-          aria-label={t("editor.documentStatusAria")}
-          className={`disk-status ${diskStatus.startsWith("Working copy opened.") ? "initial-status" : ""}`}
-          tabIndex={0}
-          title={diskStatus}
-        >
-          {diskStatus}
-        </span>
-        <div className="bar-actions">
-          <button
-            type="button"
-            className="bar-button icon-button checkpoint-button"
-            aria-label={t("editor.saveCheckpoint")}
-            title={t("editor.saveCheckpoint")}
-            disabled={!ready || locked || blocked}
-            onClick={() => void save(false)}
-          >
-            <IconSave />
-          </button>
-          <button
-            className="reviewed-save"
-            disabled={!ready || locked || blocked}
-            onClick={() => void save(true)}
-          >
-            {t("editor.saveReviewedCopy")}
-          </button>
-          <span className="bar-divider" aria-hidden="true" />
-          <button
-            className="bar-button ai-bar-button"
-            disabled={!ready || locked}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void showComposer()}
-          >
-            <IconSparkles />
-            <span>
-              {cards.length
-                ? t("editor.reviewCount", { count: cards.length })
-                : t("editor.ai")}
-            </span>
-          </button>
-          {undoRevision && (
-            <button
-              type="button"
-              className="bar-button icon-button undo-button"
-              disabled={locked}
-              title={t("editor.undoEdit")}
-              aria-label={t("editor.undoEdit")}
-              onClick={() => void undo()}
-            >
-              <IconUndo />
-            </button>
+            <>
+              <strong
+                tabIndex={0}
+                title={filename(opened.session.originalPath)}
+              >
+                {filename(opened.session.originalPath)}
+              </strong>
+              <span className="working-label">{t("editor.workingCopy")}</span>
+            </>
           )}
           {api.demo && (
             <div className="demo-control" ref={demoRef}>
@@ -1229,17 +1163,84 @@ export function EditorWorkspace({
               )}
             </div>
           )}
-          <span className="bar-divider editor-bar-prefs" aria-hidden="true" />
-          {visible && <HeaderPreferences className="editor-bar-prefs" />}
-          <button
-            type="button"
-            className="bar-button icon-button settings-button"
-            title={t("app.settings")}
-            aria-label={t("app.settings")}
-            onClick={onSettings}
+        </div>
+        {modified && (
+          <span
+            className="checkpoint-status"
+            title={t("editor.changesSinceCheckpoint")}
           >
-            <IconSettings />
-          </button>
+            {t("editor.changesSinceCheckpoint")}
+          </span>
+        )}
+        <span
+          role="status"
+          aria-label={t("editor.documentStatusAria")}
+          className={`disk-status ${diskStatus.startsWith("Working copy opened.") ? "initial-status" : ""}`}
+          tabIndex={0}
+          title={diskStatus}
+        >
+          {diskStatus}
+        </span>
+        <div className="bar-actions">
+          {opened && (
+            <>
+              {undoRevision && (
+                <button
+                  type="button"
+                  className="bar-button icon-button bar-utility undo-button"
+                  disabled={locked}
+                  title={t("editor.undoEdit")}
+                  aria-label={t("editor.undoEdit")}
+                  onClick={() => void undo()}
+                >
+                  <IconUndo />
+                </button>
+              )}
+              <button
+                type="button"
+                className="bar-button icon-button bar-utility checkpoint-button"
+                aria-label={t("editor.saveCheckpoint")}
+                title={t("editor.saveCheckpoint")}
+                disabled={!ready || locked || blocked}
+                onClick={() => void save(false)}
+              >
+                <IconSave />
+              </button>
+              <button
+                className={`bar-button ai-bar-button${cards.length ? " has-review" : ""}`}
+                disabled={!ready || locked}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void showComposer()}
+              >
+                <IconSparkles />
+                <span>
+                  {cards.length
+                    ? t("editor.reviewCount", { count: cards.length })
+                    : t("editor.ai")}
+                </span>
+              </button>
+              <button
+                className="reviewed-save"
+                disabled={!ready || locked || blocked}
+                onClick={() => void save(true)}
+              >
+                {t("editor.saveReviewedCopy")}
+              </button>
+              <span className="bar-divider" aria-hidden="true" />
+            </>
+          )}
+          <div className="bar-utilities">
+            {visible && <HeaderPreferences className="editor-bar-prefs" />}
+            <button
+              type="button"
+              className="bar-button icon-button bar-utility settings-button"
+              title={t("app.settings")}
+              aria-label={t("app.settings")}
+              onClick={onSettings}
+            >
+              <IconSettings />
+            </button>
+          </div>
         </div>
       </header>
       <div className="workspace-alerts">

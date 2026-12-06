@@ -35,41 +35,42 @@ export function IconDocBrand({ size = 18, className }: IconProps) {
   );
 }
 
-export function IconSun({ size = 15, className }: IconProps) {
+export function IconSun({ size = 16, className }: IconProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       className={className}
       aria-hidden="true"
     >
-      <circle cx="8" cy="8" r="2.75" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
       <path
-        d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"
+        d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.8"
         strokeLinecap="round"
       />
     </svg>
   );
 }
 
-export function IconMoon({ size = 15, className }: IconProps) {
+export function IconMoon({ size = 16, className }: IconProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       className={className}
       aria-hidden="true"
     >
       <path
-        d="M13.6 10.2A5.8 5.8 0 0 1 5.8 2.4a5.8 5.8 0 1 0 7.8 7.8Z"
+        d="M20.5 13.4A8.5 8.5 0 1 1 10.6 3.5a6.8 6.8 0 0 0 9.9 9.9Z"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.8"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
     </svg>
@@ -281,7 +282,7 @@ export function IconTerminal({ size = 14, className }: IconProps) {
   );
 }
 
-export function IconSettings({ size = 15, className }: IconProps) {
+export function IconSettings({ size = 16, className }: IconProps) {
   return (
     <svg
       width={size}
@@ -291,11 +292,11 @@ export function IconSettings({ size = 15, className }: IconProps) {
       className={className}
       aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.9" />
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.8" />
       <path
         d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
         stroke="currentColor"
-        strokeWidth="1.9"
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -303,53 +304,53 @@ export function IconSettings({ size = 15, className }: IconProps) {
   );
 }
 
-export function IconSave({ size = 15, className }: IconProps) {
+export function IconSave({ size = 16, className }: IconProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       className={className}
       aria-hidden="true"
     >
       <path
-        d="M3 2.5h8.2L13.5 4.8V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z"
+        d="M5 3.5h11l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.8"
         strokeLinejoin="round"
       />
       <path
-        d="M5.2 2.5v3.3h5.2V2.5M5.2 14V9.5h5.6V14"
+        d="M7.5 3.5v5h8v-5M7.5 20.5v-6.5h9v6.5"
         stroke="currentColor"
-        strokeWidth="1.3"
+        strokeWidth="1.8"
         strokeLinejoin="round"
       />
     </svg>
   );
 }
 
-export function IconUndo({ size = 15, className }: IconProps) {
+export function IconUndo({ size = 16, className }: IconProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       className={className}
       aria-hidden="true"
     >
       <path
-        d="M5.8 3.5 2.5 6.8l3.3 3.3"
+        d="M9 5 4 10l5 5"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
-        d="M2.8 6.8h6.7a4 4 0 0 1 0 8H7"
+        d="M4.5 10h10a5.5 5.5 0 0 1 0 11H11"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.8"
         strokeLinecap="round"
       />
     </svg>
