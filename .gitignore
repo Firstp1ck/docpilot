@@ -16,3 +16,4 @@ Thumbs.db
 # Plan archive and agent handoffs
 plans/archive/
 handoffs/
+/data
