@@ -164,29 +164,33 @@ function ProviderCard({
           ? new Date(status.lastChecked * 1000).toLocaleString()
           : "Never"}
       </p>
-      <div className="command">
-        <code>{status.authCommand}</code>
-        <CopyButton text={status.authCommand} label="Copy auth command" />
-      </div>
-      <div className="actions">
-        <button
-          className="secondary"
-          disabled={task.busy || !status.installedVersion}
-          onClick={() =>
-            void task.run(async (_, valid) => {
-              await api.call("open_auth_terminal", { provider });
-              if (valid())
-                task.setNotice(
-                  api.demo
-                    ? "Demo: no terminal was opened. Use this command in the desktop app."
-                    : "Sign in in the terminal, then test the connection.",
-                );
-            })
-          }
-        >
-          Open Terminal
-        </button>
-      </div>
+      {status.authState !== "signed_in" && (
+        <>
+          <div className="command">
+            <code>{status.authCommand}</code>
+            <CopyButton text={status.authCommand} label="Copy auth command" />
+          </div>
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={task.busy || !status.installedVersion}
+              onClick={() =>
+                void task.run(async (_, valid) => {
+                  await api.call("open_auth_terminal", { provider });
+                  if (valid())
+                    task.setNotice(
+                      api.demo
+                        ? "Demo: no terminal was opened. Use this command in the desktop app."
+                        : "Sign in in the terminal, then click Check connections.",
+                    );
+                })
+              }
+            >
+              Open Terminal
+            </button>
+          </div>
+        </>
+      )}
       <details className="install">
         <summary>Install or update CLI</summary>
         <p className="muted">

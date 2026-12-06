@@ -283,14 +283,23 @@ test("providers: canonical Windows install plans, integrity refusal, copy comman
   await expect(
     page.getByRole("heading", { name: "AI connections", exact: true }),
   ).toBeVisible();
+  for (const name of ["Claude Code", "OpenAI Codex", "Antigravity"]) {
+    const card = page.getByRole("article", { name, exact: true });
+    await card.getByRole("button", { name: "Copy auth command" }).click();
+    await expect(card.getByRole("button", { name: "Copied" })).toBeVisible();
+  }
   await page
     .getByRole("button", { name: "Check connections", exact: true })
     .click();
   for (const name of ["Claude Code", "OpenAI Codex", "Antigravity"]) {
     const card = page.getByRole("article", { name, exact: true });
     await expect(card).toContainText("ready");
-    await card.getByRole("button", { name: "Copy auth command" }).click();
-    await expect(card.getByRole("button", { name: "Copied" })).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: "Copy auth command" }),
+    ).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: "Open Terminal" }),
+    ).toHaveCount(0);
   }
   const codex = page.getByRole("article", {
     name: "OpenAI Codex",
