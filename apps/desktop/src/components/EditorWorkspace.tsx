@@ -120,7 +120,7 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t, trackAiChanges, autoSaveAiChanges, setAutoSaveAiChanges, inference } = usePreferences();
+  const { t, trackAiChanges, autoSaveAiChanges, setAutoSaveAiChanges, aiPanelSide, inference } = usePreferences();
   const autoSaveAiRef = useRef(autoSaveAiChanges);
   autoSaveAiRef.current = autoSaveAiChanges;
   const autoSaveQueued = useRef(false);
@@ -209,18 +209,18 @@ export function EditorWorkspace({
     [activeCard, setActiveCard] = useState(0),
     [allChanges, setAllChanges] = useState(false),
     [menu, setMenu] = useState<"file" | "demo">(),
-    [position, setPosition] = useState<{
-      left: number;
-      top?: number;
-      bottom?: number;
-      maxHeight?: number;
-      docked: boolean;
-    }>({ left: 12, bottom: 12, docked: true }),
-    [pillPosition, setPillPosition] = useState<{ left: number; top: number }>();
+    [pillPosition, setPillPosition] = useState<{ left: number; top: number }>(),
+    [bubblePos, setBubblePos] = useState<{
+      top: number;
+      pullX: number;
+      tailTop: number | null;
+      maxHeight: number;
+    }>({ top: 12, pullX: 0, tailTop: null, maxHeight: 560 });
+  const bubbleLaneRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null),
     scrollportRef = useRef<HTMLElement>(null),
     savedScroll = useRef({ top: 0, left: 0 });
-  const popupRef = useRef<HTMLDivElement>(null),
+  const popupRef = useRef<HTMLElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
     inlinePromptRef = useRef<HTMLTextAreaElement>(null),
     menuRef = useRef<HTMLDivElement>(null),
@@ -1580,33 +1580,15 @@ export function EditorWorkspace({
     paintParagraphHighlight(activeIds, false);
   }, [ready, visible, popup, target?.nativeId, review, answer, scope, context]);
   useLayoutEffect(() => {
-    if (!ready || !visible) return;
+    if (!ready || !visible) {
+      setPillPosition(undefined);
+      return;
+    }
     const instance = editor.current?.getInstance();
     if (!instance) return;
     function place() {
       const ui = instance!.ui;
-      const address: SelectionTarget | undefined = target
-        ? {
-            kind: "selection",
-            start: { kind: "text", blockId: target.nativeId, offset: 0 },
-            end: {
-              kind: "text",
-              blockId: target.nativeId,
-              offset: target.text.length,
-            },
-          }
-        : context?.target;
-      const rect = address
-        ? ui.viewport.getRect({ target: address }).rect
-        : undefined;
-      const end = passive
-        ? ui.selection.getAnchorRect({ placement: "end" })
-        : undefined;
       const host = ui.viewport.getHost()?.getBoundingClientRect();
-      const pageRect = document
-        .querySelector<HTMLElement>(".production-editor .superdoc-page")
-        ?.getBoundingClientRect();
-      // Native comment cards occupy a separate lane, outside public text-target geometry.
       const commentRects = Array.from(
         document.querySelectorAll<HTMLElement>(
           ".production-editor .comment-placeholder",
@@ -1622,169 +1604,147 @@ export function EditorWorkspace({
         host?.right ?? window.innerWidth - 12,
         ...commentEdges,
       );
-      if (end && end.bottom >= 96 && end.top < window.innerHeight - 12) {
-        // Keep both actions visible even when the caret is on the last visible line.
-        setPillPosition({
-          left: Math.max(12, Math.min(end.left, right - 100)),
-          top:
-            end.bottom + 46 <= window.innerHeight
-              ? end.bottom + 8
-              : Math.max(96, end.top - 38),
-        });
-      } else setPillPosition(undefined);
-      const width = Math.min(
-        review || answer ? 460 : 380,
-        window.innerWidth - 24,
-      );
-      // Measure intrinsic content, not the shorter dock: otherwise docking and anchoring can oscillate.
-      const naturalHeight = popupRef.current
-        ? Array.from(popupRef.current.children).reduce(
-            (height, child) => height + child.scrollHeight,
-            2,
-          )
-        : 400;
-      const maxPopoverHeight = window.innerHeight - 112;
-      const height = Math.min(naturalHeight, maxPopoverHeight);
-      const minAnchoredHeight = Math.min(height, 420);
-      const left = Math.max(
-        12,
-        Math.min(rect?.left ?? window.innerWidth - width - 24, right - width),
-      );
-      const targetLeft =
-        rect && pageRect
-          ? Math.min(rect.left, pageRect.left)
-          : (rect?.left ?? 0);
-      const targetRight =
-        rect && pageRect
-          ? Math.max(rect.right, pageRect.right)
-          : (rect?.right ?? 0);
-      const overlapsComment = (x: number, y: number, h: number) =>
-        commentRects.some(
-          (comment) =>
-            x < comment.right + 8 &&
-            x + width > comment.left - 8 &&
-            y < comment.bottom + 8 &&
-            y + h > comment.top - 8,
-        );
-      const overlapsTarget = (x: number, y: number, h: number) =>
-        !!rect &&
-        rect.height > 0 &&
-        x < targetRight + 8 &&
-        x + width > targetLeft - 8 &&
-        y < rect.bottom + 8 &&
-        y + h > rect.top - 8;
-      const scrollTop = scrollportRef.current?.scrollTop ?? 0;
-      const topClearance = scrollTop > 40 ? 56 : 96;
-      const availableBelow = rect
-        ? window.innerHeight - 12 - (rect.bottom + 8)
-        : 0;
-      const availableAbove = rect ? rect.top - 8 - topClearance : 0;
-      if (
-        rect &&
-        rect.top >= topClearance &&
-        availableBelow >= minAnchoredHeight &&
-        !overlapsComment(
-          left,
-          rect.bottom + 8,
-          Math.min(height, availableBelow),
-        )
-      )
-        setPosition({
-          left,
-          top: rect.bottom + 8,
-          maxHeight: Math.min(maxPopoverHeight, availableBelow),
-          docked: false,
-        });
-      else if (
-        rect &&
-        rect.top <= window.innerHeight - 12 &&
-        availableAbove >= minAnchoredHeight &&
-        !overlapsComment(
-          left,
-          rect.top - 8 - Math.min(height, availableAbove),
-          Math.min(height, availableAbove),
-        )
-      )
-        setPosition({
-          left,
-          bottom: window.innerHeight - (rect.top - 8),
-          maxHeight: Math.min(maxPopoverHeight, availableAbove),
-          docked: false,
-        });
-      else {
-        const dockHeight = Math.min(height, 560, maxPopoverHeight);
-        const bottomDockY = window.innerHeight - 12 - dockHeight;
-        const topDockY = topClearance;
-        const pageRightEdge = pageRect?.right ?? host?.right ?? 0;
-        const rightGutterLeft = pageRightEdge + 12;
-        const canDockRightGutter =
-          pageRightEdge > 0 &&
-          rightGutterLeft + width <= window.innerWidth - 12 &&
-          !overlapsComment(rightGutterLeft, bottomDockY, dockHeight) &&
-          !overlapsTarget(rightGutterLeft, bottomDockY, dockHeight);
-        if (canDockRightGutter) {
-          setPosition({
-            left: rightGutterLeft,
-            bottom: 12,
-            docked: true,
+      if (passive) {
+        const end = ui.selection.getAnchorRect({ placement: "end" });
+        if (end && end.bottom >= 96 && end.top < window.innerHeight - 12) {
+          setPillPosition({
+            left: Math.max(12, Math.min(end.left, right - 100)),
+            top:
+              end.bottom + 46 <= window.innerHeight
+                ? end.bottom + 8
+                : Math.max(96, end.top - 38),
           });
+        } else setPillPosition(undefined);
+      } else {
+        setPillPosition(undefined);
+      }
+
+      if (!popup) return;
+      const lane = bubbleLaneRef.current;
+      const bubble = popupRef.current;
+      const scrollport = scrollportRef.current;
+      if (!lane || !scrollport) return;
+
+      const laneRect = lane.getBoundingClientRect();
+      const pageRect = document
+        .querySelector<HTMLElement>(".production-editor .superdoc-page")
+        ?.getBoundingClientRect();
+      const toolbarRect = document
+        .querySelector<HTMLElement>(".production-editor .superdoc-toolbar-container")
+        ?.getBoundingClientRect();
+
+      const gap = 14;
+      let pullX = 0;
+      if (pageRect && pageRect.width > 0) {
+        if (aiPanelSide === "right") {
+          const rightComments = commentRects
+            .filter((r) => r.left >= pageRect.right - 8)
+            .map((r) => r.right);
+          const frameEdge = Math.max(pageRect.right, ...rightComments);
+          const spare = laneRect.left - frameEdge - gap;
+          // Pull bubble inward toward the document frame without ever crossing its edge.
+          if (spare > 0) pullX = -Math.round(spare);
         } else {
-          const dockLeft = Math.max(
-            12,
-            Math.min(
-              ((host?.left ?? 0) + right - width) / 2,
-              right - width - 12,
-            ),
-          );
-          const candidates = [dockLeft, Math.max(12, right - width - 12), 12];
-          const bottomLeft =
-            candidates.find(
-              (x) =>
-                !overlapsComment(x, bottomDockY, dockHeight) &&
-                !overlapsTarget(x, bottomDockY, dockHeight),
-            ) ??
-            candidates.find(
-              (x) => !overlapsComment(x, bottomDockY, dockHeight),
-            ) ??
-            dockLeft;
-          const topLeft =
-            candidates.find(
-              (x) =>
-                !overlapsComment(x, topDockY, dockHeight) &&
-                !overlapsTarget(x, topDockY, dockHeight),
-            ) ??
-            candidates.find((x) => !overlapsComment(x, topDockY, dockHeight)) ??
-            dockLeft;
-          if (
-            overlapsTarget(bottomLeft, bottomDockY, dockHeight) &&
-            !overlapsTarget(topLeft, topDockY, dockHeight)
-          ) {
-            setPosition({
-              left: topLeft,
-              top: topDockY,
-              docked: true,
-            });
-          } else {
-            setPosition({
-              left: bottomLeft,
-              bottom: 12,
-              docked: true,
-            });
-          }
+          const leftComments = commentRects
+            .filter((r) => r.right <= pageRect.left + 8)
+            .map((r) => r.left);
+          const frameEdge = Math.min(pageRect.left, ...leftComments);
+          const spare = frameEdge - laneRect.right - gap;
+          if (spare > 0) pullX = Math.round(spare);
         }
       }
+
+      const toolbarClearance =
+        toolbarRect && toolbarRect.height > 0
+          ? Math.max(12, Math.round(toolbarRect.bottom - laneRect.top + 10))
+          : 12;
+      const minTop = toolbarClearance;
+      const bottomPad = 12;
+      const maxHeight = Math.max(220, Math.round(laneRect.height - minTop - bottomPad));
+      const bubbleHeight = Math.min(
+        bubble ? Math.round(bubble.getBoundingClientRect().height) : 420,
+        maxHeight,
+      );
+
+      const address: SelectionTarget | undefined = target
+        ? {
+            kind: "selection",
+            start: { kind: "text", blockId: target.nativeId, offset: 0 },
+            end: {
+              kind: "text",
+              blockId: target.nativeId,
+              offset: target.text.length,
+            },
+          }
+        : context?.target;
+      const targetRect = address
+        ? ui.viewport.getRect({ target: address }).rect
+        : undefined;
+      const pageTop = pageRect
+        ? Math.max(minTop, Math.round(pageRect.top - laneRect.top))
+        : minTop;
+      const maxTop = Math.max(minTop, Math.round(laneRect.height - bubbleHeight - bottomPad));
+
+      let top = Math.min(maxTop, pageTop);
+      let tailTop: number | null = null;
+      if (targetRect && targetRect.height > 0) {
+        const targetCenter = targetRect.top + targetRect.height / 2;
+        const visibleInEditor =
+          targetCenter >= laneRect.top + minTop &&
+          targetCenter <= laneRect.bottom - bottomPad;
+        const desiredTop = Math.round(targetCenter - laneRect.top - Math.min(120, bubbleHeight / 3));
+        top = Math.max(minTop, Math.min(maxTop, desiredTop));
+        if (visibleInEditor) {
+          const bubbleTopInViewport = laneRect.top + top;
+          const maxTail = Math.max(26, bubbleHeight - 68);
+          tailTop = Math.round(
+            Math.max(26, Math.min(maxTail, targetCenter - bubbleTopInViewport)),
+          );
+        }
+      } else if (pageRect && pageRect.height > 0) {
+        const anchorY = Math.max(
+          laneRect.top + minTop + 32,
+          Math.min(laneRect.bottom - bottomPad - 32, pageRect.top + 48),
+        );
+        const maxTail = Math.max(26, bubbleHeight - 68);
+        tailTop = Math.round(
+          Math.max(26, Math.min(maxTail, anchorY - (laneRect.top + top))),
+        );
+      }
+
+      setBubblePos((prev) =>
+        prev.top === top &&
+        prev.pullX === pullX &&
+        prev.tailTop === tailTop &&
+        prev.maxHeight === maxHeight
+          ? prev
+          : { top, pullX, tailTop, maxHeight },
+      );
     }
     place();
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      place();
+      raf2 = requestAnimationFrame(place);
+    });
     const stop = instance.ui.viewport.observe(place);
     const resize = new ResizeObserver(place);
     if (popupRef.current) resize.observe(popupRef.current);
+    if (scrollportRef.current) resize.observe(scrollportRef.current);
+    const pageEl = document.querySelector<HTMLElement>(".production-editor .superdoc-page");
+    if (pageEl) resize.observe(pageEl);
+    const scrollport = scrollportRef.current;
+    scrollport?.addEventListener("scroll", place, { passive: true });
     window.addEventListener("resize", place);
     return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       stop();
       resize.disconnect();
+      scrollport?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
     };
-  }, [ready, visible, popup, passive, context, target, review, answer]);
+  }, [ready, visible, popup, passive, context, target, review, answer, aiPanelSide]);
   useEffect(() => {
     if (!menu) return;
     const outside = (event: PointerEvent) => {
@@ -2245,6 +2205,7 @@ export function EditorWorkspace({
           </div>
         </div>
       ) : (
+        <div className={`workspace-body ai-side-${aiPanelSide}`}>
         <section
           ref={scrollportRef}
           aria-label={t("editor.editorAria")}
@@ -2386,61 +2347,12 @@ export function EditorWorkspace({
             onException={(e) => setError(JSON.stringify(e))}
           />
         </section>
-      )}
-      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
-      {visible && passive && !popup && !suggestion && !menu && pillPosition && (
-        <div
-          className="inline-ai-actions"
-          style={{ position: "fixed", ...pillPosition }}
-          role="group"
-          aria-label={t("editor.aiActionsAria")}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) setPassive(false);
-          }}
-        >
-          <button
-            className="inline-ai-pill"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void showComposer()}
-            aria-label={t("editor.aiForSelectionAria")}
-          >
-            <IconSparkles size={12} /> <span>{t("editor.ai")}</span>
-          </button>
-          <button
-            type="button"
-            className="inline-ai-pill icon-button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void manualContinuation(context)}
-            aria-label={t("editor.suggestContinuation")}
-            title={
-              !context?.collapsed
-                ? t("editor.continuationNeedsCaret")
-                : !consent
-                  ? t("editor.warnAllowSharing", {
-                      provider: providerNames[provider],
-                    })
-                  : !connectionReady
-                    ? t("editor.warnTestConnection", {
-                        provider: providerNames[provider],
-                      })
-                    : t("editor.suggestContinuation")
-            }
-            disabled={
-              !context?.collapsed ||
-              !consent ||
-              !connectionReady ||
-              !skill.active ||
-              task.busy ||
-              locked ||
-              completionPending
-            }
-          >
-            <IconArrowRight size={14} />
-          </button>
-        </div>
-      )}
       {visible && popup && (
         <div
+          ref={bubbleLaneRef}
+          className={`ai-bubble-lane${review || answer ? " review-lane" : ""}`}
+        >
+        <aside
           ref={popupRef}
           role="dialog"
           aria-modal="false"
@@ -2451,12 +2363,12 @@ export function EditorWorkspace({
                 ? t("editor.answerDialogAria")
                 : t("editor.composerDialogAria")
           }
-          className={`inline-popover ${review || answer ? "review-popover" : ""} ${position.docked ? "docked" : ""}`}
+          className={`inline-popover ai-chat-bubble ${review || answer ? "review-popover" : ""}${bubblePos.tailTop === null ? " no-tail" : ""} docked`}
           style={{
-            left: position.left,
-            top: position.top,
-            bottom: position.bottom,
-            maxHeight: position.maxHeight,
+            marginTop: bubblePos.top,
+            maxHeight: bubblePos.maxHeight,
+            transform: bubblePos.pullX ? `translateX(${bubblePos.pullX}px)` : undefined,
+            ["--ai-tail-top" as string]: `${bubblePos.tailTop ?? 32}px`,
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
@@ -2979,6 +2891,61 @@ export function EditorWorkspace({
               )}
             </footer>
           )}
+        </aside>
+        </div>
+      )}
+        </div>
+      )}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
+      {visible && passive && !popup && !suggestion && !menu && pillPosition && (
+        <div
+          className="inline-ai-actions"
+          style={{ position: "fixed", ...pillPosition }}
+          role="group"
+          aria-label={t("editor.aiActionsAria")}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setPassive(false);
+          }}
+        >
+          <button
+            className="inline-ai-pill"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void showComposer()}
+            aria-label={t("editor.aiForSelectionAria")}
+          >
+            <IconSparkles size={12} /> <span>{t("editor.ai")}</span>
+          </button>
+          <button
+            type="button"
+            className="inline-ai-pill icon-button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void manualContinuation(context)}
+            aria-label={t("editor.suggestContinuation")}
+            title={
+              !context?.collapsed
+                ? t("editor.continuationNeedsCaret")
+                : !consent
+                  ? t("editor.warnAllowSharing", {
+                      provider: providerNames[provider],
+                    })
+                  : !connectionReady
+                    ? t("editor.warnTestConnection", {
+                        provider: providerNames[provider],
+                      })
+                    : t("editor.suggestContinuation")
+            }
+            disabled={
+              !context?.collapsed ||
+              !consent ||
+              !connectionReady ||
+              !skill.active ||
+              task.busy ||
+              locked ||
+              completionPending
+            }
+          >
+            <IconArrowRight size={14} />
+          </button>
         </div>
       )}
       {visible && suggestion && !popup && (

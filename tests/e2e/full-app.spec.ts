@@ -2186,33 +2186,29 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
   await page.keyboard.press("Control+k");
   const highlight = page.locator(".docpilot-paragraph-highlight");
   await expect(highlight).toContainText("Cursor target 2");
-  const initialPopupTop = await page
-    .locator(".inline-popover")
-    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const panelBounds = (await page.locator(".inline-popover").boundingBox())!;
+  const docPageBounds = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
+  expect(panelBounds.x).toBeGreaterThanOrEqual(docPageBounds.x + docPageBounds.width - 1);
 
-  // Click another paragraph clear of the popover with no AI interaction -> popup and highlight move
+  // Click another paragraph with no AI interaction -> highlight and bubble track the cursor on the document frame
   const line25 = (await page
     .locator(".ts-para", { hasText: "Cursor target 25" })
     .first()
     .boundingBox())!;
   await page.mouse.click(line25.x + 12, line25.y + 7);
   await expect(highlight).toContainText("Cursor target 25");
-  const movedPopupTop = await page
-    .locator(".inline-popover")
-    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  expect(movedPopupTop).not.toBe(initialPopupTop);
+  const afterMovePanelBounds = (await page.locator(".inline-popover").boundingBox())!;
+  expect(afterMovePanelBounds.y).toBeGreaterThan(panelBounds.y);
+  expect(afterMovePanelBounds.x).toBeGreaterThanOrEqual(docPageBounds.x + docPageBounds.width - 1);
 
-  // Keyboard navigation in editor also moves popup
+  // Keyboard navigation in editor also updates the highlighted target
   await page.keyboard.press("ArrowUp");
   await expect(highlight).toContainText("Cursor target 24");
 
-  // Once an instruction is typed, moving the cursor no longer retargets or moves the popup
+  // Once an instruction is typed, moving the cursor no longer retargets
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Keep this paragraph concise.");
-  const lockedPopupTop = await page
-    .locator(".inline-popover")
-    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const line2Again = (await page
     .locator(".ts-para", { hasText: "Cursor target 2" })
     .first()
@@ -2220,10 +2216,6 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
   await page.mouse.click(line2Again.x + 40, line2Again.y + 7);
   await page.waitForTimeout(300);
   await expect(highlight).toContainText("Cursor target 24");
-  const afterClickPopupTop = await page
-    .locator(".inline-popover")
-    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  expect(afterClickPopupTop).toBe(lockedPopupTop);
 });
 
 test("instruction citation can be edited and updated inline without leaving the popup", async ({
@@ -3339,4 +3331,56 @@ test("Ctrl+mousewheel zooms the document in and out and updates the toolbar zoom
   await editorBody.dispatchEvent("wheel", { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true });
   await expect(zoomButton).toHaveText(`${expectedIn - 20}%`);
   await expect.poll(async () => (await editorBody.boundingBox())!.width).toBeLessThan(initialWidth - 10);
+});
+
+test("AI assistant docks on the side without overlapping document text and supports left/right preference in Settings", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await compose(page);
+
+  const panel = page.locator(".inline-popover");
+  const docPage = page.locator(".production-editor .superdoc-page").first();
+  await expect(panel).toBeVisible();
+
+  // Default: right side of the document frame, zero overlap with the document page.
+  const rightPanel = (await panel.boundingBox())!;
+  const rightDocPage = (await docPage.boundingBox())!;
+  expect(rightPanel.x).toBeGreaterThanOrEqual(rightDocPage.x + rightDocPage.width - 1);
+  await shot(page, "ai-side-panel-right-light", false);
+
+  // Switch to dark mode + German + Left side in Settings and confirm persistence across reload.
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await settings(page, "AI provider");
+  const sideSelect = page.getByRole("combobox", { name: "AI assistant position", exact: true });
+  await expect(sideSelect).toHaveValue("right");
+  await sideSelect.selectOption("left");
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await expect(page.getByRole("combobox", { name: "Position des KI-Assistenten", exact: true })).toHaveValue("left");
+  await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
+  await page.getByRole("button", { name: "KI", exact: true }).click();
+
+  await expect(panel).toBeVisible();
+  await expect.poll(async () => {
+    const lp = (await panel.boundingBox())!;
+    const ld = (await docPage.boundingBox())!;
+    return ld.x - (lp.x + lp.width);
+  }).toBeLessThanOrEqual(32);
+  const leftPanel = (await panel.boundingBox())!;
+  const leftDocPage = (await docPage.boundingBox())!;
+  expect(leftPanel.x + leftPanel.width).toBeLessThanOrEqual(leftDocPage.x + 1);
+  await shot(page, "ai-side-panel-left-dark-de", false);
+
+  await page.reload();
+  await page.getByRole("button", { name: ".docx öffnen", exact: true }).first().click();
+  await expect(page.getByRole("status", { name: "Dokumentstatus" })).toContainText("Working copy opened.", { timeout: 30000 });
+  await page.getByRole("button", { name: "KI", exact: true }).click();
+  await expect(panel).toBeVisible();
+  await expect.poll(async () => {
+    const rl = (await panel.boundingBox())!;
+    const rd = (await docPage.boundingBox())!;
+    return rd.x - (rl.x + rl.width);
+  }).toBeLessThanOrEqual(32);
+  const reloadedLeft = (await panel.boundingBox())!;
+  const reloadedDocPage = (await docPage.boundingBox())!;
+  expect(reloadedLeft.x + reloadedLeft.width).toBeLessThanOrEqual(reloadedDocPage.x + 1);
 });

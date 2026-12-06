@@ -24,6 +24,7 @@ import { IconArrowLeft, IconClose } from "./components/icons";
 import {
   PreferencesProvider,
   usePreferences,
+  type AiPanelSide,
   type Locale,
   type ThemeMode,
 } from "./preferences";
@@ -48,6 +49,8 @@ function AppShell() {
     setLocale,
     trackAiChanges,
     setTrackAiChanges,
+    aiPanelSide,
+    setAiPanelSide,
     t,
   } = usePreferences();
   const labels = {
@@ -279,6 +282,19 @@ function AppShell() {
                     >
                       <option value="en">{t("app.lang.en")}</option>
                       <option value="de">{t("app.lang.de")}</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("app.aiPanelSide")}
+                    <select
+                      aria-label={t("app.aiPanelSide")}
+                      value={aiPanelSide}
+                      onChange={(e) =>
+                        setAiPanelSide(e.target.value as AiPanelSide)
+                      }
+                    >
+                      <option value="right">{t("app.side.right")}</option>
+                      <option value="left">{t("app.side.left")}</option>
                     </select>
                   </label>
                   <div className="app-preference-toggle">

@@ -10,6 +10,7 @@ import {
 
 export type ThemeMode = "light" | "dark" | "system";
 export type Locale = "en" | "de";
+export type AiPanelSide = "left" | "right";
 
 const STORAGE_KEY = "docpilot-ui-prefs-v1";
 
@@ -100,6 +101,9 @@ const en = {
   "app.theme.dark": "Dark",
   "app.theme.system": "System",
   "app.language": "App language",
+  "app.aiPanelSide": "AI assistant position",
+  "app.side.left": "Left",
+  "app.side.right": "Right",
   "app.lang.en": "English",
   "app.lang.de": "Deutsch",
   "app.trackAiChangesDesc":
@@ -517,6 +521,9 @@ const de: Record<TranslationKey, string> = {
   "app.theme.dark": "Dunkel",
   "app.theme.system": "System",
   "app.language": "App-Sprache",
+  "app.aiPanelSide": "Position des KI-Assistenten",
+  "app.side.left": "Links",
+  "app.side.right": "Rechts",
   "app.lang.en": "English",
   "app.lang.de": "Deutsch",
   "app.trackAiChangesDesc":
@@ -909,6 +916,7 @@ interface StoredPrefs {
   locale: Locale;
   trackAiChanges: boolean;
   autoSaveAiChanges: boolean;
+  aiPanelSide: AiPanelSide;
 }
 
 function loadPrefs(): StoredPrefs {
@@ -929,6 +937,7 @@ function loadPrefs(): StoredPrefs {
             : "en",
         trackAiChanges: parsed.trackAiChanges !== false,
         autoSaveAiChanges: parsed.autoSaveAiChanges !== false,
+        aiPanelSide: parsed.aiPanelSide === "left" ? "left" : "right",
         inference: inferenceProfiles(parsed.inference),
       };
     }
@@ -940,6 +949,7 @@ function loadPrefs(): StoredPrefs {
     locale: "en",
     trackAiChanges: true,
     autoSaveAiChanges: true,
+    aiPanelSide: "right",
     inference: inferenceProfiles(),
   };
 }
@@ -979,6 +989,8 @@ interface PreferencesValue {
   setTrackAiChanges: (trackAiChanges: boolean) => void;
   autoSaveAiChanges: boolean;
   setAutoSaveAiChanges: (autoSaveAiChanges: boolean) => void;
+  aiPanelSide: AiPanelSide;
+  setAiPanelSide: (aiPanelSide: AiPanelSide) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -1034,6 +1046,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       autoSaveAiChanges: prefs.autoSaveAiChanges,
       setAutoSaveAiChanges: (autoSaveAiChanges) =>
         setPrefs((old) => ({ ...old, autoSaveAiChanges })),
+      aiPanelSide: prefs.aiPanelSide,
+      setAiPanelSide: (aiPanelSide) =>
+        setPrefs((old) => ({ ...old, aiPanelSide })),
       t: (key, vars) => {
         let text = catalog[key];
         if (vars) {
