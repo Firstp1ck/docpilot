@@ -3521,3 +3521,117 @@ test("AI assistant hides clutter, shows citation-only excerpt, and applies custo
       .locator("option", { hasText: "Plain-language rewrite" }),
   ).toHaveCount(1);
 });
+
+test("reference scan shows green checkmarks for fully indexed documents and percentages for partial indexing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await activate(page, true);
+  await settings(page, "Reference sharing");
+
+  // 1. Default demo folder: 3 complete files + 2 unindexed skipped files -> 60% overall + green checkmarks per indexed doc.
+  await page.getByRole("button", { name: "Select Reference Directory", exact: true }).click();
+  const report = page.locator(".scan-report");
+  await expect(report).toBeVisible();
+  await expect(report.locator(".scan-badge-partial")).toHaveText("60% indexed");
+  await expect(report.locator(".scan-file-complete")).toHaveCount(3);
+  await shot(page, "ref-scan-partial-demo-light", false);
+
+  // 2. Simulated partial per-file truncation (1 complete + 1 truncated at 64%) in German dark mode.
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    let mode = "partial";
+    (window as unknown as { setScanMode: (m: string) => void }).setScanMode = (m: string) => {
+      mode = m;
+    };
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "scan_references") {
+        if (mode === "full") {
+          return {
+            revision: "full-rev",
+            indexedFiles: 2,
+            indexedPaths: ["WI_0001_Titration.docx", "SOP_Kalibrierung.docx"],
+            files: [
+              {
+                file: "WI_0001_Titration.docx",
+                chunks: 3,
+                indexedChars: 5400,
+                totalChars: 5400,
+                indexedPercent: 100,
+                complete: true,
+              },
+              {
+                file: "SOP_Kalibrierung.docx",
+                chunks: 4,
+                indexedChars: 7200,
+                totalChars: 7200,
+                indexedPercent: 100,
+                complete: true,
+              },
+            ],
+            chunks: 7,
+            overallPercent: 100,
+            fullyIndexed: true,
+            skipped: [],
+            truncated: false,
+            notice: null,
+          };
+        }
+        return {
+          revision: "partial-rev",
+          indexedFiles: 2,
+          indexedPaths: ["WI_0001_Titration.docx", "Handbuch_Gross.docx"],
+          files: [
+            {
+              file: "WI_0001_Titration.docx",
+              chunks: 3,
+              indexedChars: 5400,
+              totalChars: 5400,
+              indexedPercent: 100,
+              complete: true,
+            },
+            {
+              file: "Handbuch_Gross.docx",
+              chunks: 256,
+              indexedChars: 512000,
+              totalChars: 800000,
+              indexedPercent: 64,
+              complete: false,
+            },
+          ],
+          chunks: 259,
+          overallPercent: 82,
+          fullyIndexed: false,
+          skipped: [
+            {
+              file: "Handbuch_Gross.docx",
+              reason: "Text extraction truncated at the visible index character budget",
+            },
+          ],
+          truncated: true,
+          notice: null,
+        };
+      }
+      return call(command, ...args);
+    };
+  });
+  await page.getByRole("button", { name: "Referenzordner auswählen", exact: true }).click();
+  await expect(report.locator(".scan-badge-partial")).toHaveText("82 % indexiert");
+  await expect(report.locator(".scan-file-complete")).toHaveCount(1);
+  await expect(report.locator(".scan-file-partial")).toHaveText("64%");
+  await shot(page, "ref-scan-partial-dark-de", false);
+
+  // 3. Fully indexed folder -> green overall checkmark badge + green checkmarks on every document.
+  await page.evaluate(() => {
+    (window as unknown as { setScanMode: (m: string) => void }).setScanMode("full");
+  });
+  await page.getByRole("button", { name: "Referenzordner auswählen", exact: true }).click();
+  await expect(report.locator(".scan-badge-complete")).toContainText("Vollständig indexiert");
+  await expect(report.locator(".scan-file-complete")).toHaveCount(2);
+  await expect(report.locator(".scan-file-partial")).toHaveCount(0);
+  await shot(page, "ref-scan-full-dark-de", false);
+});

@@ -309,52 +309,131 @@ export function ReferencePicker({
           </button>
         )}
       </div>
-      {state.report && (
-        <div className="scan-report">
-          <p>
-            <strong>
-              {t("shared.scanSummary", {
-                files: state.report.indexedFiles,
-                chunks: state.report.chunks,
-              })}
-            </strong>
-          </p>
-          {state.report.indexedPaths && (
-            <details>
-              <summary>{t("shared.indexedFiles")}</summary>
-              <ul>
-                {state.report.indexedPaths.map((path) => (
-                  <li key={path}>{path}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {state.report.skipped.length > 0 && (
-            <details open>
-              <summary>
-                {t("shared.skippedFiles", {
-                  count: state.report.skipped.length,
+      {state.report && (() => {
+        const report = state.report;
+        const files =
+          report.files ??
+          (report.indexedPaths ?? []).map((file) => ({
+            file,
+            chunks: 0,
+            indexedChars: 0,
+            totalChars: 0,
+            indexedPercent: 100,
+            complete: !report.truncated,
+          }));
+        const unindexedSkipped = report.skipped.filter(
+          (s) =>
+            !s.file.startsWith(".") &&
+            !s.file.startsWith("~$") &&
+            s.reason !== "lock_file" &&
+            !s.reason.toLowerCase().includes("truncated"),
+        );
+        const fullyIndexed =
+          report.fullyIndexed ??
+          (files.length > 0 &&
+            !report.truncated &&
+            unindexedSkipped.length === 0 &&
+            files.every((f) => f.complete));
+        const overallPercent =
+          report.overallPercent ??
+          (fullyIndexed
+            ? 100
+            : files.length + unindexedSkipped.length === 0
+              ? 0
+              : Math.min(
+                  99,
+                  Math.floor(
+                    (files.reduce((sum, f) => sum + f.indexedPercent / 100, 0) /
+                      (files.length + unindexedSkipped.length)) *
+                      100,
+                  ),
+                ));
+        const hasPartialFile = files.some((f) => !f.complete);
+        return (
+          <div className="scan-report">
+            <div className="scan-report-head">
+              <strong>
+                {t("shared.scanSummary", {
+                  files: report.indexedFiles,
+                  chunks: report.chunks,
                 })}
-              </summary>
-              <ul>
-                {state.report.skipped.map((s, i) => (
-                  <li key={i}>
-                    <span>{s.file}</span>
-                    <span className="muted">
-                      {s.reason.replaceAll("_", " ")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {(state.report.truncated || state.report.notice) && (
-            <p className="feedback warning">
-              {state.report.notice ?? t("shared.scanTruncated")}
-            </p>
-          )}
-        </div>
-      )}
+              </strong>
+              {fullyIndexed ? (
+                <span
+                  className="scan-badge scan-badge-complete"
+                  title="100%"
+                >
+                  <IconCheck size={13} />
+                  {t("shared.fullyIndexed")}
+                </span>
+              ) : (
+                <span className="scan-badge scan-badge-partial">
+                  {t("shared.partiallyIndexed", { percent: overallPercent })}
+                </span>
+              )}
+            </div>
+            {files.length > 0 && (
+              <details open={hasPartialFile || files.length <= 8}>
+                <summary>{t("shared.indexedFiles")}</summary>
+                <ul>
+                  {files.map((entry) => (
+                    <li key={entry.file}>
+                      <span className="scan-file-name">{entry.file}</span>
+                      {entry.complete ? (
+                        <span
+                          className="scan-file-complete"
+                          role="img"
+                          aria-label={t("shared.fullyIndexed")}
+                          title={t("shared.fileCompleteTitle", {
+                            chunks: entry.chunks,
+                          })}
+                        >
+                          <IconCheck size={14} />
+                        </span>
+                      ) : (
+                        <span
+                          className="scan-file-partial"
+                          title={t("shared.filePartialTitle", {
+                            percent: entry.indexedPercent,
+                            indexed: entry.indexedChars.toLocaleString(),
+                            total: entry.totalChars.toLocaleString(),
+                          })}
+                        >
+                          {entry.indexedPercent}%
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {report.skipped.length > 0 && (
+              <details open>
+                <summary>
+                  {t("shared.skippedFiles", {
+                    count: report.skipped.length,
+                  })}
+                </summary>
+                <ul>
+                  {report.skipped.map((s, i) => (
+                    <li key={i}>
+                      <span>{s.file}</span>
+                      <span className="muted">
+                        {s.reason.replaceAll("_", " ")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {(report.truncated || report.notice) && (
+              <p className="feedback warning">
+                {report.notice ?? t("shared.scanTruncated")}
+              </p>
+            )}
+          </div>
+        );
+      })()}
       {state.root && (
         <label className="check consent">
           <input

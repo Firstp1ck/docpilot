@@ -27,6 +27,16 @@ pub struct Chunk {
     pub root_revision: String,
 }
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexedFile {
+    pub file: String,
+    pub chunks: usize,
+    pub indexed_chars: usize,
+    pub total_chars: usize,
+    pub indexed_percent: u8,
+    pub complete: bool,
+}
+#[derive(Clone, Debug, Serialize)]
 pub struct Skipped {
     pub file: String,
     pub reason: String,
@@ -37,7 +47,10 @@ pub struct ScanReport {
     pub revision: String,
     pub indexed_files: usize,
     pub indexed_paths: Vec<String>,
+    pub files: Vec<IndexedFile>,
     pub chunks: usize,
+    pub overall_percent: u8,
+    pub fully_indexed: bool,
     pub skipped: Vec<Skipped>,
     pub truncated: bool,
     pub notice: Option<String>,
@@ -77,7 +90,10 @@ impl References {
                 revision,
                 indexed_files: 0,
                 indexed_paths: vec![],
+                files: vec![],
                 chunks: 0,
+                overall_percent: 0,
+                fully_indexed: false,
                 skipped: vec![],
                 truncated: false,
                 notice: None,
@@ -91,7 +107,10 @@ impl References {
             revision: self.revision.clone(),
             indexed_files: 0,
             indexed_paths: vec![],
+            files: vec![],
             chunks: 0,
+            overall_percent: 0,
+            fully_indexed: false,
             skipped: vec![],
             truncated: false,
             notice: None,
@@ -99,15 +118,41 @@ impl References {
         let root = self.root.try_clone()?;
         let mut entries = 0;
         let mut chars = 0;
+        let mut unindexed_docs = 0;
         self.walk(
             &root,
             Path::new(""),
             0,
             &mut entries,
             &mut chars,
+            &mut unindexed_docs,
             &mut report,
         )?;
         report.chunks = self.chunks.len();
+        let total_docs = report.files.len() + unindexed_docs;
+        let all_indexed_complete = report.files.iter().all(|f| f.complete);
+        report.fully_indexed =
+            total_docs > 0 && !report.truncated && unindexed_docs == 0 && all_indexed_complete;
+        report.overall_percent = if total_docs == 0 {
+            0
+        } else if report.fully_indexed {
+            100
+        } else {
+            let ratio_sum: f64 = report
+                .files
+                .iter()
+                .map(|f| {
+                    if f.total_chars == 0 {
+                        0.0
+                    } else {
+                        (f.indexed_chars as f64 / f.total_chars as f64).min(1.0)
+                    }
+                })
+                .sum();
+            ((ratio_sum / total_docs as f64) * 100.0)
+                .floor()
+                .clamp(0.0, 99.0) as u8
+        };
         if report.truncated {
             report.notice = Some("Reference scan reached a limit (500 files, 5000 entries, depth 32, 512,000 characters/file or 16 million total characters). Narrow the folder or review the skipped-file list.".into());
         }
@@ -121,6 +166,7 @@ impl References {
         depth: usize,
         entries: &mut usize,
         chars: &mut usize,
+        unindexed_docs: &mut usize,
         report: &mut ScanReport,
     ) -> Result<()> {
         if depth > 32 {
@@ -149,6 +195,7 @@ impl References {
             let meta = match dir.symlink_metadata(&name) {
                 Ok(m) => m,
                 Err(e) => {
+                    *unindexed_docs += 1;
                     report.skipped.push(Skipped {
                         file: display,
                         reason: e.to_string(),
@@ -157,15 +204,18 @@ impl References {
                 }
             };
             let reason = if name.to_string_lossy().starts_with('.') {
-                Some("Hidden configuration is excluded")
+                Some(("Hidden configuration is excluded", false))
             } else if name.to_string_lossy().starts_with("~$") {
-                Some("Office lock file is excluded")
+                Some(("Office lock file is excluded", false))
             } else if blocked(&meta) {
-                Some("Symlink, junction or reparse point is excluded")
+                Some(("Symlink, junction or reparse point is excluded", true))
             } else {
                 None
             };
-            if let Some(reason) = reason {
+            if let Some((reason, counts_as_unindexed)) = reason {
+                if counts_as_unindexed {
+                    *unindexed_docs += 1;
+                }
                 report.skipped.push(Skipped {
                     file: display,
                     reason: reason.into(),
@@ -174,15 +224,21 @@ impl References {
             }
             if meta.is_dir() {
                 match dir.open_dir_nofollow(&name) {
-                    Ok(child) => self.walk(&child, &path, depth + 1, entries, chars, report)?,
-                    Err(e) => report.skipped.push(Skipped {
-                        file: display,
-                        reason: format!("Cannot open directory without following links: {e}"),
-                    }),
+                    Ok(child) => {
+                        self.walk(&child, &path, depth + 1, entries, chars, unindexed_docs, report)?
+                    }
+                    Err(e) => {
+                        *unindexed_docs += 1;
+                        report.skipped.push(Skipped {
+                            file: display,
+                            reason: format!("Cannot open directory without following links: {e}"),
+                        });
+                    }
                 }
                 continue;
             }
             if !meta.is_file() {
+                *unindexed_docs += 1;
                 report.skipped.push(Skipped {
                     file: display,
                     reason: "Not an ordinary file".into(),
@@ -194,11 +250,20 @@ impl References {
                 Ok((text, digest)) => {
                     report.indexed_files += 1;
                     report.indexed_paths.push(display.clone());
-                    let count = text.chars().count();
+                    let total_chars = text.chars().count();
                     let remaining = (16_000_000_usize - *chars).min(512_000);
                     let text: String = text.chars().take(remaining).collect();
-                    *chars += text.chars().count();
-                    if count > remaining {
+                    let indexed_chars = text.chars().count();
+                    *chars += indexed_chars;
+                    let complete = indexed_chars == total_chars;
+                    let indexed_percent = if complete {
+                        100
+                    } else if total_chars == 0 {
+                        0
+                    } else {
+                        (((indexed_chars as u128) * 100) / (total_chars as u128)).min(99) as u8
+                    };
+                    if !complete {
                         report.truncated = true;
                         report.skipped.push(Skipped {
                             file: display.clone(),
@@ -208,6 +273,7 @@ impl References {
                         });
                     }
                     let characters: Vec<char> = text.chars().collect();
+                    let file_chunks = characters.chunks(2000).len();
                     for (i, piece) in characters.chunks(2000).enumerate() {
                         self.chunks.push(Chunk {
                             id: format!("c{}", Uuid::new_v4().simple()),
@@ -218,11 +284,22 @@ impl References {
                             root_revision: self.revision.clone(),
                         });
                     }
+                    report.files.push(IndexedFile {
+                        file: display,
+                        chunks: file_chunks,
+                        indexed_chars,
+                        total_chars,
+                        indexed_percent,
+                        complete,
+                    });
                 }
-                Err(e) => report.skipped.push(Skipped {
-                    file: display,
-                    reason: e.message,
-                }),
+                Err(e) => {
+                    *unindexed_docs += 1;
+                    report.skipped.push(Skipped {
+                        file: display,
+                        reason: e.message,
+                    });
+                }
             }
         }
         Ok(())
@@ -315,9 +392,48 @@ impl References {
     pub fn samples(&self) -> Vec<String> {
         self.chunks
             .iter()
-            .take(12)
+            .take(64)
             .map(|c| c.text.clone())
             .collect()
+    }
+    /// Collect all indexed chunks for skill creation up to `max_chars`.
+    /// When the index fits inside `max_chars`, every chunk is returned in order;
+    /// otherwise chunks are interleaved round-robin across files so every document
+    /// contributes representative material.
+    pub fn skill_chunks(&self, max_chars: usize) -> Vec<Chunk> {
+        let total: usize = self.chunks.iter().map(|c| c.text.chars().count()).sum();
+        if total <= max_chars {
+            return self.chunks.clone();
+        }
+        let mut by_file: BTreeMap<&str, Vec<&Chunk>> = BTreeMap::new();
+        for chunk in &self.chunks {
+            by_file.entry(chunk.file.as_str()).or_default().push(chunk);
+        }
+        let mut queues: Vec<std::collections::VecDeque<&Chunk>> = by_file
+            .into_values()
+            .map(std::collections::VecDeque::from)
+            .collect();
+        let mut out = vec![];
+        let mut used_chars = 0usize;
+        loop {
+            let mut progressed = false;
+            for queue in &mut queues {
+                let Some(chunk) = queue.pop_front() else {
+                    continue;
+                };
+                let len = chunk.text.chars().count();
+                if used_chars + len > max_chars {
+                    continue;
+                }
+                used_chars += len;
+                out.push(chunk.clone());
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        out
     }
     pub fn sample_chunks(&self, max_chunks: usize, max_chars: usize) -> Vec<Chunk> {
         let mut counts = BTreeMap::new();
@@ -384,17 +500,29 @@ impl References {
         Ok(out)
     }
 }
+pub const DEFAULT_BROKER_MAX_CHARS: usize = 12_000;
+pub const SKILL_DRAFT_BROKER_MAX_CHARS: usize = 120_000;
+
 #[derive(Default)]
 pub struct Broker {
     revision: String,
     issued: BTreeMap<String, Chunk>,
     rounds: usize,
     excerpt_chars: usize,
+    max_excerpt_chars: usize,
 }
 impl Broker {
     pub fn new(revision: &str) -> Self {
         Self {
             revision: revision.into(),
+            max_excerpt_chars: DEFAULT_BROKER_MAX_CHARS,
+            ..Default::default()
+        }
+    }
+    pub fn for_skill_draft(revision: &str) -> Self {
+        Self {
+            revision: revision.into(),
+            max_excerpt_chars: SKILL_DRAFT_BROKER_MAX_CHARS,
             ..Default::default()
         }
     }
@@ -402,8 +530,20 @@ impl Broker {
         if refs.revision != self.revision {
             return vec![];
         }
-        let budget = max_chars.min(12000usize.saturating_sub(self.excerpt_chars));
+        let budget = max_chars.min(self.max_excerpt_chars.saturating_sub(self.excerpt_chars));
         let chunks = refs.sample_chunks(max_chunks, budget);
+        for chunk in &chunks {
+            self.excerpt_chars += chunk.text.chars().count();
+            self.issued.insert(chunk.id.clone(), chunk.clone());
+        }
+        chunks
+    }
+    pub fn seed_all_for_skill(&mut self, refs: &References) -> Vec<Chunk> {
+        if refs.revision != self.revision {
+            return vec![];
+        }
+        let budget = self.max_excerpt_chars.saturating_sub(self.excerpt_chars);
+        let chunks = refs.skill_chunks(budget);
         for chunk in &chunks {
             self.excerpt_chars += chunk.text.chars().count();
             self.issued.insert(chunk.id.clone(), chunk.clone());
@@ -459,13 +599,16 @@ impl Broker {
             } else {
                 chunk.text.chars().count()
             };
-            if self.excerpt_chars + added_chars + chunk_chars > 12000 {
+            if self.excerpt_chars + added_chars + chunk_chars > self.max_excerpt_chars {
                 if kind == "search" {
                     continue;
                 }
                 return Err(Error::new(
                     "broker_limit",
-                    "Research exceeds 12,000 excerpt characters",
+                    format!(
+                        "Research exceeds {} excerpt characters",
+                        self.max_excerpt_chars
+                    ),
                 ));
             }
             added_chars += chunk_chars;

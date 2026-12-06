@@ -1989,3 +1989,83 @@ fn documents_binary_ipc_frame_omits_manifest_and_preserves_exact_bytes_and_tampe
         "checkpoint_changed"
     );
 }
+
+#[test]
+fn references_scan_reports_per_file_and_overall_index_completeness() {
+    // 1. Fully indexed folder (Office lock files do not count against document coverage).
+    let full = tempfile::tempdir().unwrap();
+    fs::write(full.path().join("sop-a.txt"), "First reference SOP text.").unwrap();
+    fs::write(full.path().join("sop-b.md"), "# Second SOP\nConsistent headings.").unwrap();
+    fs::write(full.path().join("~$sop-a.docx"), "lock").unwrap();
+    let mut refs = References::select(full.path()).unwrap();
+    let report = refs.scan().unwrap();
+    assert!(report.fully_indexed);
+    assert_eq!(report.overall_percent, 100);
+    assert_eq!(report.files.len(), 2);
+    assert!(report.files.iter().all(|f| f.complete && f.indexed_percent == 100));
+
+    // 2. Folder with an unindexed PDF reports partial overall percentage while valid files stay 100%.
+    let mixed = tempfile::tempdir().unwrap();
+    fs::write(mixed.path().join("guide.md"), "Complete markdown guide.").unwrap();
+    fs::write(mixed.path().join("scan.pdf"), b"%PDF-1.4\n").unwrap();
+    let mut refs = References::select(mixed.path()).unwrap();
+    let report = refs.scan().unwrap();
+    assert!(!report.fully_indexed);
+    assert_eq!(report.overall_percent, 50);
+    assert_eq!(report.files.len(), 1);
+    assert!(report.files[0].complete);
+    assert_eq!(report.files[0].indexed_percent, 100);
+
+    // 3. Oversized file truncated at 512,000 chars reports exact partial percentage (< 100%).
+    let truncated = tempfile::tempdir().unwrap();
+    let huge = "a".repeat(640_000);
+    fs::write(truncated.path().join("huge.txt"), &huge).unwrap();
+    let mut refs = References::select(truncated.path()).unwrap();
+    let report = refs.scan().unwrap();
+    assert!(!report.fully_indexed);
+    assert!(report.truncated);
+    assert_eq!(report.files.len(), 1);
+    assert!(!report.files[0].complete);
+    assert_eq!(report.files[0].indexed_chars, 512_000);
+    assert_eq!(report.files[0].total_chars, 640_000);
+    assert_eq!(report.files[0].indexed_percent, 80);
+    assert_eq!(report.overall_percent, 80);
+}
+
+#[test]
+fn skill_draft_broker_seeds_all_indexed_chunks_and_round_robins_when_over_budget() {
+    // 1. All indexed chunks (more than the old 6-chunk / 8,000-char cap) are loaded for skill creation.
+    let all_fit = tempfile::tempdir().unwrap();
+    for i in 1..=5 {
+        fs::write(
+            all_fit.path().join(format!("doc-{i}.txt")),
+            format!("Doc {i} ").repeat(700), // ~4,200 chars -> 3 chunks each, 15 chunks total (~21k chars)
+        )
+        .unwrap();
+    }
+    let mut refs = References::select(all_fit.path()).unwrap();
+    let report = refs.scan().unwrap();
+    assert_eq!(report.chunks, 15);
+    let mut broker = Broker::for_skill_draft(&refs.revision);
+    let seeded = broker.seed_all_for_skill(&refs);
+    assert_eq!(seeded.len(), 15);
+
+    // 2. When indexed text exceeds the 120,000-char skill budget, every file still contributes.
+    let large = tempfile::tempdir().unwrap();
+    for i in 1..=4 {
+        fs::write(
+            large.path().join(format!("manual-{i}.txt")),
+            format!("Manual {i} ").repeat(5000), // ~45,000 chars each, ~180,000 total
+        )
+        .unwrap();
+    }
+    let mut refs = References::select(large.path()).unwrap();
+    refs.scan().unwrap();
+    let mut broker = Broker::for_skill_draft(&refs.revision);
+    let seeded = broker.seed_all_for_skill(&refs);
+    let total_chars: usize = seeded.iter().map(|c| c.text.chars().count()).sum();
+    assert!(total_chars <= 120_000);
+    let represented: std::collections::BTreeSet<_> =
+        seeded.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(represented.len(), 4);
+}

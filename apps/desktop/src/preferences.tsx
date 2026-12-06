@@ -208,6 +208,10 @@ const en = {
   "shared.clearFolder": "Clear folder",
   "shared.scanSummary": "{files} files scanned · {chunks} chunks indexed",
   "shared.indexedFiles": "Indexed files",
+  "shared.fullyIndexed": "Fully indexed",
+  "shared.partiallyIndexed": "{percent}% indexed",
+  "shared.fileCompleteTitle": "Fully indexed (100%, {chunks} chunks)",
+  "shared.filePartialTitle": "{percent}% indexed ({indexed} / {total} characters)",
   "shared.skippedFiles": "{count} files skipped",
   "shared.scanTruncated":
     "The scan reached its limit. Only the files reported above are indexed.",
@@ -651,6 +655,10 @@ const de: Record<TranslationKey, string> = {
   "shared.scanSummary":
     "{files} Dateien gescannt · {chunks} Abschnitte indexiert",
   "shared.indexedFiles": "Indexierte Dateien",
+  "shared.fullyIndexed": "Vollständig indexiert",
+  "shared.partiallyIndexed": "{percent} % indexiert",
+  "shared.fileCompleteTitle": "Vollständig indexiert (100 %, {chunks} Abschnitte)",
+  "shared.filePartialTitle": "{percent} % indexiert ({indexed} / {total} Zeichen)",
   "shared.skippedFiles": "{count} Dateien übersprungen",
   "shared.scanTruncated":
     "Der Scan hat sein Limit erreicht. Nur die oben aufgeführten Dateien sind indexiert.",

@@ -56,11 +56,22 @@ export interface Chunk {
   fileHash: string;
   rootRevision: string;
 }
+export interface IndexedFile {
+  file: string;
+  chunks: number;
+  indexedChars: number;
+  totalChars: number;
+  indexedPercent: number;
+  complete: boolean;
+}
 export interface ScanReport {
   revision: string;
   indexedFiles: number;
   indexedPaths?: string[];
+  files?: IndexedFile[];
   chunks: number;
+  overallPercent?: number;
+  fullyIndexed?: boolean;
   skipped: { file: string; reason: string }[];
   truncated: boolean;
   notice: string | null;

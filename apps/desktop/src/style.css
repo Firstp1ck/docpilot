@@ -730,6 +730,58 @@ td {
 .scan-report p {
   margin: 0 0 10px;
 }
+.scan-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.scan-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.scan-badge-complete {
+  background: #e6f5ec;
+  border: 1px solid #b8dfc8;
+  color: #1c6b42;
+}
+.scan-badge-partial {
+  background: #fef4e2;
+  border: 1px solid #ebd09b;
+  color: #8a560b;
+}
+.scan-file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scan-file-complete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #1c7c4a;
+  flex-shrink: 0;
+}
+.scan-file-partial {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef4e2;
+  border: 1px solid #ebd09b;
+  color: #8a560b;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
 .scan-report ul {
   list-style: none;
   padding: 0;
@@ -737,6 +789,7 @@ td {
 }
 .scan-report li {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
   font-size: 12px;
@@ -2766,6 +2819,20 @@ body {
   background: #161f24;
   border-color: var(--line);
   color: var(--ink);
+}
+:root[data-theme="dark"] .scan-badge-complete {
+  background: #173428;
+  border-color: #295c45;
+  color: #6fd3a0;
+}
+:root[data-theme="dark"] .scan-badge-partial,
+:root[data-theme="dark"] .scan-file-partial {
+  background: #332712;
+  border-color: #6b4f1d;
+  color: #f3c46b;
+}
+:root[data-theme="dark"] .scan-file-complete {
+  color: #5fd196;
 }
 :root[data-theme="dark"] .instruction-quote {
   border-left-color: #4db3a3;

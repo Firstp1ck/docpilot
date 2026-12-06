@@ -905,15 +905,17 @@ impl AppState {
                     request.action != Action::Autocomplete && request.action != Action::Probe
                 })
                 .map(|r| {
-                    let mut b = Broker::new(&r.revision);
                     total_chunks = r.chunk_count();
                     if request.action == Action::SkillDraft {
-                        sources = b.seed(r, 6, 8000);
+                        let mut b = Broker::for_skill_draft(&r.revision);
+                        sources = b.seed_all_for_skill(r);
                         allow_followup = sources.len() < total_chunks;
+                        b
                     } else {
+                        let b = Broker::new(&r.revision);
                         allow_followup = total_chunks > 0;
+                        b
                     }
-                    b
                 })
         };
         if request.action == Action::SkillDraft {
@@ -925,10 +927,9 @@ impl AppState {
             } else {
                 let files: std::collections::BTreeSet<_> =
                     sources.iter().map(|c| c.file.as_str()).collect();
-                emit(
-                    "references",
+                let coverage = if sources.len() >= total_chunks {
                     format!(
-                        "Loaded {} representative {} from {} reference {} ({} total indexed).",
+                        "Loaded all {} indexed {} from {} reference {}.",
                         sources.len(),
                         if sources.len() == 1 {
                             "excerpt"
@@ -937,9 +938,18 @@ impl AppState {
                         },
                         files.len(),
                         if files.len() == 1 { "file" } else { "files" },
-                        total_chunks
-                    ),
-                );
+                    )
+                } else {
+                    let pct = ((sources.len() * 100) / total_chunks.max(1)).min(99);
+                    format!(
+                        "Loaded {} of {} indexed excerpts ({pct}%) from {} reference {}.",
+                        sources.len(),
+                        total_chunks,
+                        files.len(),
+                        if files.len() == 1 { "file" } else { "files" },
+                    )
+                };
+                emit("references", coverage);
             }
         }
         let initial_evidence = json!({
