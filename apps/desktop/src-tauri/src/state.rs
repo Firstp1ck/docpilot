@@ -1,4 +1,5 @@
 use crate::{
+    agent_session::{self, Transcript},
     documents::Documents,
     error::{Error, Result},
     prompt::{self, Action},
@@ -71,6 +72,17 @@ pub struct AppState {
     qualifications: Mutex<BTreeMap<Provider, Qualification>>,
     jobs: Mutex<BTreeMap<String, Job>>,
     generation: AtomicU64,
+    session_gates: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    session_usage: Mutex<BTreeMap<String, crate::providers::context::Usage>>,
+    default_windows: Mutex<BTreeMap<Provider, usize>>,
+}
+struct CompactionOptions<'a> {
+    budget: usize,
+    evidence: &'a Value,
+    generation: u64,
+    token: &'a CancellationToken,
+    progress: &'a Option<ProgressSink>,
+    force: bool,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -144,6 +156,8 @@ pub struct AiResponse {
     pub output: Value,
     pub sources: Vec<crate::references::Chunk>,
     pub warnings: Vec<String>,
+    pub usage: Option<crate::providers::context::Usage>,
+    pub session: Option<crate::providers::context::ContextStatus>,
 }
 impl AppState {
     pub fn new(root: PathBuf) -> Result<Self> {
@@ -166,6 +180,99 @@ impl AppState {
             qualifications: Mutex::new(BTreeMap::new()),
             jobs: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
+            session_gates: Mutex::new(BTreeMap::new()),
+            session_usage: Mutex::new(BTreeMap::new()),
+            default_windows: Mutex::new(BTreeMap::new()),
+        })
+    }
+    fn effective_window(
+        &self,
+        doc_id: &str,
+        provider: Provider,
+        model: Option<&str>,
+    ) -> Result<Option<usize>> {
+        let (model, fallback) = crate::providers::context::resolve(provider, model);
+        Ok(lock(&self.session_usage)?
+            .get(&Self::usage_key(doc_id, provider, &model))
+            .and_then(|u| u.context_window)
+            .or(fallback)
+            .or(if model == "Provider default" {
+                lock(&self.default_windows)?.get(&provider).copied()
+            } else {
+                None
+            }))
+    }
+    fn session_path(&self, doc_id: &str) -> Result<PathBuf> {
+        let documents = lock(&self.documents)?;
+        let session = documents.get(doc_id)?;
+        Ok(session
+            .working_copy_path
+            .with_file_name("agent-session.json"))
+    }
+    fn session_gate(&self, doc_id: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        self.session_path(doc_id)?;
+        Ok(lock(&self.session_gates)?
+            .entry(doc_id.into())
+            .or_default()
+            .clone())
+    }
+    fn usage_key(doc_id: &str, provider: Provider, model: &str) -> String {
+        format!("{doc_id}:{}:{model}", provider.name())
+    }
+    pub async fn record_decision(
+        &self,
+        doc_id: &str,
+        decision: agent_session::Decision,
+    ) -> Result<()> {
+        let _guard = self.session_gate(doc_id)?.lock_owned().await;
+        let path = self.session_path(doc_id)?;
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        transcript.decide(decision)?;
+        transcript.save(&path)?;
+        lock(&self.cache)?.invalidate();
+        Ok(())
+    }
+    pub fn context_status(
+        &self,
+        doc_id: &str,
+        provider: Provider,
+        model: Option<&str>,
+        mut context: Value,
+    ) -> Result<crate::providers::context::ContextStatus> {
+        let path = self.session_path(doc_id)?;
+        let transcript = Transcript::load(&path, doc_id)?;
+        if !context.is_object() {
+            return Err(Error::new("context", "Document context must be an object"));
+        }
+        context["agentSession"] = transcript.context();
+        let (model, window) = crate::providers::context::resolve(provider, model);
+        let last_usage = lock(&self.session_usage)?
+            .get(&Self::usage_key(doc_id, provider, &model))
+            .cloned();
+        let skill = lock(&self.skills)?.active()?;
+        let used_tokens = if skill.is_some() {
+            agent_session::tokens(&prompt::build(
+                Action::Chat,
+                skill.as_ref(),
+                "context-status",
+                context,
+                "",
+                json!({}),
+                false,
+            )?)?
+        } else {
+            agent_session::tokens(&context)?
+        };
+        Ok(crate::providers::context::ContextStatus {
+            used_tokens,
+            context_window: self
+                .effective_window(doc_id, provider, Some(&model))?
+                .or(window),
+            estimated: true,
+            model,
+            entries: transcript.entries.len(),
+            compactions: transcript.checkpoints.len(),
+            last_usage,
         })
     }
     fn read_reference_root(root: &std::path::Path) -> Result<Option<PathBuf>> {
@@ -406,6 +513,7 @@ impl AppState {
         scratch: Option<ApprovedSkill>,
         on_progress: Option<ProgressSink>,
     ) -> Result<AiResponse> {
+        request.model = request.model.filter(|model| !model.trim().is_empty());
         if request.action == Action::Probe {
             request.doc_id = None;
             request.snapshot = "connection-probe".into();
@@ -471,14 +579,35 @@ impl AppState {
             generation,
             token: token.clone(),
         };
-        let seconds = if request.action == Action::Autocomplete {
+        let _session_guard = if let Some(doc_id) = &request.doc_id {
+            let gate = self.session_gate(doc_id)?;
+            Some(tokio::select! {
+                guard = gate.lock_owned() => guard,
+                _ = token.cancelled() => return Err(Error::new("cancelled", "Document request cancelled while waiting for its session")),
+            })
+        } else {
+            None
+        };
+        if request.doc_id.is_some() {
+            if !request.context.is_object() {
+                return Err(Error::new("context", "Document context must be an object"));
+            }
+            request.context["agentSession"] = Transcript::load(
+                &self.session_path(request.doc_id.as_deref().unwrap())?,
+                request.doc_id.as_deref().unwrap(),
+            )?
+            .context();
+        }
+        let seconds = if request.doc_id.is_some() {
+            300
+        } else if request.action == Action::Autocomplete {
             if request.manual { 15 } else { 4 }
         } else if request.action == Action::Probe {
             20
         } else {
-            180
+            300
         };
-        let result = tokio::time::timeout(
+        let mut result = tokio::time::timeout(
             Duration::from_secs(seconds),
             self.request_inner(
                 &request,
@@ -490,7 +619,8 @@ impl AppState {
         )
         .await
         .map_err(|_| Error::new("timeout", "Overall AI request deadline exceeded"))?;
-        let valid = lock(&self.jobs)?
+        let jobs = lock(&self.jobs)?;
+        let valid = jobs
             .get(&request.request_id)
             .is_some_and(|j| j.generation == generation && !j.token.is_cancelled());
         if !valid || token.is_cancelled() {
@@ -499,6 +629,56 @@ impl AppState {
                 "Request generation changed; late response discarded",
             ));
         }
+        if request.action == Action::Probe
+            && let Ok(response) = &result
+            && let Some(window) = response.usage.as_ref().and_then(|u| u.context_window)
+        {
+            lock(&self.default_windows)?.insert(request.provider, window);
+        }
+        if let (Some(doc_id), Ok(response)) = (&request.doc_id, &mut result) {
+            let path = self.session_path(doc_id)?;
+            let mut transcript = Transcript::load(&path, doc_id)?;
+            transcript.append_turn(agent_session::Entry::Turn {
+                id: request.request_id.clone(),
+                provider: request.provider,
+                model: request.model.clone(),
+                action: request.action,
+                instruction: request.intent.clone(),
+                revision: request.context["fullDocument"]["revision"]
+                    .as_str()
+                    .map(str::to_owned),
+                response: response.output.clone(),
+                sources: json!(response.sources.iter().map(|source| json!({"id":source.id,"file":source.file,"section":source.section})).collect::<Vec<_>>()),
+            })?;
+            transcript.save(&path)?;
+            if let Some(usage) = &response.usage {
+                let mut usage = usage.clone();
+                usage.context_window = usage.context_window.or(self.effective_window(
+                    doc_id,
+                    request.provider,
+                    request.model.as_deref(),
+                )?);
+                lock(&self.session_usage)?.insert(
+                    Self::usage_key(
+                        doc_id,
+                        request.provider,
+                        &crate::providers::context::resolve(
+                            request.provider,
+                            request.model.as_deref(),
+                        )
+                        .0,
+                    ),
+                    usage,
+                );
+            }
+            response.session = Some(self.context_status(
+                doc_id,
+                request.provider,
+                request.model.as_deref(),
+                request.context.clone(),
+            )?);
+        }
+        drop(jobs);
         if let Some(status) = lock(&self.statuses)?.get_mut(&request.provider) {
             use crate::providers::{AuthState, HealthState};
             status.last_checked = crate::providers::timestamp();
@@ -526,6 +706,97 @@ impl AppState {
         }
         result
     }
+    async fn compact_session(
+        &self,
+        request: &mut AiRequest,
+        approved: Option<&ApprovedSkill>,
+        adapter: &mut Adapter,
+        options: CompactionOptions<'_>,
+    ) -> Result<()> {
+        let Some(doc_id) = request.doc_id.clone() else {
+            return Ok(());
+        };
+        let doc_id = doc_id.as_str();
+        let emit = |stage: &str, detail: String| {
+            if let Some(cb) = options.progress {
+                cb(AiProgress {
+                    stage: stage.into(),
+                    detail,
+                });
+            }
+        };
+        let path = self.session_path(doc_id)?;
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        // Leave room for CLI-owned instructions as well as the response reserve.
+        let budget = options.budget;
+        let mut changed = false;
+        let mut target_cut = 0;
+        loop {
+            request.context["agentSession"] = transcript.context();
+            let envelope = prompt::build(
+                request.action,
+                approved,
+                &request.snapshot,
+                request.context.clone(),
+                &request.intent,
+                options.evidence.clone(),
+                false,
+            )?;
+            let used = agent_session::tokens(&envelope)?;
+            if used <= budget && transcript.start() >= target_cut && (!options.force || changed) {
+                break;
+            }
+            if transcript.start() >= target_cut {
+                target_cut = transcript
+                    .cut_with_retention(agent_session::KEEP_RECENT_TOKENS.min(budget / 2))?;
+            }
+            let cut = target_cut;
+            if cut <= transcript.start() {
+                return Err(Error::new(
+                    "context_limit",
+                    "The full document, writing skill and recent conversation exceed this model's context window. Choose a model with a larger context window or shorten the document; nothing was truncated.",
+                ));
+            }
+            emit("compacting", "Compacting document conversation…".into());
+            let end = transcript.batch_end(cut, budget)?;
+            let envelope = transcript.summary_envelope(end)?;
+            adapter.set_schema(&envelope["outputSchema"])?;
+            let output = adapter
+                .execute(
+                    &envelope,
+                    &runner::neutral_root(&self.root),
+                    Duration::from_secs(90),
+                    options.token.clone(),
+                )
+                .await?;
+            prompt::validate_output("answer", &output)?;
+            if output["snapshot"] != "compaction" || output["sources"] != json!([]) {
+                return Err(Error::new(
+                    "compaction",
+                    "Compaction returned an invalid checkpoint; conversation was preserved",
+                ));
+            }
+            transcript.checkpoint(end, output["text"].as_str().unwrap_or("").into(), used)?;
+            changed = true;
+        }
+        if changed {
+            let jobs = lock(&self.jobs)?;
+            if options.token.is_cancelled()
+                || !jobs
+                    .get(&request.request_id)
+                    .is_some_and(|j| j.generation == options.generation)
+            {
+                return Err(Error::new(
+                    "cancelled",
+                    "Compaction cancelled; conversation was preserved",
+                ));
+            }
+            transcript.save(&path)?;
+            drop(jobs);
+            emit("compacted", "Document conversation compacted.".into());
+        }
+        Ok(())
+    }
     async fn request_inner(
         &self,
         request: &AiRequest,
@@ -534,6 +805,8 @@ impl AppState {
         token: CancellationToken,
         on_progress: Option<ProgressSink>,
     ) -> Result<AiResponse> {
+        let mut owned_request = request.clone();
+        let request = &mut owned_request;
         let emit = |stage: &str, detail: String| {
             if let Some(cb) = &on_progress {
                 cb(AiProgress {
@@ -559,7 +832,7 @@ impl AppState {
                 "Approved skill changed before the request started; request fresh context",
             ));
         }
-        let cache_key = if request.action == Action::Autocomplete {
+        let mut cache_key = if request.action == Action::Autocomplete {
             Some(CacheKey {
                 provider: request.provider,
                 model: request.model.clone().unwrap_or_default(),
@@ -628,16 +901,6 @@ impl AppState {
             "remainingRounds": if allow_followup { 2 } else { 0 },
             "excerpts": sources,
         });
-        let make_response = |output, sources| AiResponse {
-            request_id: request.request_id.clone(),
-            generation,
-            doc_id: request.doc_id.clone(),
-            snapshot: request.snapshot.clone(),
-            skill_hash: approved.map(|s| s.skill_hash.clone()),
-            output,
-            sources,
-            warnings: vec![],
-        };
         let initial = prompt::build(
             request.action,
             approved,
@@ -695,6 +958,20 @@ impl AppState {
                 "This CLI version and restriction policy have not been qualified. Run Test connection before sending company data.",
             ));
         }
+        // The response closure must not borrow the mutable session context below.
+        let request_identity = request.clone();
+        let make_response = |output, sources| AiResponse {
+            request_id: request_identity.request_id.clone(),
+            generation,
+            doc_id: request_identity.doc_id.clone(),
+            snapshot: request_identity.snapshot.clone(),
+            skill_hash: approved.map(|s| s.skill_hash.clone()),
+            output,
+            sources,
+            warnings: vec![],
+            usage: None,
+            session: None,
+        };
         if let Some(key) = &cache_key
             && let Some(suffix) = lock(&self.cache)?.get(key)
         {
@@ -703,7 +980,38 @@ impl AppState {
                 vec![],
             ));
         }
-        adapter.configure_inference(request.model.as_deref(), request.thinking_effort)?;
+        let (resolved_model, _) =
+            crate::providers::context::resolve(request.provider, request.model.as_deref());
+        adapter.configure_inference(
+            request.model.as_ref().map(|_| resolved_model.as_str()),
+            request.thinking_effort,
+        )?;
+        let mut effective_window = request
+            .doc_id
+            .as_ref()
+            .map(|doc_id| self.effective_window(doc_id, request.provider, request.model.as_deref()))
+            .transpose()?
+            .flatten();
+        adapter.configure_context(effective_window);
+        if let Some(window) = effective_window {
+            self.compact_session(
+                request,
+                approved,
+                &mut adapter,
+                CompactionOptions {
+                    budget: window * 95 / 100 - agent_session::RESERVE_TOKENS,
+                    evidence: &initial["untrustedData"]["evidence"],
+                    generation,
+                    token: &token,
+                    progress: &on_progress,
+                    force: false,
+                },
+            )
+            .await?;
+            if let Some(key) = &mut cache_key {
+                key.context_hash = hash(&serde_json::to_vec(&request.context)?);
+            }
+        }
         let per_turn = match request.action {
             Action::Autocomplete => {
                 if request.manual {
@@ -715,8 +1023,19 @@ impl AppState {
             Action::Probe => 20,
             _ => 90,
         };
+        let work_seconds = if request.doc_id.is_some() {
+            300
+        } else if request.action == Action::Autocomplete {
+            per_turn
+        } else if request.action == Action::Probe {
+            20
+        } else {
+            180
+        };
         let work = async {
-            for round in 0..=2 {
+            let mut round = 0;
+            let mut overflow_retried = false;
+            while round <= 2 {
                 let can_search = allow_followup && round < 2;
                 let evidence = json!({
                     "brokerEnabled": can_search,
@@ -730,9 +1049,32 @@ impl AppState {
                     &request.snapshot,
                     request.context.clone(),
                     &request.intent,
-                    evidence,
+                    evidence.clone(),
                     request.action == Action::SkillDraft && approved.is_none(),
                 )?;
+                if let Some(window) = effective_window
+                    && agent_session::tokens(&envelope)?
+                        > window * 95 / 100 - agent_session::RESERVE_TOKENS
+                {
+                    self.compact_session(
+                        request,
+                        approved,
+                        &mut adapter,
+                        CompactionOptions {
+                            budget: window * 95 / 100 - agent_session::RESERVE_TOKENS,
+                            evidence: &evidence,
+                            generation,
+                            token: &token,
+                            progress: &on_progress,
+                            force: false,
+                        },
+                    )
+                    .await?;
+                    if let Some(key) = &mut cache_key {
+                        key.context_hash = hash(&serde_json::to_vec(&request.context)?);
+                    }
+                    continue;
+                }
                 adapter.set_schema(&envelope["outputSchema"])?;
                 emit(
                     "generating",
@@ -756,14 +1098,58 @@ impl AppState {
                         )
                     },
                 );
-                let output = adapter
-                    .execute(
+                let execution = adapter
+                    .execute_with_usage(
                         &envelope,
                         &runner::neutral_root(&self.root),
                         Duration::from_secs(per_turn),
                         token.clone(),
                     )
-                    .await?;
+                    .await;
+                let (output, usage) = match execution {
+                    Err(error)
+                        if error.code == "context_overflow"
+                            && request.doc_id.is_some()
+                            && !overflow_retried =>
+                    {
+                        overflow_retried = true;
+                        let budget = effective_window
+                            .map(|w| w * 95 / 100 - agent_session::RESERVE_TOKENS)
+                            .unwrap_or(
+                                (agent_session::tokens(&envelope)? / 2).clamp(32_768, 200_000),
+                            );
+                        self.compact_session(
+                            request,
+                            approved,
+                            &mut adapter,
+                            CompactionOptions {
+                                budget,
+                                evidence: &evidence,
+                                generation,
+                                token: &token,
+                                progress: &on_progress,
+                                force: true,
+                            },
+                        )
+                        .await?;
+                        if let Some(key) = &mut cache_key {
+                            key.context_hash = hash(&serde_json::to_vec(&request.context)?);
+                        }
+                        continue;
+                    }
+                    other => other?,
+                };
+                if let (Some(doc_id), Some(usage)) = (&request.doc_id, &usage) {
+                    // A research response can be the first report of the effective window.
+                    effective_window = usage.context_window.or(effective_window);
+                    adapter.configure_context(effective_window);
+                    let mut usage = usage.clone();
+                    usage.context_window = effective_window;
+                    lock(&self.session_usage)?.insert(
+                        Self::usage_key(doc_id, request.provider, &resolved_model),
+                        usage,
+                    );
+                }
                 if matches!(output["kind"].as_str(), Some("search" | "read")) {
                     let kind = output["kind"].as_str().unwrap_or("");
                     let query_preview = output["query"].as_str().map(str::to_string);
@@ -808,6 +1194,7 @@ impl AppState {
                             ),
                         );
                     }
+                    round += 1;
                     continue;
                 }
                 if request.action == Action::SkillDraft {
@@ -879,6 +1266,7 @@ impl AppState {
                 }
                 let mut response = make_response(output, sources);
                 response.warnings = warnings;
+                response.usage = usage;
                 return Ok(response);
             }
             Err(Error::new(
@@ -886,21 +1274,12 @@ impl AppState {
                 "Provider exhausted two follow-up rounds without a final response",
             ))
         };
-        tokio::time::timeout(
-            Duration::from_secs(if request.action == Action::Autocomplete {
-                per_turn
-            } else if request.action == Action::Probe {
-                20
-            } else {
-                180
-            }),
-            work,
-        )
-        .await
-        .map_err(|_| {
-            token.cancel();
-            Error::new("timeout", "Overall AI request deadline exceeded")
-        })?
+        tokio::time::timeout(Duration::from_secs(work_seconds), work)
+            .await
+            .map_err(|_| {
+                token.cancel();
+                Error::new("timeout", "Overall AI request deadline exceeded")
+            })?
     }
 }
 fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {

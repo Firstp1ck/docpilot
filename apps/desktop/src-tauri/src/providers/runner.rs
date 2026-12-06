@@ -22,6 +22,13 @@ pub struct RunOutput {
 }
 pub fn classify(stderr: &str) -> &'static str {
     let s = stderr.to_ascii_lowercase();
+    if s.contains("context_length_exceeded")
+        || s.contains("maximum context length")
+        || s.contains("prompt is too long")
+        || s.contains("input is too long")
+    {
+        return "context_overflow";
+    }
     if s.contains("execution policy")
         || s.contains("applocker")
         || s.contains("wdac")
@@ -180,6 +187,22 @@ pub async fn run(
     deadline: Duration,
     cancel: CancellationToken,
 ) -> Result<RunOutput> {
+    run_with_context(executable, args, stdin, jobs, deadline, cancel, None).await
+}
+
+pub enum ContextWindow {
+    Claude(usize),
+    Antigravity(usize),
+}
+pub async fn run_with_context(
+    executable: &Path,
+    args: &[String],
+    stdin: Vec<u8>,
+    jobs: &Path,
+    deadline: Duration,
+    cancel: CancellationToken,
+    context: Option<ContextWindow>,
+) -> Result<RunOutput> {
     private_dir(jobs)?;
     let job = tempfile::Builder::new().prefix("job-").tempdir_in(jobs)?;
     let mut resolved = executable.to_path_buf();
@@ -232,6 +255,15 @@ pub async fn run(
         cmd.env("LANG", "C.UTF-8")
             .env("LC_ALL", "C.UTF-8")
             .env("NO_COLOR", "1");
+        match &context {
+            Some(ContextWindow::Claude(window)) => {
+                cmd.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", window.to_string());
+            }
+            Some(ContextWindow::Antigravity(window)) => {
+                cmd.env("AGY_CLI_AUTO_COMPACT_OVERRIDE", window.to_string());
+            }
+            None => {}
+        }
     });
     #[cfg(unix)]
     command.wrap(ProcessGroup::leader());

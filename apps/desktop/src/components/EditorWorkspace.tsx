@@ -22,6 +22,7 @@ import {
   type Provider,
   type Session,
   type SkillState,
+  type SessionDecision,
 } from "../api";
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
 import { uniqueDraftSessions } from "../editor/drafts";
@@ -55,6 +56,7 @@ import {
   IconUndo,
 } from "./icons";
 import { RecoveryBanner } from "./RecoveryBanner";
+import { DocumentSessionFooter } from "./DocumentSessionFooter";
 import {
   CopyButton,
   Feedback,
@@ -63,6 +65,7 @@ import {
   type ReferenceState,
 } from "./shared";
 interface Review {
+  requestId: string;
   snapshot: EditorSnapshot;
   proposal: EditProposal;
   sources: Chunk[];
@@ -106,6 +109,48 @@ export function EditorWorkspace({
   const { t, trackAiChanges, inference } = usePreferences();
   const aiProfile = inference[provider].ai;
   const continuationProfile = inference[provider].continuation;
+  const [sessionRefresh, setSessionRefresh] = useState(0);
+  const [compacting, setCompacting] = useState(false);
+  const [memoryError, setMemoryError] = useState("");
+  const [contextModel, setContextModel] = useState(aiProfile.model);
+  const pendingDecisions = useRef<{ docId: string; decision: SessionDecision }[]>([]);
+  const decisionFlush = useRef<Promise<void> | undefined>(undefined);
+  const activeContextRequest = useRef("");
+  const continuationTurns = useRef(new Map<string, string>());
+  const undoTurn = useRef<{ requestId: string; targets: string[] } | undefined>(undefined);
+  async function flushDecisions() {
+    if (decisionFlush.current) return decisionFlush.current;
+    const flush = (async () => {
+      while (pendingDecisions.current.length) {
+        await api.call("record_session_decision", pendingDecisions.current[0]);
+        pendingDecisions.current.shift();
+      }
+      setMemoryError("");
+      setSessionRefresh((v) => v + 1);
+    })();
+    decisionFlush.current = flush;
+    try { await flush; }
+    catch (e) { setMemoryError(message(e)); throw e; }
+    finally { decisionFlush.current = undefined; }
+  }
+  function rememberDecision(docId: string, requestId: string, outcome: SessionDecision["outcome"], targets: string[] = []) {
+    completion.current?.clearCache();
+    pendingDecisions.current.push({ docId, decision: { eventId: crypto.randomUUID(), requestId, outcome, targets } });
+    void flushDecisions().catch(() => {});
+  }
+  function continuationKey(value: Suggestion) {
+    return JSON.stringify([value.context.revision,value.context.blockId,value.context.offset,value.suffix]);
+  }
+  function dismissContinuation() {
+    if (suggestion && opened) {
+      const turn = continuationTurns.current.get(continuationKey(suggestion));
+      if (turn) rememberDecision(opened.session.id,turn,"rejected");
+    }
+    completion.current?.invalidate();
+  }
+  function requestProgress(id: string, stage: string) {
+    if (activeContextRequest.current === id) setCompacting(stage === "compacting");
+  }
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -192,6 +237,12 @@ export function EditorWorkspace({
   const skillHash = skill.active?.skillHash ?? "";
   const identity = useRef({ provider, skillHash, docId: opened?.session.id });
   identity.current = { provider, skillHash, docId: opened?.session.id };
+  useEffect(() => {
+    activeContextRequest.current = "";
+    setCompacting(false);
+    setContextModel(aiProfile.model);
+    setSessionRefresh((v) => v + 1);
+  }, [opened?.session.id, provider, aiProfile.model, skillHash]);
   const consent = !references.root || references.consentedProvider === provider;
   const consentRef = useRef(consent && connectionReady);
   consentRef.current = consent && connectionReady;
@@ -357,7 +408,8 @@ export function EditorWorkspace({
       instance,
       sessionId,
       skillHash,
-      async (context, signal, manual) => {
+      async (context, signal, manual, onCompaction) => {
+        await flushDecisions();
         if (
           !consentRef.current ||
           popupOpen.current ||
@@ -390,13 +442,19 @@ export function EditorWorkspace({
         if (signal.aborted) throw new Error("Completion cancelled");
         signal.addEventListener("abort", cancel, { once: true });
         try {
-          const response = await api.call("request_completion", { request });
+          activeContextRequest.current = request.requestId;
+          setContextModel(continuationProfile.model);
+          const response = await api.call("request_completion", { request, onProgress: (event) => { requestProgress(request.requestId,event.stage); onCompaction(event.stage === "compacting"); } });
           if (signal.aborted || epoch !== switchEpoch.current)
             throw new Error("Completion cancelled");
           assertResponse(response, request, skillHash);
           validate("completion", response.output);
+          const suffix = (response.output as Completion).suffix;
+          continuationTurns.current.set(JSON.stringify([context.revision,context.blockId,context.offset,suffix]),request.requestId);
+          setSessionRefresh((v) => v + 1);
           return (response.output as Completion).suffix;
         } finally {
+          if (activeContextRequest.current === request.requestId) { setCompacting(false); activeContextRequest.current = ""; }
           signal.removeEventListener("abort", cancel);
         }
       },
@@ -418,6 +476,11 @@ export function EditorWorkspace({
         );
         if (undoRevisionRef.current === baselineRevision)
           recordUndoRevision(restoredRevision);
+      },
+      (accepted) => {
+        const turn = continuationTurns.current.get(continuationKey(accepted));
+        if (turn) rememberDecision(sessionId,turn,"accepted");
+        setSessionRefresh((v) => v + 1);
       },
     );
   }
@@ -556,6 +619,7 @@ export function EditorWorkspace({
     setError("");
     const epoch = switchEpoch.current;
     await task.run(async (id, valid) => {
+      await flushDecisions();
       await AutocompleteController.settledFor(editor.current?.getInstance());
       const fullSnapshot = await core.current!.snapshot();
       const fullDocument = await captureDocumentContext(core.current!.doc);
@@ -600,7 +664,13 @@ export function EditorWorkspace({
           coverage: { covered: snapshot.covered, total: snapshot.total },
         },
       };
-      const response = await api.call("request_proposal", { request });
+      activeContextRequest.current = id;
+      setContextModel(aiProfile.model);
+      const response = await api.call("request_proposal", { request, onProgress: (event) => requestProgress(id,event.stage) }).finally(() => {
+        completion.current?.clearCache();
+        if (activeContextRequest.current === id) { setCompacting(false); activeContextRequest.current = ""; }
+        setSessionRefresh((v) => v + 1);
+      });
       if (!valid() || epoch !== switchEpoch.current) return;
       assertResponse(response, request, skillHash);
       if (
@@ -630,7 +700,7 @@ export function EditorWorkspace({
         });
         setActiveCard(0);
         setAllChanges(false);
-        setReview({ snapshot, proposal, sources: response.sources });
+        setReview({ requestId: request.requestId, snapshot, proposal, sources: response.sources });
       } else {
         validate("answer", response.output);
         const output = response.output as Answer;
@@ -670,6 +740,8 @@ export function EditorWorkspace({
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
+      if (opened) rememberDecision(opened.session.id,review.requestId,"accepted",selected.map((op) => op.target));
+      undoTurn.current = { requestId: review.requestId, targets: selected.map((op) => op.target) };
       recordUndoRevision(
         (await core.current.doc.blocks.list({ limit: 1 })).revision,
       );
@@ -743,6 +815,7 @@ export function EditorWorkspace({
           "The document changed after the DocPilot edit. Use the editor history to undo manually.",
         );
       await core.current.undo();
+      if (opened && undoTurn.current) rememberDecision(opened.session.id,undoTurn.current.requestId,"undone",undoTurn.current.targets);
       modifiedRef.current = true;
       unsavedRef.current = true;
       setModified(true);
@@ -970,7 +1043,7 @@ export function EditorWorkspace({
   }
   function cancelContinuation() {
     overlayEpoch.current++;
-    completion.current?.invalidate();
+    dismissContinuation();
     manualRequest.current = undefined;
     setCompletionPending(false);
   }
@@ -1410,6 +1483,7 @@ export function EditorWorkspace({
   );
   function reject(all = false) {
     if (!review || !selectedCard) return;
+    if (opened) rememberDecision(opened.session.id,review.requestId,"rejected",review.proposal.ops.filter((op) => all || op.target === selectedCard.target).map((op) => op.target));
     const ops = all
       ? []
       : review.proposal.ops.filter((op) => op.target !== selectedCard.target);
@@ -1899,6 +1973,7 @@ export function EditorWorkspace({
             }}
             onEditorUpdate={() => {
               if (readyRef.current) {
+                setSessionRefresh((v) => v + 1);
                 modifiedRef.current = true;
                 unsavedRef.current = true;
                 setModified(true);
@@ -1924,6 +1999,7 @@ export function EditorWorkspace({
           />
         </section>
       )}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} />}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
         <div
           className="inline-ai-actions"
@@ -2548,7 +2624,7 @@ export function EditorWorkspace({
               aria-label={t("editor.dismissSuggestion")}
               title={`${t("editor.dismissSuggestion")} (Esc)`}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => completion.current?.invalidate()}
+              onClick={dismissContinuation}
             >
               <IconClose size={16} />
             </button>

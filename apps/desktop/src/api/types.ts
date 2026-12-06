@@ -129,6 +129,27 @@ export interface AiResponse {
   output: unknown;
   sources: Chunk[];
   warnings: string[];
+  session?: ContextStatus | null;
+}
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  contextWindow: number | null;
+}
+export interface ContextStatus {
+  usedTokens: number;
+  contextWindow: number | null;
+  estimated: boolean;
+  model: string;
+  entries: number;
+  compactions: number;
+  lastUsage: TokenUsage | null;
+}
+export interface SessionDecision {
+  eventId: string;
+  requestId: string;
+  outcome: "accepted" | "rejected" | "undone";
+  targets: string[];
 }
 export interface Commands {
   get_default_provider: [undefined, Provider];
@@ -158,8 +179,10 @@ export interface Commands {
     Session | null,
   ];
   list_sessions: [undefined, Session[]];
-  request_completion: [{ request: AiRequest }, AiResponse];
-  request_proposal: [{ request: AiRequest }, AiResponse];
+  request_completion: [{ request: AiRequest; onProgress?: (event: AiProgress) => void }, AiResponse];
+  request_proposal: [{ request: AiRequest; onProgress?: (event: AiProgress) => void }, AiResponse];
+  get_context_status: [{ docId: string; provider: Provider; model?: string | null; context: Record<string, unknown> }, ContextStatus];
+  record_session_decision: [{ docId: string; decision: SessionDecision }, void];
   cancel_request: [{ requestId: string }, void];
   get_diagnostics: [undefined, unknown];
 }

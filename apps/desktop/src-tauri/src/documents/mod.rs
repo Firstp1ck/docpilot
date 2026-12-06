@@ -156,12 +156,39 @@ impl Documents {
         let path = fs::canonicalize(path)?;
         let bytes = read_bounded(&path)?;
         let package = validate_docx_package(&bytes, None)?;
+        let digest = hash(&bytes);
+        let previous = self
+            .sessions
+            .values()
+            .filter(|s| s.original_path == path && s.original_hash == digest)
+            .max_by_key(|s| {
+                fs::metadata(&s.working_copy_path)
+                    .and_then(|m| m.modified())
+                    .ok()
+            });
+        if let Some(session) = previous
+            && let Ok(opened) = self.resume(&session.id)
+        {
+            return Ok(opened);
+        }
+        // Recovery from an untouched original must preserve the damaged draft.
+        let history = previous.and_then(|s| {
+            crate::agent_session::Transcript::load(
+                &s.working_copy_path.with_file_name("agent-session.json"),
+                &s.id,
+            )
+            .ok()
+        });
         let id = Uuid::new_v4().to_string();
         let dir = self.root.join(&id);
         private_dir(&dir)?;
         let working_copy_path = dir.join("working.docx");
         atomic_write(&working_copy_path, &bytes)?;
-        let digest = hash(&bytes);
+        if let Some(history) = history {
+            history
+                .recovered_for(&id)
+                .save(&dir.join("agent-session.json"))?;
+        }
         let session = Session {
             id: id.clone(),
             original_path: path,

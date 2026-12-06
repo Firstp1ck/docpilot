@@ -1050,6 +1050,7 @@ test("human typing elsewhere clears displayed cards and cancels pending previews
 test("reopening the same saved document shows one resumable draft after reload", async ({ page }) => {
   await activate(page);
   await open(page);
+  const firstId = await page.evaluate(() => JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!).documents[0].session.id);
   await page.getByRole("button", { name: /^File/ }).click();
   await page.getByRole("button", { name: "Open .docx", exact: true }).click();
   await expect(page.getByRole("button", { name: /^File.*Drafts \(1\)/ })).toBeVisible();
@@ -1061,9 +1062,8 @@ test("reopening the same saved document shows one resumable draft after reload",
     const { api } = await import(path);
     return api.call("list_sessions");
   });
-  expect(sessions).toHaveLength(2);
-  expect(sessions[0].originalPath).toBe(sessions[1].originalPath);
-  expect(sessions[0].checkpointHash).toBe(sessions[1].checkpointHash);
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0].id).toBe(firstId);
   await page.reload();
   await expect(saved.getByRole("button", { name: "Resume Draft" })).toHaveCount(1);
   await shot(page, "saved-drafts-deduplicated");
@@ -2721,3 +2721,59 @@ for (const fixture of ["merged-table", "header-footer", "ai-notes"]) {
     await shot(page, `complete-context-${fixture}`);
   });
 }
+
+test("document session footer persists decisions and shows compaction at bottom right", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const footer = page.getByRole("contentinfo", { name: "Document session" });
+  await expect(footer).toContainText(/Context ~[\d,]+ \/ 1,000,000 tokens/);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    let held = false, failDecision = true;
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_proposal" && !held) {
+        held = true;
+        const progress = (args[0] as { onProgress?: (e: unknown) => void }).onProgress;
+        progress?.({ stage: "compacting", detail: "Compacting…" });
+        await new Promise<void>((resolve) => Object.assign(window, { releaseSessionCompaction: resolve }));
+        progress?.({ stage: "compacted", detail: "Compacted." });
+      }
+      if (command === "record_session_decision" && failDecision) { failDecision = false; throw new Error("Fixture: disk temporarily unavailable"); }
+      return call(command, ...args);
+    };
+  });
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Use British spelling and keep the units.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).last().click();
+  await expect(footer).toContainText("Compacting conversation…");
+  const bounds = await footer.boundingBox();
+  expect(bounds!.y + bounds!.height).toBe(900);
+  await shot(page, "document-session-compacting");
+  await page.evaluate(() => (window as unknown as { releaseSessionCompaction: () => void }).releaseSessionCompaction());
+  await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+  await expect(footer).not.toContainText("Compacting conversation…");
+  await page.getByRole("button", { name: /^Reject all/ }).click();
+  await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toBeVisible();
+  await footer.getByRole("button", { name: "Retry saving decisions" }).click();
+  await expect(footer).toContainText("2 records");
+  await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toHaveCount(0);
+  const before = await page.evaluate(() => JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!));
+  const docId = before.documents[0].session.id;
+  expect(before.conversations[docId].entries[1].decision.outcome).toBe("rejected");
+  await page.reload();
+  await open(page);
+  await expect(footer).toContainText("2 records");
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!));
+  expect(after.documents).toHaveLength(1);
+  expect(after.documents[0].session.id).toBe(docId);
+  await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).toContainText("Check the value");
+  await shot(page, "document-session-footer-light");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.setViewportSize({ width: 650, height: 800 });
+  await expect(footer).toContainText("2 records");
+  const horizontalOverflow = await footer.evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(horizontalOverflow).toBe(false);
+  await shot(page, "document-session-footer-dark-narrow");
+});

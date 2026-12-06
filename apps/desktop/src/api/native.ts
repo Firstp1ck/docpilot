@@ -13,6 +13,12 @@ export const nativeBridge: Bridge = {
     command: K,
     ...args: Commands[K][0] extends undefined ? [] : [Commands[K][0]]
   ) {
+    if (command === "request_completion" || command === "request_proposal") {
+      const { request, onProgress } = args[0] as Commands["request_proposal"][0];
+      const progress = new Channel<AiProgress>();
+      progress.onmessage = onProgress ?? (() => {});
+      return invoke<Commands[K][1]>(command, { request, progress });
+    }
     return invoke<Commands[K][1]>(
       command,
       args[0] as Record<string, unknown> | undefined,

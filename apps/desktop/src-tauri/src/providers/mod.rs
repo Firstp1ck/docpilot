@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod context;
 pub mod install;
 pub mod runner;
 use crate::{
@@ -316,6 +317,9 @@ pub struct Adapter {
     codex_wire_schema: Option<Value>,
     unwrap_response: bool,
     supports_effort: bool,
+    supports_autocompact: bool,
+    context_args: usize,
+    context_window: Option<usize>,
 }
 pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
     fn infer_type(value: &Value) -> &'static str {
@@ -618,6 +622,9 @@ impl Adapter {
             codex_wire_schema: (provider == Provider::Codex).then_some(wire_schema),
             unwrap_response,
             supports_effort: help.contains("--effort"),
+            supports_autocompact: help.contains("--autocompact"),
+            context_args: 0,
+            context_window: None,
         })
     }
     pub fn configure_inference(
@@ -659,6 +666,30 @@ impl Adapter {
         Ok(())
     }
 
+    pub fn configure_context(&mut self, window: Option<usize>) {
+        self.context_window = window;
+        self.args.truncate(self.args.len() - self.context_args);
+        let before = self.args.len();
+        if self.provider == Provider::Claude
+            && self.supports_autocompact
+            && let Some(window) = window
+        {
+            self.args
+                .extend(["--autocompact".into(), window.to_string()]);
+        }
+        if self.provider == Provider::Codex
+            && let Some(window) = window
+        {
+            self.args.extend([
+                "-c".into(),
+                format!("model_context_window={window}"),
+                "-c".into(),
+                format!("model_auto_compact_token_limit={window}"),
+            ]);
+        }
+        self.context_args = self.args.len() - before;
+    }
+
     pub async fn execute(
         &self,
         envelope: &Value,
@@ -666,6 +697,18 @@ impl Adapter {
         deadline: Duration,
         cancel: CancellationToken,
     ) -> Result<Value> {
+        self.execute_with_usage(envelope, jobs, deadline, cancel)
+            .await
+            .map(|(value, _)| value)
+    }
+
+    pub async fn execute_with_usage(
+        &self,
+        envelope: &Value,
+        jobs: &Path,
+        deadline: Duration,
+        cancel: CancellationToken,
+    ) -> Result<(Value, Option<context::Usage>)> {
         let _keep_controls_alive = &self.controls;
         let wire_envelope = if self.unwrap_response
             && let Some(wire_schema) = &self.codex_wire_schema
@@ -684,7 +727,35 @@ impl Adapter {
             _ => text.into_bytes(),
         };
         stdin.push(b'\n');
-        let out = runner::run(&self.executable, &self.args, stdin, jobs, deadline, cancel).await?;
+        let context = self.context_window.and_then(|window| match self.provider {
+            Provider::Claude => Some(runner::ContextWindow::Claude(window)),
+            Provider::Agy => Some(runner::ContextWindow::Antigravity(window)),
+            Provider::Codex => None,
+        });
+        let out = runner::run_with_context(
+            &self.executable,
+            &self.args,
+            stdin,
+            jobs,
+            deadline,
+            cancel,
+            context,
+        )
+        .await?;
+        if context::overflow(&out.stdout)
+            || out.stderr.ends_with("classification: context_overflow")
+        {
+            return Err(Error::new(
+                "context_overflow",
+                "Provider context limit exceeded; select a larger context window if compaction cannot fit the request",
+            ));
+        }
+        if context::truncated(&out.stdout) {
+            return Err(Error::new(
+                "provider_output",
+                "Provider stopped at its output token limit; incomplete output was discarded",
+            ));
+        }
         if !out.success {
             if self.provider == Provider::Claude
                 && let Ok(data) = serde_json::from_str::<Value>(&out.stdout)
@@ -762,15 +833,16 @@ impl Adapter {
             return Err(Error::new(code, out.stderr));
         }
         let value = decode(self.provider, &out.stdout)?;
+        let usage = context::usage(self.provider, &out.stdout);
         if self.unwrap_response
             && let Some(obj) = value.as_object()
             && obj.len() == 1
             && let Some(inner) = obj.get("response")
             && inner.is_object()
         {
-            return Ok(inner.clone());
+            return Ok((inner.clone(), usage));
         }
-        Ok(value)
+        Ok((value, usage))
     }
 }
 pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {

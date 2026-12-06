@@ -239,3 +239,21 @@ it("clearing the reference root removes diagnostics and blocks further scans", a
   expect(await bridge.call("get_diagnostics")).toMatchObject({ referenceRoot: null });
   await expect(bridge.call("scan_references")).rejects.toMatchObject({ code: "references" });
 });
+
+it("document conversation and idempotent decisions survive demo restart and source reopen", async () => {
+  const { bridge, restart } = setup();
+  await bridge.call("save_and_activate_skill", { content: starterSkill(), approved: true });
+  const opened = (await bridge.call("open_document"))!;
+  const request = { ...newRequest("claude","chat","Keep British spelling"), docId: opened.session.id };
+  await bridge.call("request_proposal", { request });
+  const decision = { eventId: "decision-1", requestId: request.requestId, outcome: "rejected" as const, targets: [] };
+  await bridge.call("record_session_decision", { docId: opened.session.id, decision });
+  await bridge.call("record_session_decision", { docId: opened.session.id, decision });
+  const restored = restart();
+  expect((await restored.call("open_document"))?.session.id).toBe(opened.session.id);
+  const status = await restored.call("get_context_status", { docId: opened.session.id, provider: "codex", context: { fullDocument: "Current text" } });
+  expect(status.entries).toBe(2);
+  expect(status.usedTokens).toBeGreaterThan(0);
+  await expect(restored.call("record_session_decision", { docId: opened.session.id, decision: { ...decision, eventId: "foreign", requestId: "unknown" } })).rejects.toMatchObject({ code: "agent_session" });
+  await expect(restored.call("record_session_decision", { docId: opened.session.id, decision: { ...decision, outcome: "accepted" } })).rejects.toMatchObject({ code: "agent_session" });
+});

@@ -26,6 +26,9 @@
       "nsis"
     ],
     "publisher": "DocPilot",
+    "resources": {
+      "../../../third-party/pi/LICENSE": "licenses/pi-LICENSE.txt"
+    },
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"

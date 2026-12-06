@@ -884,6 +884,31 @@ body {
   background: #e3e7e9;
   position: relative;
 }
+.document-footer {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 6px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border, #d5dde0);
+  background: var(--surface, #fff);
+  color: var(--muted, #52616a);
+  font-size: 11px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  z-index: 3;
+}
+.session-context { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.session-compacting { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+.session-spinner { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: session-spin 1s linear infinite; }
+.session-context meter { width: 58px; height: 6px; accent-color: var(--accent); }
+.session-retry { padding: 0; background: transparent; border: 0; color: var(--danger, #ac3030); font-size: inherit; text-decoration: underline; }
+:root[data-theme="dark"] .document-footer { background: #172426; border-color: #304245; color: #bac7cb; }
+@keyframes session-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .session-spinner { animation: none; } }
+@media (max-width: 650px) { .session-history { display: none; } .document-footer { justify-content: flex-end; } .session-context { gap: 6px; } }
 .document-bar {
   height: 48px;
   min-height: 48px;

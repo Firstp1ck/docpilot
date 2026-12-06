@@ -15,9 +15,14 @@ it("passes exact native command names, camelCase fields and a Channel for instal
     docId: "session",
   };
   await nativeBridge.call("request_proposal", { request });
-  expect(invoke).toHaveBeenLastCalledWith("request_proposal", { request });
+  expect(invoke).toHaveBeenLastCalledWith("request_proposal", { request, progress: expect.objectContaining({ onmessage: expect.any(Function) }) });
   await nativeBridge.call("request_completion", { request });
-  expect(invoke).toHaveBeenLastCalledWith("request_completion", { request });
+  expect(invoke).toHaveBeenLastCalledWith("request_completion", { request, progress: expect.objectContaining({ onmessage: expect.any(Function) }) });
+  const onProgress = vi.fn();
+  await nativeBridge.call("request_proposal", { request, onProgress });
+  const channel = (invoke.mock.calls.at(-1) as unknown as [string, { progress: { onmessage: (event: unknown) => void } }])[1].progress;
+  channel.onmessage({ stage: "compacting", detail: "Compacting…" });
+  expect(onProgress).toHaveBeenCalledWith({ stage: "compacting", detail: "Compacting…" });
   await nativeBridge.call("save_working_copy_bytes", {
     sessionId: "session",
     bytes: [1, 2],

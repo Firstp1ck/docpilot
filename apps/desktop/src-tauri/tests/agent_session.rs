@@ -1,0 +1,386 @@
+use docpilot_lib::{
+    agent_session::{Decision, Entry, Outcome, Transcript},
+    documents::Documents,
+    prompt::Action,
+    providers::Provider,
+    skill::ApprovedSkill,
+    state::{AiRequest, AppState, ProgressSink},
+};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+fn turn(id: usize, text: &str) -> Entry {
+    Entry::Turn {
+        id: format!("turn-{id}"),
+        provider: Provider::Codex,
+        model: Some("fixture-model".into()),
+        action: Action::Chat,
+        instruction: format!("Preference {id}: {text}"),
+        revision: Some("before".into()),
+        response: json!({"text":"x".repeat(4000)}),
+        sources: json!([]),
+    }
+}
+fn seed(path: &Path, id: &str, text: &str) -> Transcript {
+    let mut s = Transcript::load(path, id).unwrap();
+    for i in 0..80 {
+        s.append_turn(turn(i, if i == 0 { text } else { "keep units" }))
+            .unwrap();
+    }
+    s.save(path).unwrap();
+    s
+}
+#[test]
+fn transcript_checkpoints_preserve_raw_entries_and_reject_invalid_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.json");
+    let mut s = seed(&path, "document-a", "Use British spelling");
+    let original = serde_json::to_value(&s.entries).unwrap();
+    let decision = Decision {
+        event_id: "accept".into(),
+        request_id: "turn-79".into(),
+        outcome: Outcome::Accepted,
+        targets: vec!["paragraph".into()],
+    };
+    s.decide(decision.clone()).unwrap();
+    s.decide(decision).unwrap();
+    assert_eq!(s.entries.len(), 81);
+    let cut = s.cut().unwrap();
+    assert!(cut > 0 && cut < 80);
+    let recent_tokens = docpilot_lib::agent_session::tokens(&json!(s.entries[cut..])).unwrap();
+    assert!(recent_tokens >= 20_000);
+    s.checkpoint(cut, "Keep British spelling and units".into(), 90_000)
+        .unwrap();
+    s.save(&path).unwrap();
+    let restored = Transcript::load(&path, "document-a").unwrap();
+    assert_eq!(
+        restored.context()["summary"],
+        "Keep British spelling and units"
+    );
+    assert_eq!(
+        serde_json::to_value(&restored.entries[..80]).unwrap(),
+        original
+    );
+    assert!(Transcript::load(&path, "document-b").is_err());
+    assert!(
+        s.decide(Decision {
+            event_id: "bad".into(),
+            request_id: "foreign-turn".into(),
+            outcome: Outcome::Rejected,
+            targets: vec![]
+        })
+        .is_err()
+    );
+    let mut corrupt: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    corrupt["checkpoints"][0]["coveredEntries"] = json!(99999);
+    std::fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+    assert!(Transcript::load(&path, "document-a").is_err());
+}
+#[test]
+fn reopening_an_unchanged_source_resumes_its_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source.docx");
+    std::fs::copy(root().join("tests/fixtures/docx/memo.docx"), &source).unwrap();
+    let mut docs = Documents::load(tmp.path().join("sessions")).unwrap();
+    let first = docs.open(&source).unwrap();
+    let reopened = docs.open(&source).unwrap();
+    assert_eq!(first.session.id, reopened.session.id);
+    assert_eq!(docs.list().len(), 1);
+    let history_path = first
+        .session
+        .working_copy_path
+        .with_file_name("agent-session.json");
+    let history = seed(
+        &history_path,
+        &first.session.id,
+        "Preserve decisions during recovery",
+    );
+    std::fs::write(&first.session.working_copy_path, b"damaged draft").unwrap();
+    let recovered = docs.open(&source).unwrap();
+    assert_ne!(recovered.session.id, first.session.id);
+    assert_eq!(
+        std::fs::read(&first.session.working_copy_path).unwrap(),
+        b"damaged draft"
+    );
+    let recovered_history = Transcript::load(
+        &recovered
+            .session
+            .working_copy_path
+            .with_file_name("agent-session.json"),
+        &recovered.session.id,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(recovered_history.entries).unwrap(),
+        serde_json::to_value(history.entries).unwrap()
+    );
+    std::fs::copy(
+        root().join("tests/fixtures/docx/human-review.docx"),
+        &source,
+    )
+    .unwrap();
+    assert_ne!(docs.open(&source).unwrap().session.id, first.session.id);
+}
+fn skill() -> ApprovedSkill {
+    ApprovedSkill {content: "---\nname: writing-formatting\nschema_version: 1\ndescription: Session test\nlanguage: en\naudience: writers\n---\n## Voice and terminology\nUse British spelling.\n## Structure and headings\nClear headings.\n## Formatting, lists and tables\nKeep units.\n## Generalized examples\nReview the record.\n".into(),skill_hash:String::new(),metadata:Default::default(),warnings:vec![]}
+}
+fn request(doc: &str, id: &str) -> AiRequest {
+    AiRequest {
+        request_id: id.into(),
+        provider: Provider::Codex,
+        model: Some("fixture-model".into()),
+        thinking_effort: None,
+        action: Action::Chat,
+        doc_id: Some(doc.into()),
+        snapshot: "current".into(),
+        context: json!({"fixtureCase":"session","fullDocument":{"revision":"unsaved-now","stories":[{"kind":"body","content":"CURRENT FULL DOCUMENT: unsaved value 42 µL"}]}}),
+        intent: "Use the earlier decisions".into(),
+        manual: true,
+        block_id: None,
+        offset: None,
+    }
+}
+// Environment changes are confined to this test executable, with a single environment-using test.
+#[tokio::test]
+async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_cancelled_turns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old_path = std::env::var_os("PATH");
+    let old_home = std::env::var_os("CODEX_HOME");
+    let mut paths = vec![root().join("tests/fixtures/fake-clis")];
+    paths.extend(std::env::split_paths(&old_path.clone().unwrap_or_default()));
+    unsafe {
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        std::env::set_var("CODEX_HOME", tmp.path());
+    }
+    struct Restore(Option<std::ffi::OsString>, Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                if let Some(p) = &self.0 {
+                    std::env::set_var("PATH", p);
+                }
+                if let Some(h) = &self.1 {
+                    std::env::set_var("CODEX_HOME", h);
+                } else {
+                    std::env::remove_var("CODEX_HOME");
+                }
+            }
+        }
+    }
+    let _restore = Restore(old_path, old_home);
+    std::fs::write(tmp.path().join("models_cache.json"),r#"{"models":[{"slug":"fixture-model","context_window":32768,"max_context_window":65536}]}"#).unwrap();
+    let data = tmp.path().join("data");
+    let state = Arc::new(AppState::new(data.clone()).unwrap());
+    state
+        .skills
+        .lock()
+        .unwrap()
+        .activate(&skill().content, &[])
+        .unwrap();
+    let opened = state
+        .documents
+        .lock()
+        .unwrap()
+        .open(&root().join("tests/fixtures/docx/memo.docx"))
+        .unwrap();
+    let doc = opened.session.id;
+    assert_eq!(
+        state
+            .probe_provider(Provider::Codex, "probe".into())
+            .await
+            .unwrap()
+            .health_state,
+        docpilot_lib::providers::HealthState::Ready
+    );
+    let first = state.request(request(&doc, "first"), None).await.unwrap();
+    assert_eq!(first.session.unwrap().entries, 1);
+    state
+        .record_decision(
+            &doc,
+            Decision {
+                event_id: "rejected".into(),
+                request_id: "first".into(),
+                outcome: Outcome::Rejected,
+                targets: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let next = state.request(request(&doc, "second"), None).await.unwrap();
+    let seen: Value = serde_json::from_str(next.output["text"].as_str().unwrap()).unwrap();
+    assert_eq!(seen["ids"], json!(["first", "rejected"]));
+    assert_eq!(seen["decisions"][0]["outcome"], "rejected");
+    assert!(
+        seen["args"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("model_context_window=65536"))
+    );
+    let path = opened
+        .session
+        .working_copy_path
+        .with_file_name("agent-session.json");
+    let before = Transcript::load(&path, &doc).unwrap();
+    seed(&path, &doc, "British spelling decision");
+    let stages = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured = stages.clone();
+    let sink: ProgressSink = Arc::new(move |e| captured.lock().unwrap().push(e.stage));
+    let result = state
+        .request_with_progress(request(&doc, "after-compaction"), None, Some(sink))
+        .await
+        .unwrap();
+    let seen: Value = serde_json::from_str(result.output["text"].as_str().unwrap()).unwrap();
+    assert!(
+        seen["summary"]
+            .as_str()
+            .unwrap()
+            .contains("British spelling decision")
+    );
+    assert_eq!(
+        seen["document"]["stories"][0]["content"],
+        "CURRENT FULL DOCUMENT: unsaved value 42 µL"
+    );
+    assert!(stages.lock().unwrap().contains(&"compacting".into()));
+    let saved = Transcript::load(&path, &doc).unwrap();
+    assert_eq!(saved.entries.len(), before.entries.len() + 81);
+    assert!(
+        saved.checkpoints.len() >= 2,
+        "smaller-model replay must summarize in bounded batches"
+    );
+    let persisted = serde_json::to_value(&saved.entries).unwrap();
+    drop(state);
+    let state = Arc::new(AppState::new(data).unwrap());
+    assert_eq!(
+        serde_json::to_value(&Transcript::load(&path, &doc).unwrap().entries).unwrap(),
+        persisted
+    );
+    state
+        .probe_provider(Provider::Codex, "probe-restart".into())
+        .await
+        .unwrap();
+    // Seed a fresh transcript for each failure; failed summaries must not replace it.
+    std::fs::remove_file(&path).unwrap();
+    seed(&path, &doc, "FAIL_COMPACTION");
+    let raw = std::fs::read(&path).unwrap();
+    assert!(state.request(request(&doc, "failure"), None).await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
+    std::fs::remove_file(&path).unwrap();
+    seed(&path, &doc, "safe");
+    let raw = std::fs::read(&path).unwrap();
+    let canceller = state.clone();
+    let sink: ProgressSink = Arc::new(move |e| {
+        if e.stage == "compacting" {
+            canceller.cancel("cancelled").unwrap();
+        }
+    });
+    assert_eq!(
+        state
+            .request_with_progress(request(&doc, "cancelled"), None, Some(sink))
+            .await
+            .unwrap_err()
+            .code,
+        "cancelled"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), raw);
+    // A default model stays unpinned. Unknown windows compact once on explicit overflow.
+    std::fs::remove_file(&path).unwrap();
+    seed(&path, &doc, "Preserve spelling on overflow");
+    let mut overflow = request(&doc, "overflow-recovery");
+    overflow.model = None;
+    overflow.context["fixtureCase"] = json!("overflowOnce");
+    let response = state.request(overflow, None).await.unwrap();
+    let seen: Value = serde_json::from_str(response.output["text"].as_str().unwrap()).unwrap();
+    assert!(!seen["args"].as_array().unwrap().contains(&json!("--model")));
+    assert!(
+        seen["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Preserve spelling on overflow")
+    );
+    assert_eq!(response.session.unwrap().context_window, None);
+    std::fs::remove_file(&path).unwrap();
+    seed(&path, &doc, "Keep decisions");
+    let mut overflow = request(&doc, "overflow-repeated");
+    overflow.model = None;
+    overflow.context["fixtureCase"] = json!("alwaysOverflow");
+    let attempts = Arc::new(Mutex::new(0));
+    let count = attempts.clone();
+    let sink: ProgressSink = Arc::new(move |e| {
+        if e.stage == "generating" {
+            *count.lock().unwrap() += 1;
+        }
+    });
+    assert_eq!(
+        state
+            .request_with_progress(overflow, None, Some(sink))
+            .await
+            .unwrap_err()
+            .code,
+        "context_overflow"
+    );
+    assert_eq!(*attempts.lock().unwrap(), 2);
+    assert_eq!(Transcript::load(&path, &doc).unwrap().entries.len(), 80);
+    let other = state
+        .documents
+        .lock()
+        .unwrap()
+        .open(&root().join("tests/fixtures/docx/human-review.docx"))
+        .unwrap();
+    let reference_root = tmp.path().join("refs");
+    std::fs::create_dir(&reference_root).unwrap();
+    std::fs::write(
+        reference_root.join("approval.md"),
+        "Release approval requires review.",
+    )
+    .unwrap();
+    state.set_reference_root(Some(&reference_root)).unwrap();
+    state
+        .references
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .scan()
+        .unwrap();
+    let mut observed = request(&other.session.id, "observed-window");
+    observed.context["fixtureCase"] = json!("brokerObserved");
+    observed.context["fullDocument"]["stories"][0]["content"] = json!("x".repeat(64_000));
+    let attempts = Arc::new(Mutex::new(0));
+    let count = attempts.clone();
+    let sink: ProgressSink = Arc::new(move |e| {
+        if e.stage == "generating" {
+            *count.lock().unwrap() += 1;
+        }
+    });
+    assert_eq!(
+        state
+            .request_with_progress(observed, None, Some(sink))
+            .await
+            .unwrap_err()
+            .code,
+        "context_limit"
+    );
+    assert_eq!(
+        *attempts.lock().unwrap(),
+        1,
+        "a smaller window from research must govern the next round"
+    );
+    let status = state
+        .context_status(
+            &other.session.id,
+            Provider::Codex,
+            Some("fixture-model"),
+            json!({}),
+        )
+        .unwrap();
+    assert_eq!(status.context_window, Some(32768));
+    assert_eq!(
+        status.entries, 0,
+        "a failed response must not create a conversation turn in another document"
+    );
+}

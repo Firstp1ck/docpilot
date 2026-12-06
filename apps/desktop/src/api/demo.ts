@@ -5,6 +5,9 @@ import { sha256, starterSkill, validateDemoSkill } from "./skill";
 import type {
   AiRequest,
   AiResponse,
+  AiProgress,
+  ContextStatus,
+  SessionDecision,
   ApprovedSkill,
   Bridge,
   Chunk,
@@ -20,6 +23,7 @@ import type {
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
+  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
   skill: SkillState;
@@ -124,6 +128,20 @@ export function createDemoBridge(
     { generation: number; slot: string; cancelled: boolean }
   >();
   const persist = () => storage.setItem(key, JSON.stringify(data));
+  const conversation = (docId: string) => {
+    document(docId);
+    data.conversations ??= {};
+    return data.conversations[docId] ??= { entries: [] };
+  };
+  const contextStatus = (docId: string, provider: Provider, model: string | null | undefined, context: Record<string, unknown>): ContextStatus => {
+    const session = conversation(docId);
+    return {
+      usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries }).length / 4),
+      contextWindow: !model || /^(opus|sonnet|haiku|fable|gpt-6|gemini-4)/.test(model) ? provider === "claude" ? 1000000 : provider === "codex" ? 872000 : 512000 : null,
+      estimated: true, model: model || ({ claude: "sonnet", codex: "gpt-6.2-sol", agy: "gemini-4-neon" }[provider]),
+      entries: session.entries.length, compactions: 0, lastUsage: null,
+    };
+  };
   const invalidate = () => {
     for (const job of jobs.values()) job.cancelled = true;
     generation++;
@@ -151,7 +169,7 @@ export function createDemoBridge(
     failure("session", "The document session is unavailable. Open it again.");
   const wait = (ms = 180) =>
     new Promise<void>((resolve) => setTimeout(resolve, ms));
-  async function ai(request: AiRequest, draft?: string): Promise<AiResponse> {
+  async function ai(request: AiRequest, draft?: string, onProgress?: (event: AiProgress) => void): Promise<AiResponse> {
     if (request.docId) document(request.docId);
     const approved = draft
       ? await validateDemoSkill(draft, scanned ? samples : [])
@@ -171,6 +189,7 @@ export function createDemoBridge(
       `${request.docId ?? "setup"}:${request.action === "autocomplete" ? "completion" : "proposal"}`,
     );
     try {
+      onProgress?.({ stage: "generating", detail: "Generating a browser demonstration response…" });
       await wait();
       if (
         job.cancelled ||
@@ -280,6 +299,12 @@ export function createDemoBridge(
               : "answer",
         output,
       );
+      if (request.docId) {
+        const session = conversation(request.docId);
+        if (session.entries.some((e) => e.id === request.requestId)) failure("agent_session", "Request ID already belongs to another turn");
+        session.entries.push({ id: request.requestId, instruction: request.intent, response: output });
+        persist();
+      }
       return {
         requestId: request.requestId,
         generation: job.generation,
@@ -289,6 +314,7 @@ export function createDemoBridge(
         output,
         sources: evidence,
         warnings: [],
+        session: request.docId ? contextStatus(request.docId,request.provider,request.model,request.context) : null,
       };
     } finally {
       jobs.delete(request.requestId);
@@ -414,6 +440,8 @@ export function createDemoBridge(
           : "human-review";
       const bytes = await loadFixture(fixture);
       const hash = await sha256(new Uint8Array(bytes));
+      const previous = data.documents.find((d) => d.session.originalPath === `/demo/${fixture}.docx` && d.session.originalHash === hash);
+      if (previous) return structuredClone(previous);
       const id = crypto.randomUUID();
       const session: Session = {
         id,
@@ -475,12 +503,24 @@ export function createDemoBridge(
       return structuredClone(d.session);
     },
     list_sessions: () => structuredClone(data.documents.map((d) => d.session)),
-    request_completion: ({ request }) =>
-      ai({ ...request, action: "autocomplete" }),
-    request_proposal: ({ request }) => {
+    request_completion: ({ request, onProgress }) =>
+      ai({ ...request, action: "autocomplete" }, undefined, onProgress),
+    request_proposal: ({ request, onProgress }) => {
       if (!["edit", "formatting", "research", "chat"].includes(request.action))
         failure("action", "Use the dedicated command for this action");
-      return ai(request);
+      return ai(request, undefined, onProgress);
+    },
+    get_context_status: ({ docId, provider, model, context }) => contextStatus(docId,provider,model,context),
+    record_session_decision: ({ docId, decision }) => {
+      const session = conversation(docId);
+      const existing = session.entries.find((e) => e.id === decision.eventId);
+      if (existing) {
+        if (JSON.stringify(existing.decision) !== JSON.stringify(decision)) failure("agent_session", "Event ID already belongs to another decision");
+        return;
+      }
+      if (!session.entries.some((e) => e.id === decision.requestId && !e.decision)) failure("agent_session", "Decision does not belong to a completed turn in this document");
+      session.entries.push({ id: decision.eventId, decision });
+      persist();
     },
     cancel_request: ({ requestId }) => {
       const job = jobs.get(requestId);

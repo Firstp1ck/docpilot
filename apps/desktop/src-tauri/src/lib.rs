@@ -1,3 +1,4 @@
+pub mod agent_session;
 pub mod documents;
 pub mod error;
 pub mod prompt;
@@ -289,12 +290,19 @@ fn resume_document(
 async fn request_completion(
     state: State<'_, AppState>,
     mut request: AiRequest,
+    progress: Channel<state::AiProgress>,
 ) -> Result<AiResponse> {
     request.action = prompt::Action::Autocomplete;
-    state.request(request, None).await
+    state
+        .request_with_progress(request, None, progress_sink(progress))
+        .await
 }
 #[tauri::command]
-async fn request_proposal(state: State<'_, AppState>, request: AiRequest) -> Result<AiResponse> {
+async fn request_proposal(
+    state: State<'_, AppState>,
+    request: AiRequest,
+    progress: Channel<state::AiProgress>,
+) -> Result<AiResponse> {
     if !matches!(
         request.action,
         prompt::Action::Chat
@@ -307,7 +315,32 @@ async fn request_proposal(state: State<'_, AppState>, request: AiRequest) -> Res
             "Use the dedicated command for this action",
         ));
     }
-    state.request(request, None).await
+    state
+        .request_with_progress(request, None, progress_sink(progress))
+        .await
+}
+fn progress_sink(channel: Channel<state::AiProgress>) -> Option<state::ProgressSink> {
+    Some(std::sync::Arc::new(move |event| {
+        let _ = channel.send(event);
+    }))
+}
+#[tauri::command]
+fn get_context_status(
+    state: State<'_, AppState>,
+    doc_id: String,
+    provider: Provider,
+    model: Option<String>,
+    context: Value,
+) -> Result<providers::context::ContextStatus> {
+    state.context_status(&doc_id, provider, model.as_deref(), context)
+}
+#[tauri::command]
+async fn record_session_decision(
+    state: State<'_, AppState>,
+    doc_id: String,
+    decision: agent_session::Decision,
+) -> Result<()> {
+    state.record_decision(&doc_id, decision).await
 }
 #[tauri::command]
 fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> {
@@ -353,6 +386,8 @@ pub fn run() {
             resume_document,
             request_completion,
             request_proposal,
+            get_context_status,
+            record_session_decision,
             cancel_request,
             get_diagnostics
         ])

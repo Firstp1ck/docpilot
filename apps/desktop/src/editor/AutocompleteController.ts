@@ -27,6 +27,7 @@ export type CompletionProvider = (
   context: CaretContext,
   signal: AbortSignal,
   manual: boolean,
+  onCompaction: (active: boolean) => void,
 ) => Promise<string>;
 interface PreviewLifecycle {
   pending: Promise<void>;
@@ -60,6 +61,7 @@ export class AutocompleteController {
       baselineRevision: string,
       restoredRevision: string,
     ) => void = () => {},
+    private accepted: (suggestion: Suggestion) => void = () => {},
   ) {
     this.lifecycle = previewLifecycles.get(instance) ?? {
       pending: Promise.resolve(),
@@ -245,20 +247,24 @@ export class AutocompleteController {
     const abort = new AbortController();
     this.abort = abort;
     let expired = false;
-    const deadline = setTimeout(
-      () => {
-        expired = true;
-        abort.abort();
-      },
-      manual ? 15000 : 4000,
-    );
+    let finished = false;
+    const expire = () => {
+      expired = true;
+      abort.abort();
+    };
+    let deadline = setTimeout(expire, manual ? 15000 : 4000);
+    const onCompaction = (active: boolean) => {
+      if (finished || abort.signal.aborted) return;
+      clearTimeout(deadline);
+      deadline = setTimeout(expire, active ? 300000 : manual ? 15000 : 4000);
+    };
     try {
       const hit = this.cache.get(key);
       const suffix =
         hit && Date.now() - hit.time < 30000
           ? hit.suffix
           : await Promise.race([
-              this.provider(context, abort.signal, manual),
+              this.provider(context, abort.signal, manual, onCompaction),
               new Promise<never>((_, reject) =>
                 abort.signal.addEventListener(
                   "abort",
@@ -370,6 +376,7 @@ export class AutocompleteController {
             : String(error),
         );
     } finally {
+      finished = true;
       clearTimeout(deadline);
     }
   }
@@ -397,6 +404,7 @@ export class AutocompleteController {
           });
           if (!receipt.success)
             throw new Error(JSON.stringify(receipt.failure));
+          this.accepted(suggestion);
         } catch (error) {
           this.preview = preview;
           throw error;
@@ -420,4 +428,5 @@ export class AutocompleteController {
     this.invalidate();
     this.cache.clear();
   }
+  clearCache() { this.cache.clear(); }
 }

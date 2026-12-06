@@ -14,6 +14,20 @@ export type Locale = "en" | "de";
 const STORAGE_KEY = "docpilot-ui-prefs-v1";
 
 const en = {
+  "session.footer": "Document session",
+  "session.documentSession": "Document session",
+  "session.entries": "{count} records",
+  "session.historyHelp": "This document keeps its conversation and edit decisions across restarts and provider changes.",
+  "session.estimateHelp": "Current document, writing skill and active conversation, estimated at four characters per token. Request instructions, targets, references and CLI overhead can add tokens.",
+  "session.reported": "Last provider report: {input} input tokens, {output} output tokens.",
+  "session.retry": "Retry saving decisions",
+  "session.compacting": "Compacting conversation…",
+  "session.usage": "Context usage",
+  "session.unavailable": "Context unavailable",
+  "session.context": "Context",
+  "session.unknown": "unknown limit",
+  "session.tokens": "tokens",
+  "session.measuring": "Measuring context…",
   "app.inferenceSettings": "Models & thinking effort",
   "app.inferenceAi": "AI edits & questions",
   "app.inferenceContinuation": "Continuation",
@@ -58,7 +72,7 @@ const en = {
   "app.trackAiChangesDesc":
     "Record accepted AI edits as Word tracked changes by default.",
   "app.autoDisclosure":
-    "Automatic suggestions send the complete current document text, the caret context and your approved writing skill to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
+    "Automatic suggestions send the complete current document text, the caret context, this document’s conversation history and your approved writing skill to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
   "app.createSkillHeading": "Create a writing skill",
   "app.createSkillDesc":
     "Approve writing and formatting guidance to enable AI.",
@@ -166,7 +180,7 @@ const en = {
   "wizard.step.review": "Review & approve",
   "wizard.connectHeading": "Connect an AI tool",
   "wizard.connectBody1":
-    "After approval, automatic suggestions send the complete current document text, the caret context and your writing skill to {provider} when you pause typing. Manual continuation uses the same context. Review the named provider and reference sharing in Settings.",
+    "After approval, automatic suggestions send the complete current document text, the caret context, this document’s conversation history and your writing skill to {provider} when you pause typing. Manual continuation uses the same context. Review the named provider and reference sharing in Settings.",
   "wizard.connectBody2":
     "Use an existing account. Signing in and testing a connection are separate steps.",
   "wizard.connectManualHint":
@@ -373,6 +387,20 @@ const en = {
 export type TranslationKey = keyof typeof en;
 
 const de: Record<TranslationKey, string> = {
+  "session.footer": "Dokumentsitzung",
+  "session.documentSession": "Dokumentsitzung",
+  "session.entries": "{count} Einträge",
+  "session.historyHelp": "Dieses Dokument behält seinen Gesprächsverlauf und Ihre Entscheidungen bei Neustarts und Anbieterwechseln.",
+  "session.estimateHelp": "Aktuelles Dokument, Schreib-Skill und Gespräch, geschätzt mit vier Zeichen pro Token. Anweisungen, Ziele, Referenzen und CLI-Daten können weitere Token belegen.",
+  "session.reported": "Letzte Anbietermeldung: {input} Eingabe-Token, {output} Ausgabe-Token.",
+  "session.retry": "Entscheidungen erneut speichern",
+  "session.compacting": "Gespräch wird komprimiert…",
+  "session.usage": "Kontextbelegung",
+  "session.unavailable": "Kontext nicht verfügbar",
+  "session.context": "Kontext",
+  "session.unknown": "unbekanntes Limit",
+  "session.tokens": "Token",
+  "session.measuring": "Kontext wird berechnet…",
   "app.inferenceSettings": "Modelle & Denkaufwand",
   "app.inferenceAi": "KI-Bearbeitung & Fragen",
   "app.inferenceContinuation": "Fortsetzung",
@@ -417,7 +445,7 @@ const de: Record<TranslationKey, string> = {
   "app.trackAiChangesDesc":
     "Übernommene KI-Änderungen standardmäßig als Word-Änderungsnachverfolgung aufzeichnen.",
   "app.autoDisclosure":
-    "Automatische Vorschläge senden bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition und Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
+    "Automatische Vorschläge senden bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition, den Gesprächsverlauf dieses Dokuments und Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
   "app.createSkillHeading": "Schreib-Skill erstellen",
   "app.createSkillDesc":
     "Genehmigen Sie Schreib- und Formatierungsregeln, um KI zu aktivieren.",
@@ -527,7 +555,7 @@ const de: Record<TranslationKey, string> = {
   "wizard.step.review": "Prüfen & freigeben",
   "wizard.connectHeading": "KI-Tool verbinden",
   "wizard.connectBody1":
-    "Nach der Freigabe senden automatische Vorschläge bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition und Ihren Schreib-Skill an {provider}. Manuelle Fortsetzungen nutzen denselben Kontext. Prüfen Sie Anbieter und Referenzfreigabe in den Einstellungen.",
+    "Nach der Freigabe senden automatische Vorschläge bei einer Tipp-Pause den vollständigen aktuellen Dokumenttext, den Kontext der Cursorposition, den Gesprächsverlauf dieses Dokuments und Ihren Schreib-Skill an {provider}. Manuelle Fortsetzungen nutzen denselben Kontext. Prüfen Sie Anbieter und Referenzfreigabe in den Einstellungen.",
   "wizard.connectBody2":
     "Verwenden Sie ein bestehendes Konto. Anmeldung und Verbindungstest sind getrennte Schritte.",
   "wizard.connectManualHint":

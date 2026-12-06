@@ -1273,7 +1273,10 @@ fn oversized_pending_destination_does_not_block_other_sessions_on_restart() {
     let dir = temp.path().join("sessions");
     let mut docs = Documents::load(dir.clone()).unwrap();
     let first = docs.open(&source).unwrap();
-    let second = docs.open(&source).unwrap();
+    let other_source = temp.path().join("other-source.docx");
+    fs::copy(&source, &other_source).unwrap();
+    let second = docs.open(&other_source).unwrap();
+    assert_ne!(first.session.id, second.session.id);
     let destination = temp.path().join("pending.docx");
     fs::File::create(&destination)
         .unwrap()
