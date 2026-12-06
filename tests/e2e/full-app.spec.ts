@@ -37,11 +37,11 @@ test.afterEach(async ({ page }) => {
     "No browser error events, including ResizeObserver loops",
   ).toEqual([]);
 });
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, fullPage = true) {
   const started = performance.now();
   await page.screenshot({
     path: `${appEvidence}/${name}.png`,
-    fullPage: true,
+    fullPage,
     animations: "disabled",
   });
   console.log(
@@ -2723,6 +2723,46 @@ for (const fixture of ["merged-table", "header-footer", "ai-notes"]) {
       await page.keyboard.press("Escape");
     }
     await shot(page, `complete-context-${fixture}`);
+  });
+}
+
+for (const size of [{ width: 1440, height: 900 }, { width: 650, height: 800 }]) {
+  test(`document toolbar and settings header stay visible while scrolling at ${size.width}px`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await activate(page);
+    if (size.width === 650) {
+      await settings(page, "AI provider");
+      await page.getByRole("button", { name: "Switch to dark mode" }).click();
+      await back(page);
+    }
+    await open(page);
+    const editor = page.locator(".production-editor");
+    const toolbar = page.getByRole("toolbar", { name: "Toolbar", exact: true });
+    const bar = page.locator(".document-bar");
+    await editor.hover({ position: { x: size.width / 2, y: 300 } });
+    await page.mouse.wheel(0, 1200);
+    await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+    await expect.poll(async () => (await toolbar.boundingBox())?.y).toBe(48);
+    expect((await bar.boundingBox())?.y).toBe(0);
+    const zoom = toolbar.locator(".toolbar-dropdown-trigger").first();
+    await zoom.click();
+    await expect(page.locator(".toolbar-dropdown-menu").filter({ visible: true }).first()).toBeVisible();
+    await zoom.click();
+    await shot(page, `sticky-document-toolbar-${size.width}`, false);
+    const documentScroll = await editor.evaluate((el) => el.scrollTop);
+
+    await settings(page, "AI provider");
+    await page.mouse.move(size.width / 2, 400);
+    await page.mouse.wheel(0, 1600);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    const header = page.locator(".settings-bar");
+    await expect.poll(async () => (await header.boundingBox())?.y).toBe(0);
+    await expect(header.getByRole("button", { name: "Back to document" })).toBeInViewport();
+    await shot(page, `sticky-settings-header-${size.width}`, false);
+    await back(page);
+    await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBe(documentScroll);
+    await expect.poll(async () => (await toolbar.boundingBox())?.y).toBe(48);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
 

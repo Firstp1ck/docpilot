@@ -1209,6 +1209,11 @@ body {
 .production-editor .superdoc {
   min-width: 0;
 }
+.production-editor .superdoc-toolbar-container {
+  position: sticky;
+  top: 0;
+  z-index: 970;
+}
 .production-editor .docpilot-paragraph-highlight {
   background-color: rgba(15, 118, 110, 0.14);
   box-shadow:
@@ -1705,6 +1710,9 @@ body {
   padding: 0;
 }
 .settings-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1100;
   height: 48px;
   min-height: 48px;
   display: flex;
