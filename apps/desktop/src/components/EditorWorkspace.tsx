@@ -39,6 +39,7 @@ import type { SelectionTarget } from "superdoc/ui";
 import { usePreferences } from "../preferences";
 import {
   IconArrowLeft,
+  IconArrowRight,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
@@ -110,6 +111,7 @@ export function EditorWorkspace({
     [saving, setSaving] = useState(false),
     [changing, setChanging] = useState(false);
   const [suggestion, setSuggestion] = useState<Suggestion>(),
+    [completionPending, setCompletionPending] = useState(false),
     [completionNotice, setCompletionNotice] = useState("");
   const [mode, setMode] = useState<"edit" | "formatting" | "research" | "chat">(
       "edit",
@@ -164,6 +166,7 @@ export function EditorWorkspace({
     readyRef = useRef(false),
     switchEpoch = useRef(0),
     savingRef = useRef(false);
+  const manualRequest = useRef<number | undefined>(undefined);
   const skillHash = skill.active?.skillHash ?? "";
   const identity = useRef({ provider, skillHash, docId: opened?.session.id });
   identity.current = { provider, skillHash, docId: opened?.session.id };
@@ -210,6 +213,8 @@ export function EditorWorkspace({
     setSuggestion(undefined);
     setUndoRevision(undefined);
     setCompletionNotice("");
+    setCompletionPending(false);
+    manualRequest.current = undefined;
     setContext(undefined);
     setPassive(false);
     captureEpoch.current++;
@@ -828,47 +833,69 @@ export function EditorWorkspace({
       if (generation === overlayEpoch.current) task.setNotice(message(error));
     }
   }
-  async function manualContinuation() {
+  async function manualContinuation(savedContext?: InlineContext) {
     if (!consent || !connectionReady || !skill.active || locked || task.busy)
       return;
     const instance = editor.current?.getInstance(),
       activeCore = core.current,
-      generation = overlayEpoch.current;
-    if (!instance || !activeCore || !context?.collapsed) {
-      task.setNotice(
-        "Place a caret in ordinary body text to suggest a continuation.",
-      );
+      controller = completion.current;
+    if (manualRequest.current !== undefined) return;
+    if (!instance || !activeCore || !controller) {
+      setCompletionNotice(t("editor.continuationUnavailable"));
       return;
     }
+    const generation = ++overlayEpoch.current;
+    manualRequest.current = generation;
+    setCompletionPending(true);
+    setCompletionNotice("");
+    const selectionGeneration = captureEpoch.current;
     try {
-      if (
-        (await activeCore.doc.blocks.list({ limit: 1 })).revision !==
-        context.revision
-      )
-        throw new Error("Document changed. Choose a fresh caret.");
-      const applied = await instance.ui.selection.applyAndWait(context.target);
-      if (!applied.ok)
-        throw new Error(
-          "The caret could not be restored. Click in the document and try again.",
+      if (savedContext) {
+        if (!savedContext.collapsed)
+          throw new Error(t("editor.continuationNeedsCaret"));
+        if (
+          (await activeCore.doc.blocks.list({ limit: 1 })).revision !==
+          savedContext.revision
+        )
+          throw new Error(t("editor.continuationNeedsCaret"));
+        // Focus first: focusing the editor can restore its previous browser selection.
+        document
+          .querySelector<HTMLElement>(
+            '.production-editor [aria-label="SuperDoc body (v2)"]',
+          )
+          ?.focus({ preventScroll: true });
+        const applied = await instance.ui.selection.applyAndWait(
+          savedContext.target,
         );
-      const revision = (await activeCore.doc.blocks.list({ limit: 1 }))
-        .revision;
-      if (generation !== overlayEpoch.current || activeCore !== core.current)
+        if (!applied.ok)
+          throw new Error(t("editor.continuationNeedsCaret"));
+      }
+      const caret = await controller.capture();
+      if (!caret) throw new Error(t("editor.continuationNeedsCaret"));
+      if (
+        generation !== overlayEpoch.current ||
+        activeCore !== core.current ||
+        selectionGeneration !== captureEpoch.current
+      )
         return;
-      if (revision !== context.revision)
-        throw new Error("Document changed. Choose a fresh caret.");
       setPopup(false);
       popupOpen.current = false;
       setPassive(false);
-      document
-        .querySelector<HTMLElement>(
-          '.production-editor [aria-label="SuperDoc body (v2)"]',
-        )
-        ?.focus({ preventScroll: true });
-      await completion.current?.trigger();
+      await controller.trigger();
     } catch (error) {
-      if (generation === overlayEpoch.current) task.setNotice(message(error));
+      if (generation === overlayEpoch.current) setCompletionNotice(message(error));
+    } finally {
+      if (manualRequest.current === generation) {
+        manualRequest.current = undefined;
+        setCompletionPending(false);
+      }
     }
+  }
+  function cancelContinuation() {
+    overlayEpoch.current++;
+    completion.current?.invalidate();
+    manualRequest.current = undefined;
+    setCompletionPending(false);
   }
   function clearHighlight() {
     window.clearTimeout(pulseTimer.current);
@@ -1101,11 +1128,14 @@ export function EditorWorkspace({
         host?.right ?? window.innerWidth - 12,
         ...commentEdges,
       );
-      if (end && end.top >= 96 && end.bottom < window.innerHeight - 44) {
-        // Put the pill below the final painted line, never on selected text or in the comment margin.
+      if (end && end.bottom >= 96 && end.top < window.innerHeight - 12) {
+        // Keep both actions visible even when the caret is on the last visible line.
         setPillPosition({
-          left: Math.max(12, Math.min(end.left, right - 54)),
-          top: end.bottom + 8,
+          left: Math.max(12, Math.min(end.left, right - 100)),
+          top:
+            end.bottom + 46 <= window.innerHeight
+              ? end.bottom + 8
+              : Math.max(96, end.top - 38),
         });
       } else setPillPosition(undefined);
       const width = Math.min(
@@ -1578,17 +1608,36 @@ export function EditorWorkspace({
       </header>
       <div className="workspace-alerts">
         <Feedback error={error} />
+        {completionPending && (
+          <div role="status" className="workspace-notice">
+            <span>{t("editor.continuationWorking")}</span>
+            <button
+              className="text-button"
+              onClick={cancelContinuation}
+            >
+              {t("editor.cancel")}
+            </button>
+          </div>
+        )}
         {task.notice && (
           <div role="status" className="workspace-notice">
             {task.notice}
           </div>
         )}
-        {!popup && completionNotice && (
+        {completionNotice && (
           <div role="status" className="workspace-notice">
             {completionNotice}
-            <button className="text-button" onClick={() => void showComposer()}>
-              {t("editor.aiOptions")}
-            </button>
+            {completion.current?.manualOnly && (
+              <button
+                className="text-button"
+                onClick={() => {
+                  completion.current?.retryAutomatic();
+                  setCompletionNotice("");
+                }}
+              >
+                {t("editor.retryAutomatic")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1655,7 +1704,13 @@ export function EditorWorkspace({
           aria-label={t("editor.editorAria")}
           className="production-editor"
           inert={locked}
-          onBlurCapture={() => {
+          onBlurCapture={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget)) return;
+            if (
+              (e.relatedTarget as HTMLElement | null)?.closest(
+                ".inline-ai-actions, .production-suggestion",
+              )
+            ) return;
             completion.current?.invalidate();
             setPassive(false);
             captureEpoch.current++;
@@ -1708,7 +1763,7 @@ export function EditorWorkspace({
             setPassive(false);
             captureEpoch.current++;
             if (e.key === "Escape") {
-              completion.current?.invalidate();
+              cancelContinuation();
               if (popup) collapse();
               return;
             }
@@ -1729,12 +1784,7 @@ export function EditorWorkspace({
             if (e.ctrlKey && e.code === "Space") {
               e.preventDefault();
               if (consent && connectionReady && !task.busy && !locked) {
-                completion.current?.invalidate();
-                setPopup(false);
-                popupOpen.current = false;
-                void completion.current
-                  ?.trigger()
-                  .catch((e) => task.setNotice(message(e)));
+                void manualContinuation();
               }
               return;
             }
@@ -1788,15 +1838,51 @@ export function EditorWorkspace({
         </section>
       )}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
-        <button
-          className="inline-ai-pill"
+        <div
+          className="inline-ai-actions"
           style={{ position: "fixed", ...pillPosition }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void showComposer()}
-          aria-label={t("editor.aiForSelectionAria")}
+          role="group"
+          aria-label={t("editor.aiActionsAria")}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setPassive(false);
+          }}
         >
-          <IconSparkles size={12} /> <span>{t("editor.ai")}</span>
-        </button>
+          <button
+            className="inline-ai-pill"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void showComposer()}
+            aria-label={t("editor.aiForSelectionAria")}
+          >
+            <IconSparkles size={12} /> <span>{t("editor.ai")}</span>
+          </button>
+          <button
+            type="button"
+            className="inline-ai-pill icon-button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void manualContinuation(context)}
+            aria-label={t("editor.suggestContinuation")}
+            title={
+              !context?.collapsed
+                ? t("editor.continuationNeedsCaret")
+                : !consent
+                  ? t("editor.warnAllowSharing", { provider: providerNames[provider] })
+                  : !connectionReady
+                    ? t("editor.warnTestConnection", { provider: providerNames[provider] })
+                    : t("editor.suggestContinuation")
+            }
+            disabled={
+              !context?.collapsed ||
+              !consent ||
+              !connectionReady ||
+              !skill.active ||
+              task.busy ||
+              locked ||
+              completionPending
+            }
+          >
+            <IconArrowRight size={14} />
+          </button>
+        </div>
       )}
       {visible && popup && (
         <div
@@ -2020,45 +2106,6 @@ export function EditorWorkspace({
                         </button>
                       </div>
                     )}
-                    <details className="completion-options">
-                      <summary>{t("editor.continuationTitle")}</summary>
-                      <p>
-                        {t("editor.continuationDesc", {
-                          provider: providerNames[provider],
-                        })}{" "}
-                        {references.root
-                          ? t("editor.continuationRefs")
-                          : t("editor.continuationNoRefs")}
-                      </p>
-                      <button
-                        className="secondary small"
-                        disabled={
-                          !context?.collapsed ||
-                          !consent ||
-                          !connectionReady ||
-                          task.busy ||
-                          locked
-                        }
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => void manualContinuation()}
-                      >
-                        {t("editor.suggestContinuation")}
-                      </button>
-                      {completion.current?.manualOnly && (
-                        <button
-                          className="text-button"
-                          onClick={() => {
-                            completion.current?.retryAutomatic();
-                            setCompletionNotice("");
-                          }}
-                        >
-                          {t("editor.retryAutomatic")}
-                        </button>
-                      )}
-                      {completionNotice && (
-                        <p role="status">{completionNotice}</p>
-                      )}
-                    </details>
                   </>
                 )}
                 {(review || answer) && (
@@ -2144,26 +2191,30 @@ export function EditorWorkspace({
                     </div>
                   </div>
                 )}
-                {coverage && (
-                  <p
+                {coverage && (review || scope) && (
+                  <div
                     className={
                       coverage.covered < coverage.total
                         ? "coverage warning"
                         : "coverage"
                     }
                   >
-                    {t("editor.blocksInspected", {
-                      covered: coverage.covered,
-                      total: coverage.total,
-                    })}{" "}
-                    {coverage.covered < coverage.total
-                      ? t("editor.partialReview")
-                      : t("editor.humanProtected")}{" "}
-                    {scopeLabel}
-                    {review
-                      ? ` · ${t("editor.eligibleTargets", { count: review.snapshot.targets.filter((t) => t.allowed.length).length })}`
-                      : ""}
-                  </p>
+                    <p>
+                      {t("editor.blocksInspected", {
+                        covered: coverage.covered,
+                        total: coverage.total,
+                      })}{" "}
+                      {coverage.covered < coverage.total && t("editor.partialReview")}
+                    </p>
+                    <p>{t("editor.humanProtected")}</p>
+                    {review && (
+                      <p>
+                        {scopeLabel} · {t("editor.eligibleTargets", {
+                          count: review.snapshot.targets.filter((t) => t.allowed.length).length,
+                        })}
+                      </p>
+                    )}
+                  </div>
                 )}
                 <Feedback error={task.error} />
                 {task.error && (

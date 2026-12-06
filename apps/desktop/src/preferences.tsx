@@ -302,12 +302,11 @@ const en = {
   "editor.warnAllowSharing":
     "Allow reference sharing with {provider} to use AI with this folder",
   "editor.reviewSharing": "Review sharing",
-  "editor.continuationTitle": "Continuation & automatic suggestions",
-  "editor.continuationDesc":
-    "Suggestions send up to 1,500 preceding and 300 following characters and your approved skill to {provider}.",
-  "editor.continuationRefs": "Matching reference sharing consent is required.",
-  "editor.continuationNoRefs": "No reference folder is selected.",
+  "editor.aiActionsAria": "AI actions for selected text",
   "editor.suggestContinuation": "Suggest continuation · Ctrl+Space",
+  "editor.continuationWorking": "Generating a continuation…",
+  "editor.continuationNeedsCaret": "Place a caret in ordinary body text and try again.",
+  "editor.continuationUnavailable": "Continuation is unavailable. Check the AI connection in Settings.",
   "editor.retryAutomatic": "Retry automatic suggestions",
   "editor.yourInstruction": "Your instruction",
   "editor.editInstruction": "Edit instruction",
@@ -645,13 +644,11 @@ const de: Record<TranslationKey, string> = {
   "editor.warnAllowSharing":
     "Erlauben Sie die Referenzfreigabe für {provider}, um KI mit diesem Ordner zu nutzen",
   "editor.reviewSharing": "Freigabe prüfen",
-  "editor.continuationTitle": "Fortsetzung & automatische Vorschläge",
-  "editor.continuationDesc":
-    "Vorschläge senden bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen sowie Ihren freigegebenen Skill an {provider}.",
-  "editor.continuationRefs":
-    "Eine passende Referenzfreigabe ist erforderlich.",
-  "editor.continuationNoRefs": "Kein Referenzordner ausgewählt.",
+  "editor.aiActionsAria": "KI-Aktionen für ausgewählten Text",
   "editor.suggestContinuation": "Fortsetzung vorschlagen · Strg+Leertaste",
+  "editor.continuationWorking": "Fortsetzung wird erstellt…",
+  "editor.continuationNeedsCaret": "Setzen Sie den Cursor in einen normalen Textabsatz und versuchen Sie es erneut.",
+  "editor.continuationUnavailable": "Fortsetzung nicht verfügbar. Prüfen Sie die KI-Verbindung in den Einstellungen.",
   "editor.retryAutomatic": "Automatische Vorschläge erneut aktivieren",
   "editor.yourInstruction": "Ihre Anweisung",
   "editor.editInstruction": "Anweisung bearbeiten",

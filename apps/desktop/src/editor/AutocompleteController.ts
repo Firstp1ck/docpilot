@@ -40,16 +40,25 @@ export class AutocompleteController {
   }
   async trigger(manual=true) {
     this.invalidate(); if(this.composing||this.inserting)return;
-    const generation=this.generation; const context=await this.capture().catch(error=>{if(manual)this.failed(String(error));return undefined;}); if(!context||generation!==this.generation)return;
+    const generation=this.generation;
+    let context:CaretContext|undefined;
+    try { context=await this.capture(); }
+    catch(error) { if(manual)this.failed(String(error));return; }
+    if(generation!==this.generation)return;
+    if(!context){if(manual)this.failed('Place a caret in ordinary body text to suggest a continuation.');return;}
     const key=await fingerprint({providerModel:this.providerKey,...context});
+    if(generation!==this.generation)return;
     const abort=new AbortController(); this.abort=abort;
     let expired=false;
     const deadline=setTimeout(()=>{expired=true;abort.abort();},manual?15000:4000);
     try {
       const hit=this.cache.get(key);
       const suffix=hit&&Date.now()-hit.time<30000?hit.suffix:await Promise.race([this.provider(context,abort.signal,manual),new Promise<never>((_,reject)=>abort.signal.addEventListener('abort',()=>reject(new Error('Completion cancelled')),{once:true}))]);
-      if(abort.signal.aborted||generation!==this.generation||!suffix||Array.from(suffix).length>160||/[\u0000-\u0008\u000A-\u001F\u0085\u2028\u2029\uFFFE\uFFFF]/u.test(suffix)||!suffix.isWellFormed())return;
-      if(await fingerprint(await this.capture())!==await fingerprint(context))return;
+      if(abort.signal.aborted||generation!==this.generation)return;
+      if(!suffix||Array.from(suffix).length>160||/[\u0000-\u0008\u000A-\u001F\u0085\u2028\u2029\uFFFE\uFFFF]/u.test(suffix)||!suffix.isWellFormed())throw new Error('No usable continuation was returned. Try again.');
+      const sameCaret=await fingerprint(await this.capture())===await fingerprint(context);
+      if(abort.signal.aborted||generation!==this.generation)return;
+      if(!sameCaret){if(manual)this.failed('The caret changed. Request another suggestion.');return;}
       this.cache.set(key,{suffix,time:Date.now()}); while(this.cache.size>32)this.cache.delete(this.cache.keys().next().value!);
       const rect=this.instance.ui.selection.getAnchorRect({placement:'end'});
       this.suggestion={suffix,context,key,anchor:rect?{left:Math.max(8,Math.min(window.innerWidth-520,rect.left)),top:Math.min(window.innerHeight-110,rect.bottom+8)}:undefined}; this.changed(this.suggestion); this.coldTimeouts=0;

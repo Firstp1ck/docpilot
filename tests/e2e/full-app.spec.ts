@@ -563,6 +563,128 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
     page.getByRole("button", { name: "Accept", exact: true }),
   ).toHaveCount(0);
 });
+test("continuation icon beside text AI preserves the caret, reports progress and failures, and supports keyboard activation", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  const paragraph = page.locator(".ts-para").last();
+  await paragraph.click();
+  const actions = page.getByRole("group", { name: "AI actions for selected text", exact: true });
+  const icon = actions.getByRole("button", { name: "Suggest continuation · Ctrl+Space", exact: true });
+  await expect(actions.getByRole("button")).toHaveCount(2);
+  await expect(icon).toBeEnabled();
+  await shot(page, "continuation-text-actions");
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    const state = window as unknown as {
+      completions: { request: { manual: boolean; context: { preceding: string; following: string } } }[];
+      releaseCompletion?: () => void;
+      failCompletion: boolean;
+      completionReturns: number;
+    };
+    state.completions = [];
+    state.failCompletion = false;
+    state.completionReturns = 0;
+    api.call = async (command: string, ...args: unknown[]) => {
+      if (command === "request_completion") {
+        state.completions.push(args[0] as typeof state.completions[number]);
+        if (state.failCompletion) throw new Error("Fixture continuation service unavailable");
+        await new Promise<void>((resolve) => { state.releaseCompletion = resolve; });
+      }
+      const result = await call(command, ...args);
+      if (command === "request_completion") state.completionReturns++;
+      return result;
+    };
+  });
+  await icon.click();
+  await expect(page.getByText("Generating a continuation…", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Inline AI composer" })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { completions: unknown[] }).completions.length,
+  )).toBe(1);
+  const request = await page.evaluate(() => (window as unknown as {
+    completions: { request: { manual: boolean; context: { preceding: string; following: string } } }[];
+  }).completions[0].request);
+  expect(request.manual).toBe(true);
+  expect(request.context.preceding + request.context.following).toBe("Check the value");
+  await expect(body).not.toContainText("Continue carefully.");
+  await page.evaluate(() => (window as unknown as { releaseCompletion: () => void }).releaseCompletion());
+  const suggestion = page.getByRole("status", { name: "Continuation suggestion" });
+  await expect(suggestion).toContainText("Continue carefully.");
+  await page.keyboard.press("Enter");
+  await expect(suggestion).toHaveCount(0);
+  await expect(body).toContainText("Continue carefully.");
+
+  await paragraph.click();
+  await icon.click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { completions: unknown[] }).completions.length,
+  )).toBe(2);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Generating a continuation…", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { releaseCompletion: () => void }).releaseCompletion());
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { completionReturns: number }).completionReturns,
+  )).toBe(2);
+  await expect(suggestion).toHaveCount(0);
+
+  await paragraph.click();
+  await expect(icon).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { failCompletion: boolean }).failCompletion = true; });
+  await icon.focus();
+  await expect(icon).toBeFocused();
+  await icon.press("Enter");
+  await expect(page.getByText(/Fixture continuation service unavailable/)).toBeVisible();
+  await expect(page.getByText("Generating a continuation…", { exact: true })).toHaveCount(0);
+  await expect(body).toContainText("Continue carefully.");
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+Space");
+  await expect(page.getByText("Place a caret in ordinary body text and try again.", { exact: true })).toBeVisible();
+  const saved = await save(page, "continuation-icon");
+  expect(saved.result.finalParagraphs.at(-1)).toBe(
+    request.context.preceding + " Continue carefully." + request.context.following,
+  );
+});
+
+test("German AI actions and document scope stay readable in a short viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  for (let i = 1; i <= 82; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(`Ordinary paragraph ${i}`);
+  }
+  await page.getByRole("button", { name: "Switch language to Deutsch", exact: true }).click();
+  await page.locator(".ts-para").last().click();
+  const actions = page.getByRole("group", { name: "KI-Aktionen für ausgewählten Text" });
+  await expect(actions.getByRole("button", { name: "Fortsetzung vorschlagen · Strg+Leertaste" })).toBeVisible();
+  const bounds = (await actions.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(1024);
+  await shot(page, "continuation-text-actions-de");
+  await actions.getByRole("button", { name: "KI für markierten Text" }).click();
+  await expect(page.locator(".coverage")).toHaveCount(0);
+  await expect(page.locator(".completion-options")).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Zu sendender Text", exact: true }).selectOption("document");
+  const coverage = page.locator(".coverage");
+  await expect(coverage).toContainText("85 von 85 Dokumentblöcken geprüft.");
+  await expect(coverage).not.toContainText("Dieser Absatz");
+  await coverage.scrollIntoViewIfNeeded();
+  expect(await coverage.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const popup = (await page.locator(".inline-popover").boundingBox())!;
+  expect(popup.y).toBeGreaterThanOrEqual(0);
+  expect(popup.y + popup.height).toBeLessThanOrEqual(768);
+  await shot(page, "ai-document-scope-de");
+});
+
 test("multiple cards: per-card acceptance retains safe remaining targets, Accept All, list/table/heading previews", async ({
   page,
 }) => {
@@ -1260,15 +1382,12 @@ test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popu
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
-  await page
-    .getByText("Continuation & automatic suggestions", { exact: true })
-    .click();
-  await page
-    .getByRole("button", {
-      name: "Suggest continuation · Ctrl+Space",
-      exact: true,
-    })
-    .click();
+  await expect(page.locator(".completion-options")).toHaveCount(0);
+  await page.getByRole("button", { name: "Collapse AI" }).click();
+  await page.locator(".ts-para").last().click();
+  await page.getByRole("button", {
+    name: "Suggest continuation · Ctrl+Space", exact: true,
+  }).click();
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toBeVisible();
@@ -1485,6 +1604,10 @@ test("unapproved reference folder dispatches no document AI through actions, sho
   await body.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText(" CONSENT GATE");
+  await page.locator(".ts-para").last().click();
+  await expect(page.getByRole("button", {
+    name: "Suggest continuation · Ctrl+Space", exact: true,
+  })).toBeDisabled();
   await page.waitForTimeout(600);
   await page.keyboard.press("Control+Space");
   await page.keyboard.press("Control+k");

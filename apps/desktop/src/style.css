@@ -1330,8 +1330,13 @@ body {
   font-size: 12px;
   flex-shrink: 0;
 }
-.inline-ai-pill {
+.inline-ai-actions {
   z-index: 980;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.app .inline-ai-pill {
   font-size: 11px;
   border-radius: 20px;
   min-height: 26px;
@@ -1477,22 +1482,16 @@ body {
   display: block;
   font-size: 11px;
 }
-.completion-options {
-  margin-top: 12px;
-  border-top: 1px solid #e0e7e4;
-  padding-top: 10px;
-  color: var(--muted);
-  font-size: 11px;
-}
-.completion-options button {
-  margin: 6px 0;
-}
 .coverage {
   font-size: 11px;
   padding: 10px 0;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
   margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.coverage p {
+  margin: 4px 0;
 }
 .instruction-summary {
   font-size: 12px;
@@ -2233,9 +2232,6 @@ body {
 :root[data-theme="dark"] .app .mode-tabs .selected {
   background: #233139;
   color: #6bd0c2;
-}
-:root[data-theme="dark"] .completion-options {
-  border-top-color: var(--line);
 }
 :root[data-theme="dark"] .selection-excerpt {
   border-left-color: #3c6e65;
