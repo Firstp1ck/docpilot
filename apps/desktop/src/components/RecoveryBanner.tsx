@@ -3,10 +3,12 @@ import { usePreferences } from "../preferences";
 export function RecoveryBanner({
   sessions,
   onResume,
+  onPrefetch,
   disabled,
 }: {
   sessions: Session[];
   onResume: (id: string) => void;
+  onPrefetch?: (id: string) => void;
   disabled: boolean;
 }) {
   const { t } = usePreferences();
@@ -33,6 +35,9 @@ export function RecoveryBanner({
               <button
                 className="secondary"
                 disabled={disabled}
+                onPointerEnter={() => onPrefetch?.(session.id)}
+                onFocus={() => onPrefetch?.(session.id)}
+                onPointerDown={() => onPrefetch?.(session.id)}
                 onClick={() => onResume(session.id)}
               >
                 {t("recovery.resumeDraft")}

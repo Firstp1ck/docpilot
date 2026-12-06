@@ -1,9 +1,11 @@
 import { defineSuperDocExtension } from 'superdoc';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SuperDocEditor, type SuperDocRef } from '@superdoc/react';
+import type { SuperDocRef } from '@superdoc/react';
 import 'superdoc/style.css';
 import { EditorCore, type EditorSnapshot } from './EditorCore';
 import { AutocompleteController, type Suggestion } from './AutocompleteController';
+import { FastSuperDocEditor } from './FastSuperDocEditor';
+import { scheduleSuperDocWarmup } from './SuperDocRuntime';
 import type { EditOp, EditProposal } from '../../../../protocol/src/index';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -38,7 +40,10 @@ export function SuperDocHost() {
   const [card, setCard] = useState<{snapshot:EditorSnapshot; proposal:EditProposal; before:string}>();
   const [changing, setChanging] = useState(false);
   const [operation, setOperation] = useState<EditOp['op']>('replaceText');
-  useEffect(() => () => completion.current?.dispose(), []);
+  useEffect(() => {
+    scheduleSuperDocWarmup();
+    return () => completion.current?.dispose();
+  }, []);
   useEffect(()=>{
     const clear=()=>completion.current?.invalidate();
     const reposition=()=>completion.current?.reposition();
@@ -132,7 +137,7 @@ export function SuperDocHost() {
         if(e.ctrlKey&&e.code==='Space'){e.preventDefault();void completion.current?.trigger();return;}
         completion.current?.invalidate();
       }}>
-      {file && <SuperDocEditor key={generation} ref={ref} document={file} documentMode="editing" user={user} extensions={[continuationExtension]}
+      {file && <FastSuperDocEditor key={generation} ref={ref} document={file} documentMode="editing" user={user} extensions={[continuationExtension]}
         onReady={() => {
           const instance=ref.current!.getInstance()!;
           core.current=new EditorCore(instance,`qualification-${generation}`,'qualification-skill');

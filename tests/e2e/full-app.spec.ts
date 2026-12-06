@@ -78,9 +78,13 @@ async function open(page: Page) {
   await expect(
     page.getByRole("status", { name: "Document status" }),
   ).toContainText("Working copy opened.", { timeout: 30000 });
-  await expect(
-    page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
-  ).toBeVisible();
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await expect(body).toBeVisible();
+  // Wait for SuperDoc's asynchronous accessible document mirror to populate so body.innerText() is stable.
+  await expect(body.getByRole("document")).not.toBeEmpty();
   await expect(
     page.getByRole("button", { name: /^File.*Drafts \(1\)/ }),
   ).toBeVisible();

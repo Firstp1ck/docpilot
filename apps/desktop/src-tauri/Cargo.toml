@@ -40,3 +40,18 @@ libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "=0.56.0"
+
+# Compile hot DOCX parsing, ZIP decompression, hashing, and JSON crates at opt-level 3
+# even in dev builds (`./start.sh` / `cargo run`) while keeping app incremental rebuilds fast.
+[profile.dev.package.quick-xml]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.serde_json]
+opt-level = 3

@@ -1954,3 +1954,38 @@ async fn inference_options_reach_each_cli_and_validate_request_contract() {
     configured["thinkingEffort"] = json!("not-an-effort");
     assert!(serde_json::from_value::<AiRequest>(configured).is_err());
 }
+
+#[test]
+fn documents_binary_ipc_frame_omits_manifest_and_preserves_exact_bytes_and_tamper_detection() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("review.docx");
+    let bytes = fixture("human-review");
+    fs::write(&source, &bytes).unwrap();
+    let dir = temp.path().join("data");
+    let mut docs = Documents::load(dir.clone()).unwrap();
+    let opened = docs.open(&source).unwrap();
+    let session_id = opened.session.id.clone();
+    let working_path = opened.session.working_copy_path.clone();
+
+    // Binary IPC frame: [u32 LE header_len][SessionWire JSON without manifest][exact DOCX bytes]
+    let frame = opened.into_ipc_frame().unwrap();
+    let header_len = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
+    let header: Value = serde_json::from_slice(&frame[4..4 + header_len]).unwrap();
+    assert_eq!(header["id"], session_id);
+    assert!(header.get("manifest").is_none(), "IPC wire session must omit manifest");
+    assert_eq!(&frame[4 + header_len..], bytes.as_slice());
+
+    // Reopening the unchanged original reuses the verified session without corrupting state.
+    let reopened = docs.open(&source).unwrap();
+    assert_eq!(reopened.session.id, session_id);
+    assert_eq!(reopened.bytes, bytes);
+
+    // Verified-checkpoint fast path must still reject external working-copy tampering.
+    let mut tampered = bytes.clone();
+    tampered.push(0);
+    fs::write(&working_path, &tampered).unwrap();
+    assert_eq!(
+        docs.resume(&session_id).err().unwrap().code,
+        "checkpoint_changed"
+    );
+}

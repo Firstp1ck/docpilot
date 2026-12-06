@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SuperDocEditor, type SuperDocRef } from "@superdoc/react";
+import type { SuperDocRef } from "@superdoc/react";
 import "superdoc/style.css";
 import {
   coalesceCards,
@@ -31,6 +31,13 @@ import {
   type Suggestion,
 } from "../editor/AutocompleteController";
 import { docxFile, exportDocx } from "../editor/SuperDocHost";
+import { FastSuperDocEditor } from "../editor/FastSuperDocEditor";
+import {
+  discardStagedDocument,
+  hasStagedDocument,
+  stageDocument,
+  warmSuperDocEngine,
+} from "../editor/SuperDocRuntime";
 import {
   captureInline,
   scopeTargets,
@@ -250,12 +257,76 @@ export function EditorWorkspace({
     () =>
       opened
         ? docxFile(
-            new Uint8Array(opened.bytes),
+            opened.bytes instanceof Uint8Array
+              ? opened.bytes
+              : new Uint8Array(opened.bytes),
             filename(opened.session.originalPath),
           )
         : undefined,
     [loadKey],
   );
+  const stageKey = opened
+    ? `${opened.session.id}:${opened.session.checkpointHash}`
+    : undefined;
+  const prefetchedDocs = useRef(
+    new Map<string, { fetchedAt: number; promise: Promise<OpenedDocument> }>(),
+  );
+  function prefetchDraft(sessionId: string) {
+    if (savingRef.current || mutating.current) return;
+    if (opened?.session.id === sessionId && !modifiedRef.current) return;
+    const now = Date.now();
+    const existing = prefetchedDocs.current.get(sessionId);
+    const promise =
+      existing && now - existing.fetchedAt < 1500
+        ? existing.promise
+        : (() => {
+            const nextPromise = api.call("resume_document", { sessionId });
+            prefetchedDocs.current.set(sessionId, {
+              fetchedAt: now,
+              promise: nextPromise,
+            });
+            while (prefetchedDocs.current.size > 4) {
+              prefetchedDocs.current.delete(
+                prefetchedDocs.current.keys().next().value!,
+              );
+            }
+            nextPromise.catch(() => {
+              if (prefetchedDocs.current.get(sessionId)?.promise === nextPromise) {
+                prefetchedDocs.current.delete(sessionId);
+              }
+            });
+            return nextPromise;
+          })();
+    void promise.then((doc) => {
+      if (savingRef.current || mutating.current) return;
+      const key = `${doc.session.id}:${doc.session.checkpointHash}`;
+      if (hasStagedDocument(key)) return;
+      const raw =
+        doc.bytes instanceof Uint8Array ? doc.bytes : new Uint8Array(doc.bytes);
+      // Avoid speculative offscreen pre-render for very large files (> 4 MiB) to keep memory bounded.
+      if (raw.byteLength > 4 * 1024 * 1024) return;
+      stageDocument({
+        key,
+        file: docxFile(raw, filename(doc.session.originalPath)),
+        config: {
+          documentMode: "editing",
+          user: reviewer,
+          ui: editorUI,
+          zoom: editorZoom,
+        },
+        createExtensions: (isAdopted) => [
+          defineSuperDocExtension({
+            id: "docpilot-continuation-lifecycle",
+            activate(ctx) {
+              ctx.onMutation({}, (event) => {
+                if (isAdopted()) completion.current?.onMutation(event);
+              });
+            },
+          }),
+        ],
+      });
+    }, () => {});
+  }
   const task = useTask([
     provider,
     skillHash,
@@ -394,6 +465,7 @@ export function EditorWorkspace({
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("beforeunload", beforeUnload);
       completion.current?.dispose();
+      discardStagedDocument();
     };
   }, []);
   function connectCompletion() {
@@ -524,10 +596,22 @@ export function EditorWorkspace({
     setError("");
     setSaving(true);
     savingRef.current = true;
+    // Start warming the SuperDoc runtime immediately so the native file dialog pause warms it for free.
+    if (!sessionId) void warmSuperDocEngine();
     try {
-      const next = sessionId
-        ? await api.call("resume_document", { sessionId })
-        : await api.call("open_document");
+      let next: OpenedDocument | null;
+      if (sessionId) {
+        const cached = prefetchedDocs.current.get(sessionId);
+        if (cached && Date.now() - cached.fetchedAt < 500) {
+          prefetchedDocs.current.delete(sessionId);
+          next = await cached.promise;
+        } else {
+          prefetchedDocs.current.delete(sessionId);
+          next = await api.call("resume_document", { sessionId });
+        }
+      } else {
+        next = await api.call("open_document");
+      }
       if (next) load(next);
     } catch (e) {
       setError(message(e));
@@ -556,8 +640,10 @@ export function EditorWorkspace({
     try {
       await AutocompleteController.settledFor(editor.current?.getInstance());
       const bytes = modifiedRef.current
-        ? [...(await exportDocx(editor.current))]
+        ? await exportDocx(editor.current)
         : opened.bytes;
+      prefetchedDocs.current.delete(opened.session.id);
+      discardStagedDocument();
       const session = publish
         ? await api.call("publish_reviewed_copy", {
             sessionId: opened.session.id,
@@ -1476,6 +1562,26 @@ export function EditorWorkspace({
     return () => window.removeEventListener("blur", clear);
   }, []);
   const draftSessions = useMemo(() => uniqueDraftSessions(sessions), [sessions]);
+  const topReadyDraft = useMemo(
+    () =>
+      draftSessions.find(
+        (s) =>
+          s.recoveryState.state === "ready" && s.publishState.state === "draft",
+      ),
+    [draftSessions],
+  );
+  useEffect(() => {
+    if (opened || !visible || !topReadyDraft) return;
+    let cancelled = false;
+    void warmSuperDocEngine().then(() => {
+      if (!cancelled && !savingRef.current && !mutating.current) {
+        prefetchDraft(topReadyDraft.id);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [opened, visible, topReadyDraft?.id, topReadyDraft?.checkpointHash]);
   const warnings = draftSessions.filter(
     (s) =>
       s.recoveryState.state === "needs_recovery" ||
@@ -1636,6 +1742,7 @@ export function EditorWorkspace({
               <RecoveryBanner
                 sessions={draftSessions}
                 disabled={locked}
+                onPrefetch={prefetchDraft}
                 onResume={(id) => void open(id)}
               />
               {!draftSessions.length && (
@@ -1845,6 +1952,7 @@ export function EditorWorkspace({
             <RecoveryBanner
               sessions={draftSessions}
               disabled={locked}
+              onPrefetch={prefetchDraft}
               onResume={(id) => void open(id)}
             />
             {!draftSessions.length && (
@@ -1951,10 +2059,11 @@ export function EditorWorkspace({
             completion.current?.invalidate();
           }}
         >
-          <SuperDocEditor
+          <FastSuperDocEditor
             key={loadKey}
             ref={editor}
             document={file}
+            stageKey={stageKey}
             documentMode="editing"
             extensions={[continuationExtension]}
             user={reviewer}

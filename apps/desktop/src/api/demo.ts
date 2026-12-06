@@ -470,8 +470,9 @@ export function createDemoBridge(
     resume_document: ({ sessionId }) => structuredClone(document(sessionId)),
     save_working_copy_bytes: async ({ sessionId, bytes }) => {
       const d = document(sessionId);
-      d.bytes = bytes;
-      d.session.checkpointHash = await sha256(new Uint8Array(bytes));
+      const raw = bytes instanceof Uint8Array ? [...bytes] : bytes;
+      d.bytes = raw;
+      d.session.checkpointHash = await sha256(new Uint8Array(raw));
       d.session.publishState = { state: "draft" };
       d.session.recoveryState = { state: "ready" };
       persist();
@@ -479,6 +480,7 @@ export function createDemoBridge(
     },
     publish_reviewed_copy: async ({ sessionId, bytes }) => {
       const d = document(sessionId);
+      const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const destination = "/demo/reviewed-copy.docx";
       if (data.published.includes(destination))
         failure(
@@ -488,12 +490,12 @@ export function createDemoBridge(
       d.session.publishState = {
         state: "published",
         destination,
-        hash: await sha256(new Uint8Array(bytes)),
+        hash: await sha256(raw),
       };
       data.published.push(destination);
       persist();
       if (typeof window !== "undefined") {
-        const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+        const url = URL.createObjectURL(new Blob([raw as BlobPart]));
         const link = window.document.createElement("a");
         link.href = url;
         link.download = "reviewed-copy.docx";

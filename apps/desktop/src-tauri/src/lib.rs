@@ -217,13 +217,36 @@ async fn test_skill_scratch(
     request.doc_id = None;
     state.request(request, Some(draft)).await
 }
+fn extract_session_bytes(request: tauri::ipc::Request<'_>) -> Result<(String, Vec<u8>)> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => {
+            let session_id = request
+                .headers()
+                .get("x-session-id")
+                .and_then(|v| v.to_str().ok())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::new("session", "Missing document session header"))?
+                .to_string();
+            Ok((session_id, bytes.clone()))
+        }
+        tauri::ipc::InvokeBody::Json(value) => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct LegacyPayload {
+                session_id: String,
+                bytes: Vec<u8>,
+            }
+            let payload: LegacyPayload = serde_json::from_value(value.clone())?;
+            Ok((payload.session_id, payload.bytes))
+        }
+    }
+}
 #[tauri::command]
-async fn open_document(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Option<documents::OpenedDocument>> {
+async fn open_document(app: tauri::AppHandle) -> Result<tauri::ipc::Response> {
+    let dialog_app = app.clone();
     let selected = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+        dialog_app
+            .dialog()
             .file()
             .set_title("Open a DOCX working copy")
             .add_filter("Word document", &["docx"])
@@ -232,31 +255,45 @@ async fn open_document(
     .await
     .map_err(|_| Error::new("dialog", "Document dialog failed"))?;
     let Some(path) = selected else {
-        return Ok(None);
+        return Ok(tauri::ipc::Response::new(Vec::new()));
     };
     let path = path
         .into_path()
         .map_err(|_| Error::new("dialog", "Choose a local DOCX file"))?;
-    lock(&state.documents)?.open(&path).map(Some)
+    let frame = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let opened = lock(&state.documents)?.open(&path)?;
+        opened.into_ipc_frame()
+    })
+    .await
+    .map_err(|_| Error::new("io", "Document open task failed"))??;
+    Ok(tauri::ipc::Response::new(frame))
 }
 #[tauri::command]
-fn save_working_copy_bytes(
-    state: State<'_, AppState>,
-    session_id: String,
-    bytes: Vec<u8>,
-) -> Result<documents::Session> {
-    lock(&state.documents)?.checkpoint(&session_id, &bytes)
+async fn save_working_copy_bytes(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<documents::SessionWire> {
+    let (session_id, bytes) = extract_session_bytes(request)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let session = lock(&state.documents)?.checkpoint(&session_id, &bytes)?;
+        Ok(documents::SessionWire::from(session))
+    })
+    .await
+    .map_err(|_| Error::new("io", "Checkpoint save task failed"))?
 }
 #[tauri::command]
 async fn publish_reviewed_copy(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    session_id: String,
-    bytes: Vec<u8>,
-) -> Result<Option<documents::Session>> {
-    lock(&state.documents)?.get(&session_id)?;
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<documents::SessionWire>> {
+    let (session_id, bytes) = extract_session_bytes(request)?;
+    lock(&app.state::<AppState>().documents)?.get(&session_id)?;
+    let dialog_app = app.clone();
     let selected = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+        dialog_app
+            .dialog()
             .file()
             .set_title("Save reviewed DOCX copy with a new name")
             .add_filter("Word document", &["docx"])
@@ -271,20 +308,31 @@ async fn publish_reviewed_copy(
     let path = path
         .into_path()
         .map_err(|_| Error::new("dialog", "Choose a local destination"))?;
-    lock(&state.documents)?
-        .publish(&session_id, &bytes, &path)
-        .map(Some)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let session = lock(&state.documents)?.publish(&session_id, &bytes, &path)?;
+        Ok(Some(documents::SessionWire::from(session)))
+    })
+    .await
+    .map_err(|_| Error::new("io", "Document publish task failed"))?
 }
 #[tauri::command]
-fn list_sessions(state: State<'_, AppState>) -> Result<Vec<documents::Session>> {
-    Ok(lock(&state.documents)?.list())
+fn list_sessions(state: State<'_, AppState>) -> Result<Vec<documents::SessionWire>> {
+    Ok(lock(&state.documents)?.list_wire())
 }
 #[tauri::command]
-fn resume_document(
-    state: State<'_, AppState>,
+async fn resume_document(
+    app: tauri::AppHandle,
     session_id: String,
-) -> Result<documents::OpenedDocument> {
-    lock(&state.documents)?.resume(&session_id)
+) -> Result<tauri::ipc::Response> {
+    let frame = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let opened = lock(&state.documents)?.resume(&session_id)?;
+        opened.into_ipc_frame()
+    })
+    .await
+    .map_err(|_| Error::new("io", "Document resume task failed"))??;
+    Ok(tauri::ipc::Response::new(frame))
 }
 #[tauri::command]
 async fn request_completion(

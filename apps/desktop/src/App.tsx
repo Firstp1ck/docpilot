@@ -10,6 +10,7 @@ import {
   type ScanReport,
 } from "./api";
 import { EditorWorkspace } from "./components/EditorWorkspace";
+import { scheduleSuperDocWarmup } from "./editor/SuperDocRuntime";
 import { InferenceSettings } from "./components/InferenceSettings";
 import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
@@ -67,6 +68,9 @@ function AppShell() {
     consentedProvider: null,
   });
   const [wizardKey, setWizardKey] = useState(0);
+  useEffect(() => {
+    scheduleSuperDocWarmup();
+  }, []);
   useEffect(() => {
     let live = true;
     Promise.all([

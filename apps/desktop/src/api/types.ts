@@ -88,13 +88,14 @@ export interface Session {
   originalHash: string;
   workingCopyPath: string;
   checkpointHash: string;
-  manifest: Manifest;
+  manifest?: Manifest;
   publishState: PublishState;
   recoveryState: RecoveryState;
 }
+export type DocumentBytes = Uint8Array | number[];
 export interface OpenedDocument {
   session: Session;
-  bytes: number[];
+  bytes: DocumentBytes;
 }
 export type Action =
   | "chat"
@@ -173,9 +174,9 @@ export interface Commands {
   test_skill_scratch: [{ content: string; request: AiRequest }, AiResponse];
   open_document: [undefined, OpenedDocument | null];
   resume_document: [{ sessionId: string }, OpenedDocument];
-  save_working_copy_bytes: [{ sessionId: string; bytes: number[] }, Session];
+  save_working_copy_bytes: [{ sessionId: string; bytes: DocumentBytes }, Session];
   publish_reviewed_copy: [
-    { sessionId: string; bytes: number[] },
+    { sessionId: string; bytes: DocumentBytes },
     Session | null,
   ];
   list_sessions: [undefined, Session[]];
