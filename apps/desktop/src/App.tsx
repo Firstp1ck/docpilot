@@ -7,6 +7,7 @@ import {
   type Provider,
   type ProviderStatus,
   type SkillState,
+  type ScanReport,
 } from "./api";
 import { EditorWorkspace } from "./components/EditorWorkspace";
 import { InferenceSettings } from "./components/InferenceSettings";
@@ -79,10 +80,18 @@ function AppShell() {
         setSkill(skill);
         setStatuses(statuses);
         setProvider(preference);
-        const root = (diagnostics as { referenceRoot?: string | null })
-          .referenceRoot;
+        const { referenceRoot: root, referenceAvailable, referenceReport } = diagnostics as {
+          referenceRoot?: string | null;
+          referenceAvailable?: boolean;
+          referenceReport?: ScanReport | null;
+        };
         if (root)
-          setReferences({ root, report: null, consentedProvider: null });
+          setReferences({
+            root,
+            report: referenceReport ?? null,
+            consentedProvider: null,
+            unavailable: referenceAvailable === false,
+          });
         setView(hashView() ?? (skill.active ? "documents" : "setup"));
         if (!api.demo) {
           const candidates = statuses.filter(

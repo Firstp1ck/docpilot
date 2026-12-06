@@ -2260,25 +2260,158 @@ test("instruction citation can be edited and updated inline without leaving the 
   await expect(page.locator(".answer")).toBeVisible();
 });
 
+test("configured reference directory stays visible after reload without restoring sharing consent", async ({ page }) => {
+  await activate(page, true);
+  await settings(page, "Reference sharing");
+  await expect(page.locator(".reference-directory")).toContainText("No reference directory selected");
+  await page.getByRole("button", { name: "Select Reference Directory", exact: true }).click();
+  await expect(page.locator(".reference-directory")).toContainText("Demo reference folder");
+  await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
+  await page.reload();
+  await expect(page.locator(".reference-directory")).toContainText("Demo reference folder");
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).not.toBeChecked();
+  await shot(page, "configured-reference-directory");
+  await page.getByRole("button", { name: "Clear folder", exact: true }).click();
+  await page.reload();
+  await expect(page.locator(".reference-directory")).toContainText("No reference directory selected");
+});
+
+test("unavailable native reference directory displays its full path and disables sharing until cleared", async ({ page }) => {
+  const directory = "Z:\\Company Documents\\Laboratory\\Writing samples\\Procedures";
+  await page.addInitScript((directory) => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string) => {
+          switch (command) {
+            case "get_default_provider": return "claude";
+            case "get_skill_state": return { active: null, canRollback: false };
+            case "inspect_providers":
+            case "list_sessions": return [];
+            case "get_diagnostics": return { referenceRoot: directory, referenceAvailable: false };
+            case "clear_reference_root": return;
+            default: throw new Error(`Unexpected native test command ${command}`);
+          }
+        },
+      },
+    });
+  }, directory);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#references");
+  await expect(page.locator(".reference-directory")).toContainText(directory);
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).toBeDisabled();
+  await expect(page.getByText("This directory could not be opened. Select it again or choose another directory.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shot(page, "unavailable-reference-directory-mobile");
+  await page.getByRole("button", { name: "Clear folder", exact: true }).click();
+  await expect(page.locator(".reference-directory")).toContainText("No reference directory selected");
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).toHaveCount(0);
+});
+
+test("document header and formatting toolbar follow theme changes including open menus", async ({ page }) => {
+  await activate(page);
+  await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
+  await open(page);
+  const toolbar = page.locator(".superdoc-toolbar");
+  await expect(toolbar).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await expect(page.locator(".document-bar")).toHaveCSS("background-color", "rgb(23, 32, 38)");
+  await expect(toolbar).toHaveCSS("background-color", "rgb(23, 32, 38)");
+  await expect(toolbar.locator(".sd-toolbar-button").first()).toHaveCSS("color", "rgb(230, 238, 242)");
+  const paper = page.locator(".superdoc-page").first();
+  await expect(paper).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await toolbar.locator(".toolbar-dropdown-trigger").first().click();
+  const menu = page.locator(".toolbar-dropdown-menu").filter({ visible: true }).first();
+  await expect(menu).toBeVisible();
+  await expect(menu).toHaveCSS("background-color", "rgb(26, 35, 41)");
+  const option = menu.locator(".toolbar-dropdown-option").first();
+  await option.hover();
+  await expect(option).toHaveCSS("color", "rgb(230, 238, 242)");
+  await shot(page, "dark-editor-formatting-menu");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Switch to light mode", exact: true }).click();
+  await expect(toolbar).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(paper).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await shot(page, "dark-editor-headers");
+});
+
+test("restored native reference scan warnings stay visible before sharing is approved", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string) => {
+          switch (command) {
+            case "get_default_provider": return "claude";
+            case "get_skill_state": return { active: null, canRollback: false };
+            case "inspect_providers":
+            case "list_sessions": return [];
+            case "get_diagnostics": return {
+              referenceRoot: "/company/procedures",
+              referenceAvailable: true,
+              referenceReport: {
+                revision: "restored-scan",
+                indexedFiles: 500,
+                chunks: 500,
+                indexedPaths: ["procedure-001.md"],
+                skipped: [{ file: "scan.pdf", reason: "unextractable_pdf" }],
+                truncated: true,
+                notice: "Reference scan reached a limit. Narrow the folder.",
+              },
+            };
+            default: throw new Error(`Unexpected native test command ${command}`);
+          }
+        },
+      },
+    });
+  });
+  await page.goto("/#references");
+  await expect(page.locator(".reference-directory")).toContainText("/company/procedures");
+  await expect(page.locator(".scan-report")).toContainText("500 files scanned");
+  await expect(page.locator(".scan-report")).toContainText("scan.pdf");
+  await expect(page.locator(".scan-report")).toContainText("Reference scan reached a limit. Narrow the folder.");
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).toBeEnabled();
+  await shot(page, "restored-reference-scan-warnings");
+});
+
 test("inference settings persist separately by purpose and provider and reach writing requests", async ({ page }) => {
   await activate(page, true);
+  await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
   await settings(page, "AI provider");
   const ai = page.getByRole("group", { name: "AI edits & questions", exact: true });
   const cont = page.getByRole("group", { name: "Continuation", exact: true });
-  await ai.getByRole("textbox", { name: "Model", exact: true }).fill("writing-model");
+  await ai.getByRole("combobox", { name: "Model", exact: true }).selectOption("sonnet");
+  const model = ai.getByRole("combobox", { name: "Model", exact: true });
+  await model.focus();
+  await model.press("ArrowUp");
+  await expect(model).toHaveValue("opus");
+  await model.press("ArrowDown");
+  await expect(model).toHaveValue("sonnet");
   await ai.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("high");
-  await cont.getByRole("textbox", { name: "Model", exact: true }).fill("quick-model");
+  await cont.getByRole("combobox", { name: "Model", exact: true }).selectOption("haiku");
   await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
   await shot(page, "inference-settings");
   await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("codex");
-  await expect(ai.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("");
-  await ai.getByRole("textbox", { name: "Model", exact: true }).fill("codex-writing");
+  await expect(ai.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("");
+  await ai.getByRole("combobox", { name: "Model", exact: true }).selectOption("custom");
+  await ai.getByRole("textbox", { name: "Custom model ID", exact: true }).fill("codex-writing");
   await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("claude");
   await page.reload();
-  await expect(ai.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("writing-model");
+  await expect(ai.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("sonnet");
   await expect(ai.getByRole("combobox", { name: "Thinking effort", exact: true })).toHaveValue("high");
-  await expect(cont.getByRole("textbox", { name: "Model", exact: true })).toHaveValue("quick-model");
+  await expect(cont.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("haiku");
   await expect(cont.getByRole("combobox", { name: "Thinking effort", exact: true })).toHaveValue("low");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("codex");
+  await expect(ai.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("custom");
+  await expect(ai.getByRole("textbox", { name: "Custom model ID", exact: true })).toHaveValue("codex-writing");
+  await ai.getByRole("combobox", { name: "Model", exact: true }).selectOption("gpt-6.2-sol");
+  await expect(ai.getByRole("textbox", { name: "Custom model ID", exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("agy");
+  await expect(ai.getByRole("combobox", { name: "Model", exact: true }).getByRole("option", { name: "Gemini 4 Neon", exact: true })).toHaveCount(1);
+  await expect(ai.getByRole("combobox", { name: "Model", exact: true }).getByRole("option", { name: "Claude Sonnet", exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("claude");
   await back(page);
   await open(page);
   await page.evaluate(async () => {
@@ -2294,13 +2427,13 @@ test("inference settings persist separately by purpose and provider and reach wr
   });
   await continuation(page);
   await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests[0]?.request)).toMatchObject({ model: "quick-model", thinkingEffort: "low" });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests[0]?.request)).toMatchObject({ model: "haiku", thinkingEffort: "low" });
   await page.keyboard.press("Escape");
   await compose(page);
   await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify this paragraph.");
   await page.getByRole("button", { name: "Preview changes", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Review AI changes" })).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests.at(-1)?.request)).toMatchObject({ model: "writing-model", thinkingEffort: "high" });
+  expect(await page.evaluate(() => (window as unknown as { inferenceRequests: { request: unknown }[] }).inferenceRequests.at(-1)?.request)).toMatchObject({ model: "sonnet", thinkingEffort: "high" });
   await expect(page.locator(".docpilot-continuation-ghost")).toHaveCount(0);
 
 });
@@ -2308,15 +2441,16 @@ test("inference settings persist separately by purpose and provider and reach wr
 test("inference settings remain usable in German dark mode on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await activate(page, true);
+  await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
   await settings(page, "AI provider");
   const cont = page.getByRole("group", { name: "Continuation", exact: true });
-  await cont.getByRole("textbox", { name: "Model", exact: true }).fill("quick-model");
+  await cont.getByRole("combobox", { name: "Model", exact: true }).selectOption("haiku");
   await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
   await settings(page, "AI provider");
   await page.getByRole("combobox", { name: "Appearance", exact: true }).selectOption("dark");
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
   const germanContinuation = page.getByRole("group", { name: "Fortsetzung", exact: true });
-  await expect(germanContinuation.getByRole("textbox", { name: "Modell", exact: true })).toHaveValue("quick-model");
+  await expect(germanContinuation.getByRole("combobox", { name: "Modell", exact: true })).toHaveValue("haiku");
   await expect(germanContinuation.getByRole("combobox", { name: "Denkaufwand", exact: true })).toHaveValue("low");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await shot(page, "inference-settings-dark-de-mobile");

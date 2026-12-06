@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { type Provider } from "../api";
+import { modelOptions } from "../model-options";
 import { thinkingEfforts, usePreferences } from "../preferences";
 
 export function InferenceSettings({ provider }: { provider: Provider }) {
   const { t, inference, setInference } = usePreferences();
+  const [customModels, setCustomModels] = useState<Record<string, boolean>>({});
+  const options = modelOptions[provider];
   return (
     <section
       className="inference-settings"
@@ -13,6 +17,10 @@ export function InferenceSettings({ provider }: { provider: Provider }) {
       <div className="inference-profiles">
         {(["ai", "continuation"] as const).map((purpose) => {
           const profile = inference[provider][purpose];
+          const key = `${provider}-${purpose}`;
+          const custom =
+            customModels[key] ||
+            (!!profile.model && !options.some((option) => option.id === profile.model));
           return (
             <fieldset key={purpose}>
               <legend>
@@ -24,21 +32,40 @@ export function InferenceSettings({ provider }: { provider: Provider }) {
               </legend>
               <label>
                 {t("app.model")}
-                <input
-                  value={profile.model}
-                  maxLength={128}
-                  placeholder={t("app.providerDefault")}
+                <select
+                  value={custom ? "custom" : profile.model}
                   aria-describedby="model-help"
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) =>
-                    setInference(provider, purpose, {
-                      ...profile,
-                      model: e.target.value,
-                    })
-                  }
-                />
+                  onChange={(e) => {
+                    const custom = e.target.value === "custom";
+                    setCustomModels((old) => ({ ...old, [key]: custom }));
+                    if (!custom) {
+                      setInference(provider, purpose, { ...profile, model: e.target.value });
+                    }
+                  }}
+                >
+                  <option value="">{t("app.providerDefault")}</option>
+                  {options.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                  <option value="custom">{t("app.customModel")}</option>
+                </select>
               </label>
+              {custom && (
+                <label>
+                  {t("app.customModelId")}
+                  <input
+                    value={profile.model}
+                    maxLength={128}
+                    placeholder={t("app.providerDefault")}
+                    aria-describedby="model-help"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(e) =>
+                      setInference(provider, purpose, { ...profile, model: e.target.value })
+                    }
+                  />
+                </label>
+              )}
               <label>
                 {t("app.effort")}
                 <select
