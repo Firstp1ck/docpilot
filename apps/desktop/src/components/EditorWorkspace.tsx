@@ -43,6 +43,7 @@ import {
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
+  IconCheck,
   IconClose,
   IconDocBrand,
   IconEdit,
@@ -2492,6 +2493,8 @@ export function EditorWorkspace({
           <span className="sr-only">{suggestion.suffix}</span>
           <div className="actions">
             <button
+              aria-label={t("editor.insertSuggestion")}
+              title={`${t("editor.insertSuggestion")} (Enter)`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() =>
                 void completion.current
@@ -2499,14 +2502,16 @@ export function EditorWorkspace({
                   .catch((e) => setError(message(e)))
               }
             >
-              {t("editor.insertSuggestion")} ↵
+              <IconCheck size={16} />
             </button>
             <button
               className="secondary"
+              aria-label={t("editor.dismissSuggestion")}
+              title={`${t("editor.dismissSuggestion")} (Esc)`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => completion.current?.invalidate()}
             >
-              {t("editor.dismissSuggestion")}
+              <IconClose size={16} />
             </button>
           </div>
         </div>

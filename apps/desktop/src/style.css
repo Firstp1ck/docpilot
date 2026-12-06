@@ -1659,7 +1659,14 @@ body {
   box-shadow: 0 8px 30px #21343e30;
 }
 .production-suggestion .actions { margin: 0; gap: .25rem; }
-.production-suggestion button { padding: .35rem .55rem; font-size: .75rem; }
+.production-suggestion button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
 .settings-bar {
   height: 48px;
   min-height: 48px;
