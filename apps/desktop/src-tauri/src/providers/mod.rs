@@ -314,6 +314,16 @@ pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
                 return resolve(target, defs);
             }
             let mut out = serde_json::Map::new();
+            let int_range = if obj.get("type").and_then(Value::as_str) == Some("integer")
+                && let Some(min) = obj.get("minimum").and_then(Value::as_i64)
+                && let Some(max) = obj.get("maximum").and_then(Value::as_i64)
+                && min <= max
+                && max - min <= 20
+            {
+                Some((min..=max).map(Value::from).collect::<Vec<_>>())
+            } else {
+                None
+            };
             for (k, v) in obj {
                 match k.as_str() {
                     "$schema" | "$id" | "$defs" | "minLength" | "maxLength" | "pattern"
@@ -362,6 +372,10 @@ pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
                         out.insert(k.clone(), v.clone());
                     }
                 }
+            }
+            if let Some(values) = int_range {
+                out.entry("enum".to_string())
+                    .or_insert_with(|| Value::Array(values));
             }
             Value::Object(out)
         } else {

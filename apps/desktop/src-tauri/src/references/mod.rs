@@ -317,6 +317,28 @@ impl References {
             .map(|c| c.text.clone())
             .collect()
     }
+    pub fn sample_chunks(&self, max_chunks: usize, max_chars: usize) -> Vec<Chunk> {
+        let mut counts = BTreeMap::new();
+        let mut total_chars = 0usize;
+        let mut out = vec![];
+        for chunk in &self.chunks {
+            if out.len() >= max_chunks {
+                break;
+            }
+            let count = counts.entry(&chunk.file).or_insert(0usize);
+            if *count >= 2 {
+                continue;
+            }
+            let len = chunk.text.chars().count();
+            if total_chars + len > max_chars {
+                continue;
+            }
+            *count += 1;
+            total_chars += len;
+            out.push(chunk.clone());
+        }
+        out
+    }
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Chunk>> {
         if !(1..=6).contains(&limit) || !(1..=256).contains(&query.chars().count()) {
             return Err(Error::new(
@@ -373,6 +395,18 @@ impl Broker {
             revision: revision.into(),
             ..Default::default()
         }
+    }
+    pub fn seed(&mut self, refs: &References, max_chunks: usize, max_chars: usize) -> Vec<Chunk> {
+        if refs.revision != self.revision {
+            return vec![];
+        }
+        let budget = max_chars.min(12000usize.saturating_sub(self.excerpt_chars));
+        let chunks = refs.sample_chunks(max_chunks, budget);
+        for chunk in &chunks {
+            self.excerpt_chars += chunk.text.chars().count();
+            self.issued.insert(chunk.id.clone(), chunk.clone());
+        }
+        chunks
     }
     pub fn handle(&mut self, refs: &References, request: &serde_json::Value) -> Result<Vec<Chunk>> {
         if refs.revision != self.revision || self.rounds >= 2 {

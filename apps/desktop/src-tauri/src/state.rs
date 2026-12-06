@@ -467,15 +467,22 @@ impl AppState {
         } else {
             None
         };
+        let mut sources = vec![];
         let mut broker = {
             let refs = lock(&self.references)?;
             refs.as_ref()
                 .filter(|_| {
                     request.action != Action::Autocomplete && request.action != Action::Probe
                 })
-                .map(|r| Broker::new(&r.revision))
+                .map(|r| {
+                    let mut b = Broker::new(&r.revision);
+                    if request.action == Action::SkillDraft {
+                        sources = b.seed(r, 6, 8000);
+                    }
+                    b
+                })
         };
-        let mut evidence = json!({"brokerEnabled":broker.is_some(),"excerpts":[]});
+        let mut evidence = json!({"brokerEnabled":broker.is_some(),"excerpts":sources});
         let make_response = |output, sources| AiResponse {
             request_id: request.request_id.clone(),
             generation,
@@ -563,7 +570,6 @@ impl AppState {
             Action::Probe => 20,
             _ => 90,
         };
-        let mut sources = vec![];
         let work = async {
             for round in 0..=2 {
                 let envelope = prompt::build(

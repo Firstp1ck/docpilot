@@ -1689,6 +1689,10 @@ fn codex_schema_wraps_root_union_and_infers_enum_types() {
     assert_eq!(wrapped["type"], "object");
     assert_eq!(wrapped["required"], json!(["response"]));
     assert_eq!(wrapped["properties"]["response"]["anyOf"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"]["enum"],
+        json!([1, 2, 3, 4, 5, 6])
+    );
     assert!(wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"].get("minimum").is_none());
 
     let (edit, edit_unwrap) =
