@@ -38,7 +38,15 @@ export function App() {
   );
 }
 function AppShell() {
-  const { theme, setTheme, locale, setLocale, t } = usePreferences();
+  const {
+    theme,
+    setTheme,
+    locale,
+    setLocale,
+    trackAiChanges,
+    setTrackAiChanges,
+    t,
+  } = usePreferences();
   const labels = {
     providers: t("app.tab.providers"),
     skill: t("app.tab.skill"),
@@ -258,6 +266,20 @@ function AppShell() {
                       <option value="de">{t("app.lang.de")}</option>
                     </select>
                   </label>
+                  <div className="app-preference-toggle">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        aria-describedby="track-ai-changes-description"
+                        checked={trackAiChanges}
+                        onChange={(e) => setTrackAiChanges(e.target.checked)}
+                      />
+                      {t("editor.trackChanges")}
+                    </label>
+                    <small id="track-ai-changes-description">
+                      {t("app.trackAiChangesDesc")}
+                    </small>
+                  </div>
                 </div>
                 <div
                   role="tablist"

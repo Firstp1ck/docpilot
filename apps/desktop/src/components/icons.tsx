@@ -419,6 +419,33 @@ export function IconRefresh({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconEdit({ size = 14, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M11.3 2.3a1.4 1.4 0 0 1 2 2L5.6 12l-2.9.8.8-2.9 7.8-7.6Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.7 3.9 12.1 6.3"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function IconSparkles({ size = 13, className }: IconProps) {
   return (
     <svg

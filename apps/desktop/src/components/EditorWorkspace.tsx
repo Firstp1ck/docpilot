@@ -34,14 +34,17 @@ import {
   scopeTargets,
   type InlineContext,
 } from "../editor/InlineContext";
+import type { SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
 import { usePreferences } from "../preferences";
 import {
+  IconArrowLeft,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
   IconClose,
   IconDocBrand,
+  IconEdit,
   IconSave,
   IconSettings,
   IconSparkles,
@@ -96,7 +99,7 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t } = usePreferences();
+  const { t, trackAiChanges } = usePreferences();
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -112,11 +115,13 @@ export function EditorWorkspace({
       "edit",
     ),
     [prompt, setPrompt] = useState(""),
-    [tracked, setTracked] = useState(true),
+    [editingInstruction, setEditingInstruction] = useState(false),
+    [instructionDraft, setInstructionDraft] = useState(""),
     [review, setReview] = useState<Review>(),
     [answer, setAnswer] = useState<{ text: string; sources: Chunk[] }>(),
     [coverage, setCoverage] = useState<{ covered: number; total: number }>();
   const [popup, setPopup] = useState(false),
+    [popupEdited, setPopupEdited] = useState(false),
     [passive, setPassive] = useState(false),
     [scope, setScope] = useState(false),
     [context, setContext] = useState<InlineContext>(),
@@ -127,6 +132,7 @@ export function EditorWorkspace({
       left: number;
       top?: number;
       bottom?: number;
+      maxHeight?: number;
       docked: boolean;
     }>({ left: 12, bottom: 12, docked: true }),
     [pillPosition, setPillPosition] = useState<{ left: number; top: number }>();
@@ -134,6 +140,7 @@ export function EditorWorkspace({
     savedScroll = useRef({ top: 0, left: 0 });
   const popupRef = useRef<HTMLDivElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
+    inlinePromptRef = useRef<HTMLTextAreaElement>(null),
     menuRef = useRef<HTMLDivElement>(null),
     demoRef = useRef<HTMLDivElement>(null),
     fileButton = useRef<HTMLButtonElement>(null),
@@ -146,7 +153,11 @@ export function EditorWorkspace({
   const [undoRevision, setUndoRevision] = useState<string>();
   const editor = useRef<SuperDocRef>(null),
     core = useRef<EditorCore | undefined>(undefined),
-    completion = useRef<AutocompleteController | undefined>(undefined);
+    completion = useRef<AutocompleteController | undefined>(undefined),
+    paragraphHighlight = useRef<SuperDocVisualHandle | undefined>(undefined),
+    pulseTimer = useRef<number | undefined>(undefined),
+    pulseParity = useRef(0),
+    highlightBlockIds = useRef<string[]>([]);
   const unsavedRef = useRef(false),
     modifiedRef = useRef(false),
     mutating = useRef(false),
@@ -445,11 +456,15 @@ export function EditorWorkspace({
       setSaving(false);
     }
   }
-  async function run() {
+  async function run(
+    instructionText = prompt,
+    options?: { keepView?: boolean },
+  ) {
     if (
       !core.current ||
       !opened ||
       !skill.active ||
+      !instructionText.trim() ||
       !connectionReady ||
       !consent ||
       task.busy ||
@@ -458,8 +473,11 @@ export function EditorWorkspace({
     )
       return;
     completion.current?.invalidate();
-    setReview(undefined);
-    setAnswer(undefined);
+    if (!options?.keepView) {
+      setReview(undefined);
+      setAnswer(undefined);
+    }
+    setEditingInstruction(false);
     setError("");
     const epoch = switchEpoch.current;
     await task.run(async (id, valid) => {
@@ -478,7 +496,7 @@ export function EditorWorkspace({
           "This scope has no eligible paragraph. Human revisions, comments and unsupported paragraphs remain protected. Choose another scope.",
         );
       const request = {
-        ...newRequest(provider, mode, prompt),
+        ...newRequest(provider, mode, instructionText),
         requestId: id,
         docId: opened.session.id,
         snapshot: snapshot.id,
@@ -564,7 +582,7 @@ export function EditorWorkspace({
       );
       await core.current.apply(
         { ...review.proposal, ops: selected },
-        tracked,
+        trackAiChanges,
         new Set(review.sources.map((s) => s.id)),
       );
       modifiedRef.current = true;
@@ -698,38 +716,87 @@ export function EditorWorkspace({
     setPassive(false);
     editorFocus();
   }
-  async function capture(passiveOnly = false) {
+  const canFollowCursor =
+    popup &&
+    !review &&
+    !answer &&
+    !task.busy &&
+    !locked &&
+    !scope &&
+    !undoRevision &&
+    !prompt.trim() &&
+    !popupEdited;
+  const canFollowCursorRef = useRef(canFollowCursor);
+  canFollowCursorRef.current = canFollowCursor;
+  async function capture(
+    mode: "explicit" | "passive" | "follow" = "explicit",
+  ) {
     const instance = editor.current?.getInstance();
     if (!instance || !readyRef.current || composing.current) return;
     const generation = ++captureEpoch.current;
-    if (!passiveOnly) setContext(undefined);
+    if (mode === "explicit") setContext(undefined);
     try {
       const next = await captureInline(instance);
       if (
         generation !== captureEpoch.current ||
-        (popupOpen.current && passiveOnly)
+        (popupOpen.current && mode === "passive") ||
+        (mode === "follow" && !canFollowCursorRef.current)
       )
         return;
       setCoverage(next.coverage);
       const native = instance.ui.selection.getSnapshot();
       if (native.activeCommentIds.length || native.activeChangeIds.length) {
         setPassive(false);
-        if (!passiveOnly)
+        if (mode === "explicit")
           task.setNotice(
             "This paragraph contains a human revision or comment. Choose another body paragraph, or explicitly choose Document (bounded).",
           );
+        else if (mode === "follow") setContext(undefined);
         return;
       }
       setContext(next);
       setCoverage(next.coverage);
-      if (passiveOnly) setPassive(true);
+      if (mode === "passive") setPassive(true);
     } catch (e) {
-      if (!passiveOnly) {
+      if (mode === "explicit") {
         setContext(undefined);
         task.setNotice(message(e));
+      } else if (mode === "follow") {
+        setContext(undefined);
       }
     }
   }
+  useEffect(() => {
+    if (!popup) setPopupEdited(false);
+  }, [popup]);
+  useEffect(() => {
+    if (!popup || (!review && !answer)) setEditingInstruction(false);
+  }, [popup, review, answer]);
+  useEffect(() => {
+    if (!ready || !visible || !canFollowCursor) return;
+    const instance = editor.current?.getInstance();
+    if (!instance) return;
+    let initialized = false;
+    let lastKey = "";
+    const unsubscribe = instance.ui.selection.subscribe(({ snapshot }) => {
+      if (snapshot.status !== "ready") return;
+      const key = JSON.stringify({
+        target: snapshot.selectionTarget,
+        comments: snapshot.activeCommentIds,
+        changes: snapshot.activeChangeIds,
+        table: snapshot.tableSelection ?? null,
+      });
+      if (!initialized) {
+        initialized = true;
+        lastKey = key;
+        return;
+      }
+      if (key === lastKey) return;
+      lastKey = key;
+      if (canFollowCursorRef.current) void capture("follow");
+    });
+    return () => unsubscribe();
+  }, [ready, visible, canFollowCursor]);
   function toggleMenu(next: "file" | "demo") {
     overlayEpoch.current++;
     completion.current?.invalidate();
@@ -803,30 +870,194 @@ export function EditorWorkspace({
       if (generation === overlayEpoch.current) task.setNotice(message(error));
     }
   }
-  async function showTarget(next = target) {
-    if (!next) return;
+  function clearHighlight() {
+    window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = undefined;
+    highlightBlockIds.current = [];
     try {
-      const result = await editor
-        .current!.getInstance()!
-        .ui.viewport.scrollIntoView({
-          target: {
-            kind: "text",
-            blockId: next.nativeId,
-            range: { start: 0, end: next.text.length },
-          },
-          block: "center",
-          behavior: "auto",
-        });
-      if (!result.success)
-        task.setNotice(
-          "Paragraph could not be revealed. Its change remains available here.",
-        );
+      paragraphHighlight.current?.clear();
     } catch {
-      task.setNotice(
-        "Paragraph could not be revealed. Its change remains available here.",
-      );
+      paragraphHighlight.current = undefined;
     }
   }
+  function disposeHighlight() {
+    window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = undefined;
+    highlightBlockIds.current = [];
+    try {
+      paragraphHighlight.current?.dispose();
+    } catch {
+      // Ignore cleanup failures after the underlying SuperDoc instance is torn down.
+    }
+    paragraphHighlight.current = undefined;
+  }
+  function paintParagraphHighlight(blockIds: string[], pulse: boolean) {
+    const instance = editor.current?.getInstance();
+    if (!instance || !readyRef.current || !blockIds.length) {
+      clearHighlight();
+      return;
+    }
+    try {
+      if (!paragraphHighlight.current) {
+        paragraphHighlight.current = instance.ui.decorations.highlight(
+          "docpilot-paragraph-reveal",
+          {
+            className: "docpilot-paragraph-highlight",
+            scope: "block",
+          },
+        );
+      }
+      window.clearTimeout(pulseTimer.current);
+      pulseTimer.current = undefined;
+      highlightBlockIds.current = [...blockIds];
+      const pulseClass = pulse
+        ? `docpilot-paragraph-highlight docpilot-paragraph-pulse-${(pulseParity.current ^= 1)}`
+        : "docpilot-paragraph-highlight";
+      paragraphHighlight.current.replace(
+        blockIds.map((blockId) => ({
+          target: {
+            kind: "text" as const,
+            blockId,
+            range: { start: 0, end: 0 },
+          },
+          className: pulseClass,
+        })),
+      );
+      if (pulse) {
+        const expected = [...blockIds];
+        pulseTimer.current = window.setTimeout(() => {
+          pulseTimer.current = undefined;
+          if (
+            popupOpen.current &&
+            highlightBlockIds.current.length === expected.length &&
+            highlightBlockIds.current.every((id, i) => id === expected[i])
+          ) {
+            paintParagraphHighlight(expected, false);
+          } else if (!popupOpen.current) {
+            clearHighlight();
+          }
+        }, 1400);
+      }
+    } catch {
+      paragraphHighlight.current = undefined;
+    }
+  }
+  async function revealParagraphs(
+    blockIds: string[],
+    primaryRange: { start: number; end: number },
+    errorMessage: string,
+  ) {
+    const instance = editor.current?.getInstance();
+    const primaryId = blockIds[0];
+    if (!instance || !primaryId) return;
+    const rectAddress: SelectionTarget = {
+      kind: "selection",
+      start: { kind: "text", blockId: primaryId, offset: primaryRange.start },
+      end: { kind: "text", blockId: primaryId, offset: primaryRange.end },
+    };
+    const pageRect = document
+      .querySelector<HTMLElement>(".production-editor .superdoc-page")
+      ?.getBoundingClientRect();
+    const paragraphBox = (rect: {
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }) => ({
+      left: pageRect ? Math.min(rect.left, pageRect.left) : rect.left,
+      right: pageRect ? Math.max(rect.right, pageRect.right) : rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+    });
+    const isUnobstructed = (rect: {
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }) => {
+      const scrollport = scrollportRef.current;
+      if (!scrollport) return false;
+      const vp = scrollport.getBoundingClientRect();
+      const box = paragraphBox(rect);
+      if (box.top < vp.top + 16 || box.bottom > vp.bottom - 16) return false;
+      const pop = popupRef.current?.getBoundingClientRect();
+      if (
+        pop &&
+        pop.width > 0 &&
+        pop.height > 0 &&
+        box.left < pop.right + 8 &&
+        box.right > pop.left - 8 &&
+        box.top < pop.bottom + 8 &&
+        box.bottom > pop.top - 8
+      )
+        return false;
+      return true;
+    };
+    try {
+      const initialRect = instance.ui.viewport.getRect({
+        target: rectAddress,
+      }).rect;
+      const alreadyClear = !!initialRect && isUnobstructed(initialRect);
+      const result = await instance.ui.viewport.scrollIntoView({
+        target: {
+          kind: "text",
+          blockId: primaryId,
+          range: primaryRange,
+        },
+        block: alreadyClear ? "nearest" : "start",
+        behavior: "auto",
+      });
+      if (!result.success) {
+        task.setNotice(errorMessage);
+        return;
+      }
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+      const scrollport = scrollportRef.current;
+      const paintedRect = instance.ui.viewport.getRect({
+        target: rectAddress,
+      }).rect;
+      if (scrollport && paintedRect && !isUnobstructed(paintedRect)) {
+        const vp = scrollport.getBoundingClientRect();
+        const desiredTop = vp.top + 56;
+        scrollport.scrollTop = Math.max(
+          0,
+          scrollport.scrollTop + (paintedRect.top - desiredTop),
+        );
+      }
+      paintParagraphHighlight(blockIds, true);
+    } catch (e) {
+      task.setNotice(errorMessage || message(e));
+    }
+  }
+  async function showTarget(next = target) {
+    if (!next) return;
+    await revealParagraphs(
+      [next.nativeId],
+      { start: 0, end: next.text.length },
+      t("editor.paragraphRevealReviewError"),
+    );
+  }
+  useEffect(() => {
+    return () => disposeHighlight();
+  }, [loadKey]);
+  useEffect(() => {
+    if (!ready || !visible || !popup) {
+      clearHighlight();
+      return;
+    }
+    const activeIds = target
+      ? [target.nativeId]
+      : !review && !answer && !scope && context?.ids.length
+        ? context.ids
+        : [];
+    if (!activeIds.length) {
+      clearHighlight();
+      return;
+    }
+    paintParagraphHighlight(activeIds, false);
+  }, [ready, visible, popup, target?.nativeId, review, answer, scope, context]);
   useLayoutEffect(() => {
     if (!ready || !visible) return;
     const instance = editor.current?.getInstance();
@@ -851,6 +1082,9 @@ export function EditorWorkspace({
         ? ui.selection.getAnchorRect({ placement: "end" })
         : undefined;
       const host = ui.viewport.getHost()?.getBoundingClientRect();
+      const pageRect = document
+        .querySelector<HTMLElement>(".production-editor .superdoc-page")
+        ?.getBoundingClientRect();
       // Native comment cards occupy a separate lane, outside public text-target geometry.
       const commentRects = Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -885,11 +1119,19 @@ export function EditorWorkspace({
             2,
           )
         : 400;
-      const height = Math.min(naturalHeight, window.innerHeight - 112);
+      const maxPopoverHeight = window.innerHeight - 112;
+      const height = Math.min(naturalHeight, maxPopoverHeight);
+      const minAnchoredHeight = Math.min(height, 420);
       const left = Math.max(
         12,
         Math.min(rect?.left ?? window.innerWidth - width - 24, right - width),
       );
+      const targetLeft =
+        rect && pageRect ? Math.min(rect.left, pageRect.left) : (rect?.left ?? 0);
+      const targetRight =
+        rect && pageRect
+          ? Math.max(rect.right, pageRect.right)
+          : (rect?.right ?? 0);
       const overlapsComment = (x: number, y: number, h: number) =>
         commentRects.some(
           (comment) =>
@@ -898,40 +1140,103 @@ export function EditorWorkspace({
             y < comment.bottom + 8 &&
             y + h > comment.top - 8,
         );
+      const overlapsTarget = (x: number, y: number, h: number) =>
+        !!rect &&
+        rect.height > 0 &&
+        x < targetRight + 8 &&
+        x + width > targetLeft - 8 &&
+        y < rect.bottom + 8 &&
+        y + h > rect.top - 8;
+      const scrollTop = scrollportRef.current?.scrollTop ?? 0;
+      const topClearance = scrollTop > 40 ? 56 : 96;
+      const availableBelow = rect
+        ? window.innerHeight - 12 - (rect.bottom + 8)
+        : 0;
+      const availableAbove = rect ? rect.top - 8 - topClearance : 0;
       if (
         rect &&
-        !overlapsComment(left, rect.bottom + 8, height) &&
-        rect.top >= 96 &&
-        rect.bottom + 8 + height <= window.innerHeight - 12
+        rect.top >= topClearance &&
+        availableBelow >= minAnchoredHeight &&
+        !overlapsComment(left, rect.bottom + 8, Math.min(height, availableBelow))
       )
-        setPosition({ left, top: rect.bottom + 8, docked: false });
+        setPosition({
+          left,
+          top: rect.bottom + 8,
+          maxHeight: Math.min(maxPopoverHeight, availableBelow),
+          docked: false,
+        });
       else if (
         rect &&
-        !overlapsComment(left, rect.top - height - 8, height) &&
-        rect.top - height - 8 >= 100 &&
-        rect.top <= window.innerHeight - 12
+        rect.top <= window.innerHeight - 12 &&
+        availableAbove >= minAnchoredHeight &&
+        !overlapsComment(
+          left,
+          rect.top - 8 - Math.min(height, availableAbove),
+          Math.min(height, availableAbove),
+        )
       )
-        setPosition({ left, top: rect.top - height - 8, docked: false });
-      else {
-        const dockLeft = Math.max(
-          12,
-          Math.min(((host?.left ?? 0) + right - width) / 2, right - width - 12),
-        );
-        const dockHeight = Math.min(height, 560);
-        const candidates = [dockLeft, Math.max(12, right - width - 12), 12];
         setPosition({
-          left:
+          left,
+          bottom: window.innerHeight - (rect.top - 8),
+          maxHeight: Math.min(maxPopoverHeight, availableAbove),
+          docked: false,
+        });
+      else {
+        const dockHeight = Math.min(height, 560, maxPopoverHeight);
+        const bottomDockY = window.innerHeight - 12 - dockHeight;
+        const topDockY = topClearance;
+        const pageRightEdge = pageRect?.right ?? host?.right ?? 0;
+        const rightGutterLeft = pageRightEdge + 12;
+        const canDockRightGutter =
+          pageRightEdge > 0 &&
+          rightGutterLeft + width <= window.innerWidth - 12 &&
+          !overlapsComment(rightGutterLeft, bottomDockY, dockHeight) &&
+          !overlapsTarget(rightGutterLeft, bottomDockY, dockHeight);
+        if (canDockRightGutter) {
+          setPosition({
+            left: rightGutterLeft,
+            bottom: 12,
+            docked: true,
+          });
+        } else {
+          const dockLeft = Math.max(
+            12,
+            Math.min(((host?.left ?? 0) + right - width) / 2, right - width - 12),
+          );
+          const candidates = [dockLeft, Math.max(12, right - width - 12), 12];
+          const bottomLeft =
             candidates.find(
               (x) =>
-                !overlapsComment(
-                  x,
-                  window.innerHeight - 12 - dockHeight,
-                  dockHeight,
-                ),
-            ) ?? dockLeft,
-          bottom: 12,
-          docked: true,
-        });
+                !overlapsComment(x, bottomDockY, dockHeight) &&
+                !overlapsTarget(x, bottomDockY, dockHeight),
+            ) ??
+            candidates.find((x) => !overlapsComment(x, bottomDockY, dockHeight)) ??
+            dockLeft;
+          const topLeft =
+            candidates.find(
+              (x) =>
+                !overlapsComment(x, topDockY, dockHeight) &&
+                !overlapsTarget(x, topDockY, dockHeight),
+            ) ??
+            candidates.find((x) => !overlapsComment(x, topDockY, dockHeight)) ??
+            dockLeft;
+          if (
+            overlapsTarget(bottomLeft, bottomDockY, dockHeight) &&
+            !overlapsTarget(topLeft, topDockY, dockHeight)
+          ) {
+            setPosition({
+              left: topLeft,
+              top: topDockY,
+              docked: true,
+            });
+          } else {
+            setPosition({
+              left: bottomLeft,
+              bottom: 12,
+              docked: true,
+            });
+          }
+        }
       }
     }
     place();
@@ -996,7 +1301,35 @@ export function EditorWorkspace({
         : undefined,
     );
   }
+  function startInlineInstructionEdit() {
+    setInstructionDraft(prompt);
+    setEditingInstruction(true);
+    requestAnimationFrame(() => {
+      const el = inlinePromptRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }
+  function submitInlineInstruction() {
+    if (
+      !ready ||
+      task.busy ||
+      locked ||
+      blocked ||
+      !instructionDraft.trim() ||
+      !consent ||
+      !connectionReady ||
+      (!context && !scope)
+    )
+      return;
+    const nextPrompt = instructionDraft;
+    setPrompt(nextPrompt);
+    setEditingInstruction(false);
+    void run(nextPrompt, { keepView: true });
+  }
   function changeInstruction() {
+    setEditingInstruction(false);
     setReview(undefined);
     setAnswer(undefined);
     setCoverage(undefined);
@@ -1357,7 +1690,7 @@ export function EditorWorkspace({
             requestAnimationFrame(() =>
               requestAnimationFrame(() => {
                 if (epoch === captureEpoch.current && !popupOpen.current)
-                  void capture(true);
+                  void capture("passive");
               }),
             );
           }}
@@ -1442,6 +1775,7 @@ export function EditorWorkspace({
                   setUndoRevision(undefined);
                   setPassive(false);
                   setContext(undefined);
+                  if (popupOpen.current) setPopupEdited(true);
                   task.setNotice(t("editor.docChanged"));
                   if (!savingRef.current && !popupOpen.current)
                     completion.current?.input();
@@ -1481,30 +1815,47 @@ export function EditorWorkspace({
             left: position.left,
             top: position.top,
             bottom: position.bottom,
+            maxHeight: position.maxHeight,
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
-              collapse();
+              if (editingInstruction) setEditingInstruction(false);
+              else collapse();
             }
             if (e.ctrlKey && e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (!review && !answer) void run();
+              if (editingInstruction) submitInlineInstruction();
+              else if (!review && !answer) void run();
             }
           }}
         >
           <header className="popover-header">
-            <strong>
-              {review
-                ? t("editor.changeOf", {
-                    current: Math.min(activeCard + 1, cards.length),
-                    total: cards.length,
-                  })
-                : answer
-                  ? t("editor.response")
-                  : t("editor.writeWithAi")}
-            </strong>
+            <div className="popover-header-title">
+              {(review || answer) && (
+                <button
+                  type="button"
+                  className="bar-button icon-button"
+                  aria-label={t("editor.changeInstruction")}
+                  title={t("editor.changeInstruction")}
+                  disabled={locked || task.busy}
+                  onClick={changeInstruction}
+                >
+                  <IconArrowLeft size={14} />
+                </button>
+              )}
+              <strong>
+                {review
+                  ? t("editor.changeOf", {
+                      current: Math.min(activeCard + 1, cards.length),
+                      total: cards.length,
+                    })
+                  : answer
+                    ? t("editor.response")
+                    : t("editor.writeWithAi")}
+              </strong>
+            </div>
             <button
               type="button"
               className="bar-button icon-button"
@@ -1634,51 +1985,21 @@ export function EditorWorkspace({
                         disabled={task.busy || locked}
                       />
                     </label>
-                    {(mode === "edit" || mode === "formatting") && (
-                      <label className="check track-check">
-                        <input
-                          type="checkbox"
-                          checked={tracked}
-                          disabled={locked}
-                          onChange={(e) => setTracked(e.target.checked)}
-                        />
-                        {t("editor.trackChanges")}
-                      </label>
-                    )}
                     {context && (
                       <button
+                        type="button"
                         className="text-button"
-                        onClick={() => {
-                          void editor
-                            .current!.getInstance()!
-                            .ui.viewport.scrollIntoView({
-                              target: {
-                                kind: "text",
-                                blockId: context.ids[0],
-                                range: { start: 0, end: 0 },
-                              },
-                              block: "center",
-                              behavior: "auto",
-                            })
-                            .then((result) => {
-                              if (!result.success)
-                                task.setNotice(t("editor.paragraphRevealError"));
-                            })
-                            .catch((e) => task.setNotice(message(e)));
-                        }}
+                        onClick={() =>
+                          void revealParagraphs(
+                            context.ids,
+                            { start: 0, end: 0 },
+                            t("editor.paragraphRevealError"),
+                          )
+                        }
                       >
                         {t("editor.showParagraph")}
                       </button>
                     )}
-                    <p className="privacy-note">
-                      {scopeLabel} → {providerNames[provider]} ·{" "}
-                      {t("editor.privacyActiveSkill", {
-                        hash: skillHash.slice(0, 12),
-                      })}
-                      {references.root
-                        ? t("editor.privacyWithRefs")
-                        : t("editor.privacyNoRefs")}
-                    </p>
                     {!connectionReady && (
                       <div className="feedback warning">
                         {t("editor.warnTestConnection", {
@@ -1742,27 +2063,85 @@ export function EditorWorkspace({
                 )}
                 {(review || answer) && (
                   <div className="instruction-summary">
-                    <strong>{t("editor.yourInstruction")}</strong>
-                    <p>{prompt}</p>
-                    <button
-                      className="text-button"
-                      onClick={changeInstruction}
-                      disabled={locked}
-                    >
-                      {t("editor.changeInstruction")}
-                    </button>
-                    <small>{t("editor.changeInstructionHint")}</small>
-                    {review && (
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={tracked}
-                          disabled={locked}
-                          onChange={(e) => setTracked(e.target.checked)}
-                        />
-                        {t("editor.trackChanges")}
-                      </label>
-                    )}
+                    <div className="instruction-quote">
+                      <div className="instruction-quote-header">
+                        <strong>{t("editor.yourInstruction")}</strong>
+                        {!editingInstruction && (
+                          <button
+                            type="button"
+                            className="secondary icon-button instruction-edit-button"
+                            aria-label={t("editor.editInstruction")}
+                            title={t("editor.editInstruction")}
+                            onClick={startInlineInstructionEdit}
+                            disabled={locked || task.busy}
+                          >
+                            <IconEdit />
+                          </button>
+                        )}
+                      </div>
+                      {editingInstruction ? (
+                        <div className="instruction-inline-editor">
+                          <textarea
+                            ref={inlinePromptRef}
+                            aria-label={t("editor.editInstructionAria")}
+                            value={instructionDraft}
+                            onChange={(e) =>
+                              setInstructionDraft(e.target.value)
+                            }
+                            placeholder={t("editor.instructionPlaceholder")}
+                            rows={3}
+                            disabled={task.busy || locked}
+                          />
+                          <div className="instruction-inline-actions">
+                            <button
+                              type="button"
+                              className="small"
+                              disabled={
+                                !ready ||
+                                task.busy ||
+                                locked ||
+                                blocked ||
+                                !instructionDraft.trim() ||
+                                !consent ||
+                                !connectionReady ||
+                                (!context && !scope)
+                              }
+                              onClick={submitInlineInstruction}
+                            >
+                              {t("editor.updateInstruction")}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary small"
+                              disabled={task.busy}
+                              onClick={() => setEditingInstruction(false)}
+                            >
+                              {t("editor.cancel")}
+                            </button>
+                            <small>{t("editor.ctrlEnterHint")}</small>
+                          </div>
+                        </div>
+                      ) : (
+                        <blockquote className="instruction-quote-text">
+                          {prompt}
+                        </blockquote>
+                      )}
+                      {task.busy && (
+                        <div className="instruction-updating" role="status">
+                          <span>{t("wizard.working")}</span>
+                          <button
+                            type="button"
+                            className="secondary small"
+                            onClick={() => {
+                              task.cancel();
+                              task.setNotice(t("editor.cancelledNotice"));
+                            }}
+                          >
+                            {t("editor.cancel")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
                 {coverage && (
@@ -1919,14 +2298,14 @@ export function EditorWorkspace({
                 <>
                   <div className="actions">
                     <button
-                      disabled={locked}
+                      disabled={locked || task.busy}
                       onClick={() => void accept([selectedCard.target])}
                     >
                       {t("editor.accept")}
                     </button>
                     <button
                       className="secondary"
-                      disabled={locked}
+                      disabled={locked || task.busy}
                       onClick={() => reject()}
                     >
                       {t("editor.reject")}
@@ -1935,14 +2314,14 @@ export function EditorWorkspace({
                   <div className="actions">
                     <button
                       className="secondary small"
-                      disabled={locked}
+                      disabled={locked || task.busy}
                       onClick={() => void accept()}
                     >
                       {t("editor.acceptAll", { count: cards.length })}
                     </button>
                     <button
                       className="text-button small"
-                      disabled={locked}
+                      disabled={locked || task.busy}
                       onClick={() => reject(true)}
                     >
                       {t("editor.rejectAll", { count: cards.length })}

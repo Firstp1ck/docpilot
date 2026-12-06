@@ -106,6 +106,16 @@ async function settings(
 async function back(page: Page) {
   await page.getByRole("button", { name: "Back to document" }).click();
 }
+async function setTrackChanges(page: Page, enabled: boolean) {
+  await settings(page, "AI provider");
+  const checkbox = page.getByRole("checkbox", {
+    name: "Track AI Changes",
+    exact: true,
+  });
+  if (enabled) await checkbox.check();
+  else await checkbox.uncheck();
+  await back(page);
+}
 async function compose(page: Page, documentScope = true) {
   const button = page.getByRole("button", { name: /^(AI|Review \(\d+\))$/ });
   if (
@@ -427,6 +437,9 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   await instruction.fill(
     "Clarify the last ordinary paragraph using the reference release guidance.",
   );
+  await expect(
+    page.getByRole("checkbox", { name: "Track AI Changes", exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
     .last()
@@ -434,6 +447,9 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   await expect(
     page.getByRole("region", { name: "Proposed changes" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Track AI Changes", exact: true }),
+  ).toHaveCount(0);
   await expect(page.getByText("A.md · Release approval")).toBeVisible();
   await expect(page.getByText("B.txt · Text")).toBeVisible();
   await expect(
@@ -473,6 +489,12 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   );
   expect(accepted.result.deletions).toEqual(
     expect.arrayContaining(before.deletions),
+  );
+  expect(accepted.result.insertions.length).toBeGreaterThan(
+    before.insertions.length,
+  );
+  expect(accepted.result.deletions.length).toBeGreaterThan(
+    before.deletions.length,
   );
   expect(accepted.result.paragraphs.join("\n")).toContain(
     "Review the released value",
@@ -546,10 +568,7 @@ test("multiple cards: per-card acceptance retains safe remaining targets, Accept
 }) => {
   await activate(page, true);
   await open(page);
-  await compose(page);
-  await page
-    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
-    .uncheck();
+  await setTrackChanges(page, false);
   await compose(page);
   const instruction = page.getByRole("textbox", { name: "AI instruction" });
   await instruction.fill("Clarify all ordinary paragraphs.");
@@ -601,6 +620,9 @@ test("multiple cards: per-card acceptance retains safe remaining targets, Accept
   await shot(page, "14-heading-preview");
   await page.getByRole("button", { name: /^Reject all/ }).click();
   const saved = await save(page, "multiple-accepted");
+  const before = oracle(resolve(root, "tests/fixtures/docx/human-review.docx"));
+  expect(saved.result.insertions).toEqual(before.insertions);
+  expect(saved.result.deletions).toEqual(before.deletions);
   expect(saved.result.paragraphs).toEqual([
     "obsolete valuereviewed value",
     "Review the released value",
@@ -1385,10 +1407,8 @@ test("four document-level cards across pages remain reachable when collapsed and
     await page.keyboard.press("Enter");
     await page.keyboard.insertText(duplicate);
   }
+  await setTrackChanges(page, false);
   await compose(page);
-  await page
-    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
-    .uncheck();
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Clarify all ordinary paragraphs.");
@@ -1691,10 +1711,8 @@ test("unsafe remap keeps the accepted change and requires a new preview for the 
       return result;
     };
   });
+  await setTrackChanges(page, false);
   await compose(page);
-  await page
-    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
-    .uncheck();
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Clarify all ordinary paragraphs.");
@@ -1751,10 +1769,8 @@ test("failed guarded rollback blocks both saves and resumes the verified checkpo
       }
     };
   });
+  await setTrackChanges(page, false);
   await compose(page);
-  await page
-    .getByRole("checkbox", { name: "Track AI Changes", exact: true })
-    .uncheck();
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Clarify all ordinary paragraphs.");
@@ -1764,9 +1780,7 @@ test("failed guarded rollback blocks both saves and resumes the verified checkpo
   await expect(
     page.getByRole("button", { name: "Review (2)", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Accept all (2)", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Accept all (2)", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Save checkpoint", exact: true }),
   ).toBeDisabled();
@@ -1802,6 +1816,14 @@ test("failed guarded rollback blocks both saves and resumes the verified checkpo
 test("appearance and language settings switch to dark mode and German and persist across reload", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("docpilot-ui-prefs-v1")) {
+      localStorage.setItem(
+        "docpilot-ui-prefs-v1",
+        JSON.stringify({ theme: "light", locale: "en" }),
+      );
+    }
+  });
   await page.goto("/");
   await page
     .getByRole("button", { name: "Switch to dark mode", exact: true })
@@ -1835,18 +1857,33 @@ test("appearance and language settings switch to dark mode and German and persis
   await expect(
     page.getByRole("dialog", { name: "Inline-KI-Eingabe" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "KI-Änderungen nachverfolgen" }),
+  ).toHaveCount(0);
   await shot(page, "dark-de-editor");
   await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Einstellungen", exact: true }),
   ).toBeVisible();
+  const trackToggleDe = page.getByRole("checkbox", {
+    name: "KI-Änderungen nachverfolgen",
+    exact: true,
+  });
+  await expect(trackToggleDe).toBeChecked();
   await shot(page, "dark-de-settings");
+  await trackToggleDe.uncheck();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await expect(
     page.getByRole("heading", { name: "Einstellungen", exact: true }),
   ).toBeVisible();
+  await expect(trackToggleDe).not.toBeChecked();
+  await trackToggleDe.focus();
+  await trackToggleDe.press("Space");
+  await expect(trackToggleDe).toBeChecked();
+  await page.reload();
+  await expect(trackToggleDe).toBeChecked();
   await page.getByLabel("Darstellung", { exact: true }).selectOption("light");
   await page.getByLabel("App-Sprache", { exact: true }).selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -1854,4 +1891,210 @@ test("appearance and language settings switch to dark mode and German and persis
   await expect(
     page.getByRole("heading", { name: "Settings", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Track AI Changes", exact: true }),
+  ).toBeChecked();
+  await shot(page, "light-en-settings");
+});
+
+test("Show paragraph highlights and scrolls targeted paragraphs clear of the AI popover", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  const box = (await body.boundingBox())!;
+  await page.mouse.click(box.x + 150, box.y + 220);
+  await page.keyboard.press("Control+k");
+  const showButton = page.getByRole("button", {
+    name: "Show paragraph",
+    exact: true,
+  });
+  await expect(showButton).toBeVisible();
+  const highlight = page.locator(".docpilot-paragraph-highlight");
+  await expect(highlight).toHaveCount(1);
+  await expect(page.getByText("Changes since checkpoint")).toHaveCount(0);
+
+  await showButton.click();
+  await expect(
+    page.locator(
+      ".docpilot-paragraph-pulse-0, .docpilot-paragraph-pulse-1",
+    ),
+  ).toHaveCount(1);
+  const singleOverlap = await page.evaluate(() => {
+    const target = document
+      .querySelector(".docpilot-paragraph-highlight")
+      ?.getBoundingClientRect();
+    const pop = document
+      .querySelector(".inline-popover")
+      ?.getBoundingClientRect();
+    if (!target || !pop) return true;
+    return (
+      target.left < pop.right &&
+      target.right > pop.left &&
+      target.top < pop.bottom &&
+      target.bottom > pop.top
+    );
+  });
+  expect(singleOverlap).toBe(false);
+
+  // Close popover, verify highlight clears, then grow document and test scrolled-away reveal
+  await page.keyboard.press("Escape");
+  await expect(highlight).toHaveCount(0);
+  await page.keyboard.press("Control+End");
+  for (let i = 1; i <= 55; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(`Reveal paragraph ${i}`);
+  }
+  await page.keyboard.press("Control+k");
+  await expect(showButton).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector(".production-editor")!.scrollTop = 0;
+  });
+  await showButton.click();
+  await expect(
+    page.locator(
+      ".docpilot-paragraph-pulse-0, .docpilot-paragraph-pulse-1",
+    ),
+  ).toHaveCount(1);
+  const scrolledState = await page.evaluate(() => {
+    const sec = document.querySelector(".production-editor")!;
+    const vp = sec.getBoundingClientRect();
+    const target = document
+      .querySelector(".docpilot-paragraph-highlight")
+      ?.getBoundingClientRect();
+    const pop = document
+      .querySelector(".inline-popover")
+      ?.getBoundingClientRect();
+    if (!target || !pop) return { visible: false, overlaps: true, scrollTop: 0 };
+    return {
+      visible: target.top >= vp.top && target.bottom <= vp.bottom,
+      overlaps:
+        target.left < pop.right &&
+        target.right > pop.left &&
+        target.top < pop.bottom &&
+        target.bottom > pop.top,
+      scrollTop: sec.scrollTop,
+    };
+  });
+  expect(scrolledState.scrollTop).toBeGreaterThan(0);
+  expect(scrolledState.visible).toBe(true);
+  expect(scrolledState.overlaps).toBe(false);
+});
+
+test("AI composer popup follows cursor changes until AI interaction or changes begin", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  const box = (await body.boundingBox())!;
+  await page.mouse.click(box.x + 150, box.y + 220);
+  await page.keyboard.press("Control+End");
+  for (let i = 1; i <= 30; i++) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText(`Cursor target ${i}`);
+  }
+  await page.evaluate(() => {
+    document.querySelector(".production-editor")!.scrollTop = 0;
+  });
+
+  const line2 = (await page
+    .locator(".ts-para", { hasText: "Cursor target 2" })
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(line2.x + 40, line2.y + 7);
+  await page.keyboard.press("Control+k");
+  const highlight = page.locator(".docpilot-paragraph-highlight");
+  await expect(highlight).toContainText("Cursor target 2");
+  const initialPopupTop = await page
+    .locator(".inline-popover")
+    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
+  // Click another paragraph clear of the popover with no AI interaction -> popup and highlight move
+  const line25 = (await page
+    .locator(".ts-para", { hasText: "Cursor target 25" })
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(line25.x + 12, line25.y + 7);
+  await expect(highlight).toContainText("Cursor target 25");
+  const movedPopupTop = await page
+    .locator(".inline-popover")
+    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  expect(movedPopupTop).not.toBe(initialPopupTop);
+
+  // Keyboard navigation in editor also moves popup
+  await page.keyboard.press("ArrowUp");
+  await expect(highlight).toContainText("Cursor target 24");
+
+  // Once an instruction is typed, moving the cursor no longer retargets or moves the popup
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Keep this paragraph concise.");
+  const lockedPopupTop = await page
+    .locator(".inline-popover")
+    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const line2Again = (await page
+    .locator(".ts-para", { hasText: "Cursor target 2" })
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(line2Again.x + 40, line2Again.y + 7);
+  await page.waitForTimeout(300);
+  await expect(highlight).toContainText("Cursor target 24");
+  const afterClickPopupTop = await page
+    .locator(".inline-popover")
+    .evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  expect(afterClickPopupTop).toBe(lockedPopupTop);
+});
+
+test("instruction citation can be edited and updated inline without leaving the popup", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await page
+    .getByRole("textbox", { name: "AI instruction" })
+    .fill("Explain this paragraph.");
+  await page
+    .getByRole("button", { name: "Ask", exact: true })
+    .last()
+    .click();
+  await expect(page.locator(".answer")).toBeVisible();
+  const quote = page.locator(".instruction-quote");
+  await expect(quote).toContainText("Explain this paragraph.");
+  await shot(page, "instruction-citation-view");
+
+  // Click edit icon -> edits inline in the same popup without dismissing the answer
+  await page
+    .getByRole("button", { name: "Edit instruction", exact: true })
+    .click();
+  const inlineInput = page.getByRole("textbox", {
+    name: "Edit AI instruction",
+    exact: true,
+  });
+  await expect(inlineInput).toBeFocused();
+  await expect(page.locator(".answer")).toBeVisible();
+  await shot(page, "instruction-citation-edit");
+
+  // Escape exits inline edit without closing the AI popup
+  await page.keyboard.press("Escape");
+  await expect(inlineInput).toHaveCount(0);
+  await expect(page.locator(".answer")).toBeVisible();
+
+  // Edit again and update in place
+  await page
+    .getByRole("button", { name: "Edit instruction", exact: true })
+    .click();
+  await inlineInput.fill("Explain in one sentence.");
+  await page.getByRole("button", { name: "Update", exact: true }).click();
+  await expect(quote).toContainText("Explain in one sentence.");
+  await expect(page.locator(".answer")).toBeVisible();
 });

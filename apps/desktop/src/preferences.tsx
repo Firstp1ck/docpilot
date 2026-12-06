@@ -37,6 +37,8 @@ const en = {
   "app.language": "App language",
   "app.lang.en": "English",
   "app.lang.de": "Deutsch",
+  "app.trackAiChangesDesc":
+    "Record accepted AI edits as Word tracked changes by default.",
   "app.autoDisclosure":
     "Automatic suggestions send up to 1,500 preceding and 300 following characters at an ordinary body caret, plus your approved writing skill, to {provider} after a typing pause. Manual continuation sends the same context. Reference sharing must be approved for this provider when a folder is selected.",
   "app.createSkillHeading": "Create a writing skill",
@@ -292,10 +294,8 @@ const en = {
   "editor.showParagraph": "Show paragraph",
   "editor.paragraphRevealError":
     "Paragraph could not be revealed. Choose a fresh body selection.",
-  "editor.privacyActiveSkill": "Active skill {hash}.",
-  "editor.privacyWithRefs":
-    " Indexed reference excerpts may also be sent after approval.",
-  "editor.privacyNoRefs": " No reference excerpts.",
+  "editor.paragraphRevealReviewError":
+    "Paragraph could not be revealed. Its change remains available here.",
   "editor.warnTestConnection":
     "Test the {provider} connection before sending document text.",
   "editor.aiConnectionSettings": "AI connection settings",
@@ -310,9 +310,10 @@ const en = {
   "editor.suggestContinuation": "Suggest continuation · Ctrl+Space",
   "editor.retryAutomatic": "Retry automatic suggestions",
   "editor.yourInstruction": "Your instruction",
+  "editor.editInstruction": "Edit instruction",
+  "editor.editInstructionAria": "Edit AI instruction",
+  "editor.updateInstruction": "Update",
   "editor.changeInstruction": "Change instruction",
-  "editor.changeInstructionHint":
-    "Changing the instruction discards this preview.",
   "editor.blocksInspected": "{covered} of {total} document blocks inspected.",
   "editor.partialReview": "Partial review.",
   "editor.humanProtected":
@@ -372,6 +373,8 @@ const de: Record<TranslationKey, string> = {
   "app.language": "App-Sprache",
   "app.lang.en": "English",
   "app.lang.de": "Deutsch",
+  "app.trackAiChangesDesc":
+    "Übernommene KI-Änderungen standardmäßig als Word-Änderungsnachverfolgung aufzeichnen.",
   "app.autoDisclosure":
     "Automatische Vorschläge senden bei einer Tipp-Pause bis zu 1.500 vorhergehende und 300 nachfolgende Zeichen an einer normalen Textposition sowie Ihren freigegebenen Schreib-Skill an {provider}. Manuelle Fortsetzungen senden denselben Kontext. Bei ausgewähltem Ordner muss die Referenzfreigabe für diesen Anbieter genehmigt sein.",
   "app.createSkillHeading": "Schreib-Skill erstellen",
@@ -634,10 +637,8 @@ const de: Record<TranslationKey, string> = {
   "editor.showParagraph": "Absatz anzeigen",
   "editor.paragraphRevealError":
     "Der Absatz konnte nicht angezeigt werden. Wählen Sie eine neue Textstelle.",
-  "editor.privacyActiveSkill": "Aktiver Skill {hash}.",
-  "editor.privacyWithRefs":
-    " Indexierte Referenzauszüge können nach Freigabe ebenfalls gesendet werden.",
-  "editor.privacyNoRefs": " Keine Referenzauszüge.",
+  "editor.paragraphRevealReviewError":
+    "Der Absatz konnte nicht angezeigt werden. Die vorgeschlagene Änderung bleibt hier verfügbar.",
   "editor.warnTestConnection":
     "Prüfen Sie zuerst die {provider}-Verbindung, bevor Dokumenttext gesendet wird.",
   "editor.aiConnectionSettings": "KI-Verbindungseinstellungen",
@@ -653,9 +654,10 @@ const de: Record<TranslationKey, string> = {
   "editor.suggestContinuation": "Fortsetzung vorschlagen · Strg+Leertaste",
   "editor.retryAutomatic": "Automatische Vorschläge erneut aktivieren",
   "editor.yourInstruction": "Ihre Anweisung",
+  "editor.editInstruction": "Anweisung bearbeiten",
+  "editor.editInstructionAria": "KI-Anweisung bearbeiten",
+  "editor.updateInstruction": "Aktualisieren",
   "editor.changeInstruction": "Anweisung ändern",
-  "editor.changeInstructionHint":
-    "Das Ändern der Anweisung verwirft diese Vorschau.",
   "editor.blocksInspected": "{covered} von {total} Dokumentblöcken geprüft.",
   "editor.partialReview": "Teilprüfung.",
   "editor.humanProtected":
@@ -694,6 +696,7 @@ const catalogs: Record<Locale, Record<TranslationKey, string>> = { en, de };
 interface StoredPrefs {
   theme: ThemeMode;
   locale: Locale;
+  trackAiChanges: boolean;
 }
 
 function loadPrefs(): StoredPrefs {
@@ -708,13 +711,17 @@ function loadPrefs(): StoredPrefs {
           parsed.theme === "system"
             ? parsed.theme
             : "light",
-        locale: parsed.locale === "de" || parsed.locale === "en" ? parsed.locale : "en",
+        locale:
+          parsed.locale === "de" || parsed.locale === "en"
+            ? parsed.locale
+            : "en",
+        trackAiChanges: parsed.trackAiChanges !== false,
       };
     }
   } catch {
     // Ignore unavailable storage (e.g. restricted browser contexts).
   }
-  return { theme: "light", locale: "en" };
+  return { theme: "light", locale: "en", trackAiChanges: true };
 }
 
 function savePrefs(prefs: StoredPrefs) {
@@ -742,6 +749,8 @@ interface PreferencesValue {
   setTheme: (theme: ThemeMode) => void;
   locale: Locale;
   setLocale: (locale: Locale) => void;
+  trackAiChanges: boolean;
+  setTrackAiChanges: (trackAiChanges: boolean) => void;
   t: (
     key: TranslationKey,
     vars?: Record<string, string | number>,
@@ -785,6 +794,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       setTheme: (theme) => setPrefs((old) => ({ ...old, theme })),
       locale: prefs.locale,
       setLocale: (locale) => setPrefs((old) => ({ ...old, locale })),
+      trackAiChanges: prefs.trackAiChanges,
+      setTrackAiChanges: (trackAiChanges) =>
+        setPrefs((old) => ({ ...old, trackAiChanges })),
       t: (key, vars) => {
         let text = catalog[key];
         if (vars) {
@@ -795,7 +807,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         return text;
       },
     };
-  }, [prefs.theme, prefs.locale, resolvedTheme]);
+  }, [prefs.theme, prefs.locale, prefs.trackAiChanges, resolvedTheme]);
 
   return (
     <PreferencesContext.Provider value={value}>
