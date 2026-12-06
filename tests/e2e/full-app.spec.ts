@@ -3094,6 +3094,8 @@ test("change history excludes explanations, unapplied previews and accepted oper
   await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
   await expect(button).toContainText("0 changes");
   await page.getByRole("button", { name: /^Accept all/ }).click();
+  await expect(page.getByText("No document changes were made.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working copy opened");
   await expect(page.getByRole("button", { name: "Undo DocPilot edit", exact: true })).toHaveCount(0);
   await button.click();

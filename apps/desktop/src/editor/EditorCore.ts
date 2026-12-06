@@ -125,18 +125,19 @@ export class EditorCore {
       snapshot: snapshot.id, styles: new Set(snapshot.styles), issuedSources: new Set(issuedSources),
       targets: Object.fromEntries(snapshot.targets.map(t => [t.handle, { allowed: t.allowed, start: t.ordinal * 2, end: t.ordinal * 2 + 1, story:'body' }])),
     });
-    const targets = snapshot.targets.filter(t => proposal.ops.some(op => op.target === t.handle));
+    const actionable = proposal.ops.filter(op => op.op !== 'replaceText' || op.text !== snapshot.targets.find(target => target.handle === op.target)!.text);
+    const targets = snapshot.targets.filter(t => actionable.some(op => op.target === t.handle));
     this.busy = true;
     let mutated = false;
     let group: Awaited<ReturnType<BrowserDocumentApi['history']['beginGroup']>> | undefined;
     try {
       let revision = await this.verify(snapshot, targets);
-      for (const op of proposal.ops) await this.operation(op, snapshot.targets.find(t => t.handle === op.target)!, tracked, revision, true);
+      for (const op of actionable) await this.operation(op, snapshot.targets.find(t => t.handle === op.target)!, tracked, revision, true);
       revision = await this.verify(snapshot, targets);
       group = await this.doc.history.beginGroup();
       const edits: AppliedEdit[] = [];
       for (const target of targets) {
-        const ops = proposal.ops.filter(op => op.target === target.handle);
+        const ops = actionable.filter(op => op.target === target.handle);
         const before = await readHistoryBlock(this.doc, target.nativeId);
         const previousReviews = new Set((await this.doc.trackChanges.list({ limit: 500 })).items.map((change) => change.id));
         const ids = new Set<string>();
