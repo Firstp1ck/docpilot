@@ -1976,6 +1976,21 @@ body {
   --sd-ui-menu-text-muted: #98aab4;
   --sd-ui-ruler-bg: #172026;
   --sd-ui-ruler-text: #98aab4;
+  --sd-ui-comments-card-bg: #1f2a31;
+  --sd-ui-comments-card-hover-bg: #27353e;
+  --sd-ui-comments-card-active-bg: #27353e;
+  --sd-ui-comments-card-active-border: #34454f;
+  --sd-ui-comments-card-resolved-bg: #1a2329;
+  --sd-ui-comments-author-text: #e6eef2;
+  --sd-ui-comments-body-text: #e6eef2;
+  --sd-ui-comments-timestamp-text: #98aab4;
+  --sd-ui-comments-input-bg: #151e23;
+  --sd-ui-comments-input-border: #34454f;
+  --sd-ui-comments-separator: #34454f;
+  --sd-ui-comments-tag-bg: #34454f;
+  --sd-ui-comments-tag-text: #e6eef2;
+  --sd-ui-comments-insert-text: #7eb5ff;
+  --sd-ui-comments-delete-text: #ff8dab;
 }
 :root[data-theme="dark"] a {
   color: #5bc2b4;
@@ -2280,6 +2295,17 @@ body {
 :root[data-theme="dark"] .production-editor .superdoc-page,
 :root[data-theme="dark"] .production-editor .superdoc-document {
   color: #111;
+}
+@media screen {
+  /* Remap the rendered page, including explicitly colored runs, without changing
+     document formatting or exported bytes. Images keep their original colors. */
+  :root[data-theme="dark"] .production-editor .superdoc-page {
+    background-color: #e0e0e0 !important;
+    filter: invert(1) hue-rotate(180deg);
+  }
+  :root[data-theme="dark"] .production-editor .superdoc-page :is(img, video, canvas, .docpilot-continuation-ghost) {
+    filter: hue-rotate(180deg) invert(1);
+  }
 }
 :root[data-theme="dark"] .document-mode {
   --sd-ui-text: #e6eef2;

@@ -2308,7 +2308,7 @@ test("unavailable native reference directory displays its full path and disables
   await expect(page.getByRole("checkbox", { name: /I allow Claude Code/ })).toHaveCount(0);
 });
 
-test("document header and formatting toolbar follow theme changes including open menus", async ({ page }) => {
+test("document page, comments and formatting toolbar follow theme without changing exported DOCX", async ({ page }) => {
   await activate(page);
   await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
   await open(page);
@@ -2319,7 +2319,33 @@ test("document header and formatting toolbar follow theme changes including open
   await expect(toolbar).toHaveCSS("background-color", "rgb(23, 32, 38)");
   await expect(toolbar.locator(".sd-toolbar-button").first()).toHaveCSS("color", "rgb(230, 238, 242)");
   const paper = page.locator(".superdoc-page").first();
-  await expect(paper).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const renderedColors = async () => {
+    const png = await paper.screenshot({ animations: "disabled", caret: "hide" });
+    return page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, image.width, image.height).data;
+      let lightPixels = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (pixels[index] > 170 && pixels[index + 1] > 170 && pixels[index + 2] > 170) lightPixels++;
+      }
+      return {
+        background: Array.from(context.getImageData(8, 8, 1, 1).data).slice(0, 3),
+        lightPixels,
+      };
+    }, png.toString("base64"));
+  };
+  const darkPage = await renderedColors();
+  expect(darkPage.background.every((channel) => channel < 80), "Rendered document paper is dark").toBe(true);
+  expect(darkPage.lightPixels, "Document text stays readable on the dark page").toBeGreaterThan(25);
+  await expect(page.locator(".comments-dialog").first()).toHaveCSS("background-color", "rgb(31, 42, 49)");
+  await expect(page.locator(".comments-dialog .comment").first()).toHaveCSS("color", "rgb(230, 238, 242)");
   await toolbar.locator(".toolbar-dropdown-trigger").first().click();
   const menu = page.locator(".toolbar-dropdown-menu").filter({ visible: true }).first();
   await expect(menu).toBeVisible();
@@ -2331,9 +2357,11 @@ test("document header and formatting toolbar follow theme changes including open
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Switch to light mode", exact: true }).click();
   await expect(toolbar).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(paper).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  expect((await renderedColors()).background.every((channel) => channel > 220), "Rendered document paper is light").toBe(true);
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await shot(page, "dark-editor-headers");
+  const { path } = await save(page, "dark-reading-original");
+  expect(await readFile(path)).toEqual(await readFile(resolve(root, "tests/fixtures/docx/human-review.docx")));
 });
 
 test("restored native reference scan warnings stay visible before sharing is approved", async ({ page }) => {
