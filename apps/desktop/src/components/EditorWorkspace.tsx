@@ -35,7 +35,7 @@ import {
   type InlineContext,
 } from "../editor/InlineContext";
 import type { SelectionTarget } from "superdoc/ui";
-import { usePreferences } from "../preferences";
+import { usePreferences, type Locale, type ThemeMode } from "../preferences";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { CopyButton, Feedback, useTask, type ReferenceState } from "./shared";
 interface Review {
@@ -79,7 +79,7 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t } = usePreferences();
+  const { theme, setTheme, locale, setLocale, t } = usePreferences();
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -1201,6 +1201,29 @@ export function EditorWorkspace({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+          {visible && (
+            <div className="bar-preferences editor-bar-prefs">
+              <select
+                aria-label={t("app.appearance")}
+                title={t("app.appearance")}
+                value={theme}
+                onChange={(e) => setTheme(e.target.value as ThemeMode)}
+              >
+                <option value="light">{t("app.theme.light")}</option>
+                <option value="dark">{t("app.theme.dark")}</option>
+                <option value="system">{t("app.theme.system")}</option>
+              </select>
+              <select
+                aria-label={t("app.language")}
+                title={t("app.language")}
+                value={locale}
+                onChange={(e) => setLocale(e.target.value as Locale)}
+              >
+                <option value="en">{t("app.lang.en")}</option>
+                <option value="de">{t("app.lang.de")}</option>
+              </select>
             </div>
           )}
           <button
