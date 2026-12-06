@@ -90,7 +90,15 @@ impl Documents {
                 }
             }
             match read_bounded(&session.working_copy_path).and_then(|bytes| validate_docx_package(&bytes, Some(&session.manifest)).map(|_| bytes)) {
-                Ok(bytes) => { let actual = hash(&bytes); if actual != session.checkpoint_hash { session.checkpoint_hash = actual; session.recovery_state = RecoveryState::RecoveredCheckpoint; } },
+                Ok(bytes) => {
+                    let actual = hash(&bytes);
+                    if actual != session.checkpoint_hash {
+                        session.checkpoint_hash = actual;
+                        session.recovery_state = RecoveryState::RecoveredCheckpoint;
+                    } else if matches!(session.recovery_state, RecoveryState::NeedsRecovery { .. }) {
+                        session.recovery_state = RecoveryState::Ready;
+                    }
+                }
                 Err(_) => session.recovery_state = RecoveryState::NeedsRecovery { reason: "Working copy is missing or failed validation; reopen the untouched original or recover a verified checkpoint".into() },
             }
             if let PublishState::Pending {

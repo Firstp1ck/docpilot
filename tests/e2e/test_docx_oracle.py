@@ -44,6 +44,15 @@ class RelationshipOracleTests(unittest.TestCase):
         invalid["word/_rels/document.xml.rels"] = rels.replace('Target="header1.xml"', 'Target="footer1.xml"').encode()
         with self.assertRaisesRegex(AssertionError, "Wrong target root for header"):
             check(invalid)
+        default_ct = dict(parts)
+        default_ct["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(
+            b'<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
+            b"",
+        ).replace(
+            b'<Default Extension="xml" ContentType="application/xml"/>',
+            b'<Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
+        )
+        self.assertEqual(check(default_ct)["sectionHeaders"], baseline["sectionHeaders"])
 
 if __name__ == "__main__":
     unittest.main()

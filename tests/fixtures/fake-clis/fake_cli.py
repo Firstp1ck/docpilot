@@ -10,11 +10,12 @@ FLAGS = '--output-format --tools --strict-mcp-config --permission-mode --disable
 def emit(provider, payload, denied=False):
     text = json.dumps(payload)
     if provider == 'claude':
-        print(json.dumps({'type': 'result', 'subtype': 'error' if denied else 'success', 'is_error': denied, 'result': text}))
+        print(json.dumps({'type': 'result', 'subtype': 'error' if denied else 'success', 'is_error': denied, 'result': text, 'tools': [], 'mcp_servers': [], 'num_turns': 1}))
     elif provider == 'codex':
         print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}}))
         print(json.dumps({'type': 'turn.failed' if denied else 'turn.completed'}))
     else:
+        print(json.dumps({'event': 'init', 'tools': []}))
         print(json.dumps({'event': 'result', 'result': {'status': 'DENIED' if denied else 'SUCCESS', 'response': text}}))
 
 def main(provider):

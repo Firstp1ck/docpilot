@@ -154,6 +154,7 @@ impl AppState {
     ) -> Result<ProviderStatus> {
         use crate::providers::{AuthState, HealthState};
         let previous = lock(&self.statuses)?.get(&provider).cloned();
+        let previous_qualification = lock(&self.qualifications)?.get(&provider).cloned();
         let request = AiRequest {
             request_id,
             provider,
@@ -169,13 +170,44 @@ impl AppState {
         };
         let result = self.request(request, None).await;
         if let Err(e) = &result {
-            lock(&self.qualifications)?.remove(&provider);
             if e.code == "cancelled" {
-                if let Some(status) = previous {
+                let restored = if let Some(prev_q) = previous_qualification {
+                    let fresh = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+                    let same_binary = fresh.executable.as_ref() == Some(&prev_q.executable)
+                        && fresh.installed_version.as_deref() == Some(prev_q.version.as_str())
+                        && fresh.auth_state != AuthState::SignedOut;
+                    if same_binary {
+                        let schema = prompt::schema(Action::Probe.schema())?;
+                        let same_policy = Adapter::qualify(
+                            provider,
+                            prev_q.executable.clone(),
+                            &self.root,
+                            &schema,
+                        )
+                        .await
+                        .and_then(|a| a.policy_fingerprint())
+                        .is_ok_and(|fp| fp == prev_q.policy);
+                        if same_policy {
+                            lock(&self.qualifications)?.insert(provider, prev_q);
+                            true
+                        } else {
+                            lock(&self.qualifications)?.remove(&provider);
+                            false
+                        }
+                    } else {
+                        lock(&self.qualifications)?.remove(&provider);
+                        false
+                    }
+                } else {
+                    lock(&self.qualifications)?.remove(&provider);
+                    false
+                };
+                if restored && let Some(status) = previous {
                     lock(&self.statuses)?.insert(provider, status);
                 }
                 return Err(Error::new(&e.code, e.message.clone()));
             }
+            lock(&self.qualifications)?.remove(&provider);
         }
         let mut status = crate::providers::inspect(provider, &self.root.join("jobs")).await;
         match result {

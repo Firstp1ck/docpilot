@@ -25,8 +25,18 @@ def inspect(path):
             assert b'<!DOCTYPE' not in data and b'<!ENTITY' not in data
             xml[name] = ET.fromstring(data)
     ct = '{http://schemas.openxmlformats.org/package/2006/content-types}'
-    content_types = {n.get('PartName', '').lstrip('/'): n.get('ContentType') for n in xml['[Content_Types].xml'].findall(ct+'Override')}
-    roles = {'header': 'hdr', 'footer': 'ftr', 'comments': 'comments', 'styles': 'styles', 'numbering': 'numbering'}
+    overrides = {n.get('PartName', '').lstrip('/').lower(): n.get('ContentType') for n in xml['[Content_Types].xml'].findall(ct+'Override')}
+    defaults = {n.get('Extension', '').lower(): n.get('ContentType') for n in xml['[Content_Types].xml'].findall(ct+'Default')}
+    def resolve_ct(part_name):
+        if part_name.lower() in overrides:
+            return overrides[part_name.lower()]
+        ext = part_name.rsplit('.', 1)[-1].lower() if '.' in part_name else ''
+        return defaults.get(ext)
+    roles = {
+        'header': 'hdr', 'footer': 'ftr', 'comments': 'comments', 'styles': 'styles',
+        'numbering': 'numbering', 'settings': 'settings', 'fontTable': 'fonts',
+        'footnotes': 'footnotes', 'endnotes': 'endnotes',
+    }
     missing = []
     tables = {}
     graph = []
@@ -45,7 +55,7 @@ def inspect(path):
                 role = rel.get('Type', '').removeprefix(REF[1:-1]+'/')
                 if role in roles:
                     assert resolved in xml and xml[resolved].tag == W+roles[role], f'Wrong target root for {role}'
-                    assert content_types.get(resolved) == f'application/vnd.openxmlformats-officedocument.wordprocessingml.{role}+xml', f'Wrong content type for {role}'
+                    assert resolve_ct(resolved) == f'application/vnd.openxmlformats-officedocument.wordprocessingml.{role}+xml', f'Wrong content type for {role}'
                 tables[owner][rel.get('Id')] = (rel.get('Type'), resolved)
                 if resolved not in parts:
                     missing.append({'relationshipPart': name, 'target': resolved})

@@ -59,18 +59,21 @@ impl XmlNode {
         s
     }
     pub fn visible_text(&self) -> String {
-        match self.name.as_str() {
-            "del" | "moveFrom" | "instrText" => String::new(),
-            "t" => self.text.clone(),
-            "tab" => "\t".into(),
-            "br" => "\n".into(),
-            _ => self
-                .children
-                .iter()
-                .map(XmlNode::visible_text)
-                .collect::<Vec<_>>()
-                .join(""),
+        if self.namespace == W_NS {
+            match self.name.as_str() {
+                "del" | "moveFrom" | "instrText" => return String::new(),
+                "t" => return self.text.clone(),
+                "tab" => return "\t".into(),
+                "br" | "cr" => return "\n".into(),
+                "noBreakHyphen" => return "-".into(),
+                _ => {}
+            }
         }
+        self.children
+            .iter()
+            .map(XmlNode::visible_text)
+            .collect::<Vec<_>>()
+            .join("")
     }
     fn semantic(&self) -> String {
         self.canonical(false)
@@ -215,7 +218,7 @@ pub struct Manifest {
 }
 impl Manifest {
     pub fn needs_semantic_upgrade(&self) -> bool {
-        self.semantic_version < 2
+        self.semantic_version < 3
             || self
                 .revisions
                 .iter()
@@ -458,48 +461,115 @@ fn validate_revision(node: &XmlNode, text_kind: Option<&str>, parent: &str) -> R
     }
     Ok(())
 }
-fn collect_revisions(
-    node: &XmlNode,
-    part: &str,
-    ancestors: &str,
-    paragraph: &str,
-    revisions: &mut Vec<String>,
-    offset: usize,
-) -> Result<()> {
-    let offset = if node.is(W_NS, "p") { 0 } else { offset };
-    let paragraph = if node.is(W_NS, "p") {
-        node.visible_text()
-    } else {
-        paragraph.to_string()
-    };
-    if node.namespace == W_NS && revision_kind(&node.name) {
-        validate_revision(node, None, "")?;
-        let mut starts = BTreeMap::new();
-        let mut ends = BTreeMap::new();
-        for bookmark in node.nodes("bookmarkStart") {
-            *starts.entry(bookmark.attr_ns(W_NS, "id")).or_insert(0usize) += 1;
-        }
-        for bookmark in node.nodes("bookmarkEnd") {
-            *ends.entry(bookmark.attr_ns(W_NS, "id")).or_insert(0usize) += 1;
-        }
-        if starts != ends || starts.contains_key(&None) || starts.values().any(|n| *n != 1) {
-            return Err(Error::new(
-                "revisions",
-                "Unpaired bookmark inside a preserved revision",
-            ));
-        }
-        revisions.push(
-            serde_json::to_string(&(part, ancestors, &paragraph, offset, node.canonical(true)))
-                .unwrap(),
-        );
+fn resolve_content_type<'a>(types: &'a XmlNode, part: &str) -> Option<&'a str> {
+    let target = format!("/{part}");
+    if let Some(found) = types.nodes("Override").into_iter().find(|n| {
+        n.attr("PartName")
+            .is_some_and(|p| p.eq_ignore_ascii_case(&target))
+    }) {
+        return found.attr("ContentType");
     }
-    let path = format!("{ancestors}/{{{}}}{}", node.namespace, node.name);
-    let mut child_offset = offset;
-    for child in &node.children {
-        collect_revisions(child, part, &path, &paragraph, revisions, child_offset)?;
-        child_offset += child.visible_text().chars().count();
+    let ext = part.rsplit('.').next()?;
+    types
+        .nodes("Default")
+        .into_iter()
+        .find(|n| {
+            n.attr("Extension")
+                .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        })
+        .and_then(|n| n.attr("ContentType"))
+}
+fn validate_bookmarks(tree: &XmlNode) -> Result<()> {
+    fn visit(
+        node: &XmlNode,
+        open: &mut BTreeSet<String>,
+        seen_starts: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        if node.namespace == W_NS {
+            match node.name.as_str() {
+                "bookmarkStart" => {
+                    let id = node
+                        .attr_ns(W_NS, "id")
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| Error::new("revisions", "Bookmark start requires an ID"))?;
+                    if !seen_starts.insert(id.to_string()) {
+                        return Err(Error::new("revisions", "Duplicate bookmark start ID"));
+                    }
+                    open.insert(id.to_string());
+                }
+                "bookmarkEnd" => {
+                    let id = node
+                        .attr_ns(W_NS, "id")
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| Error::new("revisions", "Bookmark end requires an ID"))?;
+                    if !open.remove(id) {
+                        return Err(Error::new(
+                            "revisions",
+                            "Bookmark end precedes or does not match a bookmark start",
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for child in &node.children {
+            visit(child, open, seen_starts)?;
+        }
+        Ok(())
+    }
+    let mut open = BTreeSet::new();
+    let mut seen_starts = BTreeSet::new();
+    visit(tree, &mut open, &mut seen_starts)?;
+    if !open.is_empty() {
+        return Err(Error::new("revisions", "Unclosed bookmark start in story"));
     }
     Ok(())
+}
+struct RevisionCollector<'a> {
+    part: &'a str,
+    para_counts: BTreeMap<String, usize>,
+    revisions: &'a mut Vec<String>,
+}
+impl RevisionCollector<'_> {
+    fn visit(
+        &mut self,
+        node: &XmlNode,
+        ancestors: &str,
+        paragraph: &str,
+        para_occurrence: usize,
+        offset: usize,
+    ) -> Result<()> {
+        let (offset, paragraph, para_occurrence) = if node.is(W_NS, "p") {
+            let vis = node.visible_text();
+            let entry = self.para_counts.entry(vis.clone()).or_insert(0);
+            let occ = *entry;
+            *entry += 1;
+            (0, vis, occ)
+        } else {
+            (offset, paragraph.to_string(), para_occurrence)
+        };
+        if node.namespace == W_NS && revision_kind(&node.name) {
+            validate_revision(node, None, "")?;
+            self.revisions.push(
+                serde_json::to_string(&(
+                    self.part,
+                    ancestors,
+                    &paragraph,
+                    para_occurrence,
+                    offset,
+                    node.canonical(true),
+                ))
+                .unwrap(),
+            );
+        }
+        let path = format!("{ancestors}/{{{}}}{}", node.namespace, node.name);
+        let mut child_offset = offset;
+        for child in &node.children {
+            self.visit(child, &path, &paragraph, para_occurrence, child_offset)?;
+            child_offset += child.visible_text().chars().count();
+        }
+        Ok(())
+    }
 }
 fn validate_comment_order(document: &XmlNode) -> Result<()> {
     fn visit(
@@ -639,8 +709,20 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
             ));
         }
     }
-    if !types.is(CT_NS, "Types") || types.children.iter().any(|n| n.namespace != CT_NS || !matches!(n.name.as_str(), "Default" | "Override")) || !types.nodes("Override").iter().any(|n| n.attr("PartName") == Some("/word/document.xml") && n.attr("ContentType") == Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")) {
-        return Err(Error::new("content_types", "Package is not a macro-free DOCX document"));
+    if !types.is(CT_NS, "Types")
+        || types
+            .children
+            .iter()
+            .any(|n| n.namespace != CT_NS || !matches!(n.name.as_str(), "Default" | "Override"))
+        || resolve_content_type(types, "word/document.xml")
+            != Some(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            )
+    {
+        return Err(Error::new(
+            "content_types",
+            "Package is not a macro-free DOCX document",
+        ));
     }
     let document = &trees["word/document.xml"];
     if !document.is(W_NS, "document")
@@ -777,16 +859,17 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
                     Some("comments") => Some(("comments", "comments")),
                     Some("styles") => Some(("styles", "styles")),
                     Some("numbering") => Some(("numbering", "numbering")),
+                    Some("settings") => Some(("settings", "settings")),
+                    Some("fontTable") => Some(("fonts", "fontTable")),
+                    Some("footnotes") => Some(("footnotes", "footnotes")),
+                    Some("endnotes") => Some(("endnotes", "endnotes")),
                     _ => None,
                 } {
                     let expected_type = format!(
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.{content}+xml"
                     );
                     if !trees.get(&target).is_some_and(|n| n.is(W_NS, root))
-                        || !types.nodes("Override").iter().any(|n| {
-                            n.attr("PartName") == Some(format!("/{target}").as_str())
-                                && n.attr("ContentType") == Some(expected_type.as_str())
-                        })
+                        || resolve_content_type(types, &target) != Some(expected_type.as_str())
                     {
                         return Err(Error::new(
                             "relationships",
@@ -820,7 +903,13 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     let mut revisions = vec![];
     for (part, tree) in &trees {
         if part.starts_with("word/") && !part.ends_with(".rels") {
-            collect_revisions(tree, part, "", "", &mut revisions, 0)?;
+            validate_bookmarks(tree)?;
+            let mut collector = RevisionCollector {
+                part,
+                para_counts: BTreeMap::new(),
+                revisions: &mut revisions,
+            };
+            collector.visit(tree, "", "", 0, 0)?;
         }
     }
     let mut comments = vec![];
@@ -842,10 +931,12 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     }
     let mut comment_anchors = BTreeMap::new();
     let mut anchor_ids: BTreeMap<String, [usize; 3]> = BTreeMap::new();
-    // Paragraph ordinals distinguish duplicate text. Store only the annotated span,
-    // so ordinary text appended after the reference does not change the anchor.
+    // Match anchor paragraphs by occurrence among identical-prefix paragraphs (invariant to
+    // unrelated insertions above) and include visible leaves (tabs/breaks) in range offsets & spans.
     let mut markers: BTreeMap<String, Vec<(usize, usize, usize, String)>> = BTreeMap::new();
     let mut full_text = String::new();
+    let paragraphs = document.nodes("p");
+    let para_texts: Vec<String> = paragraphs.iter().map(|p| p.visible_text()).collect();
     fn collect_anchors(
         node: &XmlNode,
         paragraph: usize,
@@ -869,14 +960,38 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
                 node.semantic(),
             ));
         }
-        *local += node.text.chars().count();
-        text.push_str(&node.text);
+        if node.namespace == W_NS {
+            match node.name.as_str() {
+                "del" | "moveFrom" | "instrText" => return Ok(()),
+                "t" => {
+                    *local += node.text.chars().count();
+                    text.push_str(&node.text);
+                    return Ok(());
+                }
+                "tab" => {
+                    *local += 1;
+                    text.push('\t');
+                    return Ok(());
+                }
+                "br" | "cr" => {
+                    *local += 1;
+                    text.push('\n');
+                    return Ok(());
+                }
+                "noBreakHyphen" => {
+                    *local += 1;
+                    text.push('-');
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         for child in &node.children {
             collect_anchors(child, paragraph, local, text, markers, ids)?;
         }
         Ok(())
     }
-    for (index, p) in document.nodes("p").iter().enumerate() {
+    for (index, p) in paragraphs.iter().enumerate() {
         collect_anchors(
             p,
             index,
@@ -888,16 +1003,36 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     }
     for (id, records) in &markers {
         if records.len() == 3 {
+            let start_para = records[0].0;
+            let end_para = records[1].0;
             let span: String = full_text
                 .chars()
                 .skip(records[0].2)
                 .take(records[1].2.saturating_sub(records[0].2))
                 .collect();
+            let start_prefix: String = if start_para == end_para {
+                para_texts[start_para].chars().take(records[1].1).collect()
+            } else {
+                para_texts[start_para].clone()
+            };
+            let start_occ = para_texts[..start_para]
+                .iter()
+                .filter(|prior| {
+                    if start_prefix.is_empty() {
+                        *prior == &para_texts[start_para]
+                    } else {
+                        prior.starts_with(&start_prefix)
+                    }
+                })
+                .count();
             let positions: Vec<_> = records
                 .iter()
-                .map(|(p, offset, _, semantic)| (p, offset, semantic))
+                .map(|(p, offset, _, semantic)| (p.saturating_sub(start_para), offset, semantic))
                 .collect();
-            comment_anchors.insert(serde_json::to_string(&(id, positions, span)).unwrap(), 1);
+            comment_anchors.insert(
+                serde_json::to_string(&(id, start_occ, positions, span)).unwrap(),
+                1,
+            );
         }
     }
     if (trees.contains_key("word/comments.xml") || !anchor_ids.is_empty())
@@ -983,7 +1118,7 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
         }
     }
     let manifest = Manifest {
-        semantic_version: 2,
+        semantic_version: 3,
         protected_parts,
         revisions,
         comments,
@@ -1002,14 +1137,19 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
                 ));
             }
         }
+        let mut cursor = 0;
         for revision in &source.revisions {
-            if manifest.revisions.iter().filter(|r| *r == revision).count()
-                < source.revisions.iter().filter(|r| *r == revision).count()
+            match manifest.revisions[cursor..]
+                .iter()
+                .position(|r| r == revision)
             {
-                return Err(Error::new(
-                    "fidelity",
-                    "An existing human revision changed or disappeared",
-                ));
+                Some(delta) => cursor += delta + 1,
+                None => {
+                    return Err(Error::new(
+                        "fidelity",
+                        "An existing human revision changed, reordered, or disappeared",
+                    ));
+                }
             }
         }
         if source

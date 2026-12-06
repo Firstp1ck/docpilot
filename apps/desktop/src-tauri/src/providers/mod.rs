@@ -511,14 +511,40 @@ impl Adapter {
     }
 }
 pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
+    let parse_wire = |raw: &str| -> Result<Value> {
+        serde_json::from_str(raw).map_err(|_| {
+            Error::new(
+                "provider_output",
+                "Provider returned malformed wire JSON; no edit was applied",
+            )
+        })
+    };
     let text = match provider {
         Provider::Claude => {
-            let data: Value = serde_json::from_str(stdout)?;
+            let data = parse_wire(stdout)?;
             if data["is_error"] == true || data["type"] != "result" || data["subtype"] != "success"
             {
                 return Err(Error::new(
                     "provider_denied",
                     "Claude did not return a successful result",
+                ));
+            }
+            let active_tools = data
+                .get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+                || data
+                    .get("mcp_servers")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                || data
+                    .get("num_turns")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| n > 1);
+            if active_tools {
+                return Err(Error::new(
+                    "incompatible",
+                    "Claude reported active tools, MCP servers, or extra tool turns under a restricted profile",
                 ));
             }
             data["result"]
@@ -530,10 +556,19 @@ pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
             let mut text = None;
             let mut completed = false;
             for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
-                let event: Value = serde_json::from_str(line)?;
+                let event = parse_wire(line)?;
                 match event["type"].as_str() {
                     Some("item.completed") if event["item"]["type"] == "agent_message" => {
                         text = event["item"]["text"].as_str().map(str::to_string)
+                    }
+                    Some("item.started" | "item.completed")
+                        if event["item"]["type"] != "agent_message"
+                            && event["item"]["type"] != "reasoning" =>
+                    {
+                        return Err(Error::new(
+                            "incompatible",
+                            "Codex emitted a tool or non-message execution item under a restricted profile",
+                        ));
                     }
                     Some("turn.completed") => completed = true,
                     Some("turn.failed") | Some("error") => {
@@ -552,7 +587,20 @@ pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
         Provider::Agy => {
             let mut result = None;
             for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
-                let event: Value = serde_json::from_str(line)?;
+                let event = parse_wire(line)?;
+                if matches!(
+                    event["event"].as_str(),
+                    Some("tool_use" | "tool_call" | "tool_result" | "mcp_call")
+                ) || event
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                {
+                    return Err(Error::new(
+                        "incompatible",
+                        "Antigravity reported active tools or tool execution under a restricted profile",
+                    ));
+                }
                 if event["event"] == "result" {
                     if event["result"]["status"] != "SUCCESS" {
                         return Err(Error::new(

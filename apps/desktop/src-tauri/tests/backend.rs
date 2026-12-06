@@ -594,11 +594,16 @@ async fn providers_cancellation_terminates_child_and_grandchild_processes() {
     assert_eq!(task.await.unwrap().err().unwrap().code, "cancelled");
     for pid in pids.lines() {
         let path = PathBuf::from(format!("/proc/{pid}/stat"));
-        let stat = fs::read_to_string(path).unwrap_or_default();
-        assert!(
-            stat.is_empty() || stat.split_whitespace().nth(2) == Some("Z"),
-            "descendant {pid} survived cancellation"
-        );
+        let mut gone = false;
+        for _ in 0..50 {
+            let stat = fs::read_to_string(&path).unwrap_or_default();
+            if stat.is_empty() || stat.split_whitespace().nth(2) == Some("Z") {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(gone, "descendant {pid} survived cancellation");
     }
 }
 #[test]
@@ -1371,6 +1376,18 @@ else:
     assert all(flag in args for flag in ['--disable-hooks','--disable-plugins','--disable-mcp'])
 mode = control['mode']
 if mode == 'signed_out': print('authentication required', file=sys.stderr); sys.exit(1)
+if mode == 'raw-bad-json': print('{{{{{{not valid json'); sys.exit()
+if mode == 'tool-leak':
+    if provider == 'claude':
+        print(json.dumps({{'type':'result','subtype':'success','is_error':False,'result':json.dumps({{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}}),'tools':['Bash']}}))
+    elif provider == 'codex':
+        print(json.dumps({{'type':'item.completed','item':{{'type':'command_execution','command':'ls'}}}}))
+        print(json.dumps({{'type':'item.completed','item':{{'type':'agent_message','text':json.dumps({{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}})}}}}))
+        print(json.dumps({{'type':'turn.completed'}}))
+    else:
+        print(json.dumps({{'event':'tool_use','tool':'read_file'}}))
+        print(json.dumps({{'event':'result','result':{{'status':'SUCCESS','response':json.dumps({{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}})}}}}))
+    sys.exit()
 if mode == 'malformed': print('{{"type":"result","subtype":"success"}}' if provider == 'claude' else '{{"unexpected":true}}'); sys.exit()
 if mode == 'model-output': emit(provider, {{'v':1}}); sys.exit()
 if mode == 'timeout': time.sleep(60); sys.exit()
@@ -1415,7 +1432,7 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
                 assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible");
                 write_mode("ready", "2");
             }
-            for (mode, expected) in [("signed_out", HealthState::Offline), ("malformed", HealthState::Incompatible), ("model-output", HealthState::Incompatible), ("wrong-challenge", HealthState::Incompatible)] {
+            for (mode, expected) in [("signed_out", HealthState::Offline), ("malformed", HealthState::Incompatible), ("raw-bad-json", HealthState::Incompatible), ("tool-leak", HealthState::Incompatible), ("model-output", HealthState::Incompatible), ("wrong-challenge", HealthState::Incompatible)] {
                 write_mode(mode, "2");
                 let status = state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
                 assert_eq!(status.health_state, expected, "{} {mode}", provider.name());
@@ -1439,6 +1456,11 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             assert_eq!(result.unwrap_err().code, "cancelled");
             assert_eq!(lock(&state.statuses).unwrap()[&provider].health_state, previous.health_state);
             write_mode("ready", "2");
+            assert_eq!(
+                state.request(make_request(provider, Action::Chat), None).await.unwrap().output["text"],
+                "Company answer",
+                "Cancelled retest against unchanged profile must keep qualification actionable"
+            );
             state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
             let replacement = directory.join(format!("{}-replacement", provider.name()));
             fs::rename(&program, &replacement).unwrap();
@@ -1463,4 +1485,178 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             assert!(state.request(make_request(provider, Action::Chat), None).await.is_err());
         }
     });
+}
+
+#[test]
+fn comment_range_survives_preceding_intro_and_tracks_visible_tab() {
+    let base = validate_docx_package(&fixture("human-review"), None).unwrap();
+    let mut parts = base.parts.clone();
+    let with_tab = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Same</w:t><w:tab/></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p><w:p><w:r><w:t>Same</w:t><w:tab/></w:r></w:p><w:sectPr/></w:body></w:document>"#,
+        docpilot_lib::documents::package::W_NS
+    );
+    parts.insert("word/document.xml".into(), with_tab.clone().into_bytes());
+    let source = validate_docx_package(&repackage(&parts), None).unwrap();
+
+    // Inserting an unrelated introduction before the untouched commented paragraph must pass.
+    let mut with_intro = parts.clone();
+    let intro_doc = with_tab.replace(
+        "<w:body>",
+        "<w:body><w:p><w:r><w:t>New introduction paragraph</w:t></w:r></w:p>",
+    );
+    assert_ne!(intro_doc, with_tab);
+    with_intro.insert("word/document.xml".into(), intro_doc.into_bytes());
+    assert!(validate_docx_package(&repackage(&with_intro), Some(&source.manifest)).is_ok());
+
+    // Moving commentRangeEnd before the visible <w:tab/> drops the tab from the annotated range and must fail.
+    let mut lost_tab = parts.clone();
+    let lost_tab_doc = with_tab.replace(
+        "<w:r><w:t>Same</w:t><w:tab/></w:r><w:commentRangeEnd w:id=\"0\"/>",
+        "<w:r><w:t>Same</w:t></w:r><w:commentRangeEnd w:id=\"0\"/><w:r><w:tab/></w:r>",
+    );
+    assert_ne!(lost_tab_doc, with_tab);
+    lost_tab.insert("word/document.xml".into(), lost_tab_doc.into_bytes());
+    assert!(validate_docx_package(&repackage(&lost_tab), Some(&source.manifest)).is_err());
+}
+
+#[test]
+fn deletions_reject_duplicate_paragraph_relocation_and_adjacent_swap() {
+    let base = validate_docx_package(&fixture("memo"), None).unwrap();
+    let mut parts = base.parts.clone();
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{}"><w:body><w:p><w:del w:id="1" w:author="Human"><w:r><w:delText>draft </w:delText></w:r></w:del><w:del w:id="2" w:author="Human"><w:r><w:delText>old </w:delText></w:r></w:del><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:r><w:t>Title</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#,
+        docpilot_lib::documents::package::W_NS
+    );
+    parts.insert("word/document.xml".into(), doc.clone().into_bytes());
+    let source = validate_docx_package(&repackage(&parts), None).unwrap();
+
+    // Unrelated paragraph inserted before both "Title" paragraphs must pass.
+    let mut with_intro = parts.clone();
+    with_intro.insert(
+        "word/document.xml".into(),
+        doc.replace(
+            "<w:body>",
+            "<w:body><w:p><w:r><w:t>Introduction</w:t></w:r></w:p>",
+        )
+        .into_bytes(),
+    );
+    assert!(validate_docx_package(&repackage(&with_intro), Some(&source.manifest)).is_ok());
+
+    // Moving "draft " deletion from first "Title" paragraph to second "Title" paragraph must fail.
+    let mut moved_para = parts.clone();
+    moved_para.insert(
+        "word/document.xml".into(),
+        doc.replace(
+            "<w:p><w:del w:id=\"1\" w:author=\"Human\"><w:r><w:delText>draft </w:delText></w:r></w:del><w:del w:id=\"2\" w:author=\"Human\"><w:r><w:delText>old </w:delText></w:r></w:del><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:r><w:t>Title</w:t></w:r></w:p>",
+            "<w:p><w:del w:id=\"2\" w:author=\"Human\"><w:r><w:delText>old </w:delText></w:r></w:del><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:del w:id=\"1\" w:author=\"Human\"><w:r><w:delText>draft </w:delText></w:r></w:del><w:r><w:t>Title</w:t></w:r></w:p>",
+        )
+        .into_bytes(),
+    );
+    assert!(validate_docx_package(&repackage(&moved_para), Some(&source.manifest)).is_err());
+
+    // Swapping adjacent deletions ("draft ", "old ") -> ("old ", "draft ") must fail.
+    let mut swapped_adjacent = parts.clone();
+    swapped_adjacent.insert(
+        "word/document.xml".into(),
+        doc.replace(
+            "<w:del w:id=\"1\" w:author=\"Human\"><w:r><w:delText>draft </w:delText></w:r></w:del><w:del w:id=\"2\" w:author=\"Human\"><w:r><w:delText>old </w:delText></w:r></w:del>",
+            "<w:del w:id=\"2\" w:author=\"Human\"><w:r><w:delText>old </w:delText></w:r></w:del><w:del w:id=\"1\" w:author=\"Human\"><w:r><w:delText>draft </w:delText></w:r></w:del>",
+        )
+        .into_bytes(),
+    );
+    assert!(validate_docx_package(&repackage(&swapped_adjacent), Some(&source.manifest)).is_err());
+}
+
+#[test]
+fn bookmarks_allow_cross_boundary_pairs_and_reject_reversed_markers() {
+    let base = validate_docx_package(&fixture("memo"), None).unwrap();
+    let mut cross = base.parts.clone();
+    let cross_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{}"><w:body><w:p><w:ins w:id="1" w:author="Human"><w:bookmarkStart w:id="41" w:name="bm1"/><w:r><w:t>Inserted</w:t></w:r></w:ins><w:r><w:t> tail</w:t></w:r><w:bookmarkEnd w:id="41"/></w:p><w:sectPr/></w:body></w:document>"#,
+        docpilot_lib::documents::package::W_NS
+    );
+    cross.insert("word/document.xml".into(), cross_doc.into_bytes());
+    let source = validate_docx_package(&repackage(&cross), None).unwrap();
+    assert!(validate_docx_package(&repackage(&cross), Some(&source.manifest)).is_ok());
+
+    let mut reversed = base.parts.clone();
+    let rev_doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{}"><w:body><w:p><w:ins w:id="1" w:author="Human"><w:bookmarkEnd w:id="41"/><w:r><w:t>Inserted</w:t></w:r><w:bookmarkStart w:id="41" w:name="bm1"/></w:ins></w:p><w:sectPr/></w:body></w:document>"#,
+        docpilot_lib::documents::package::W_NS
+    );
+    reversed.insert("word/document.xml".into(), rev_doc.into_bytes());
+    assert!(validate_docx_package(&repackage(&reversed), None).is_err());
+}
+
+#[test]
+fn content_type_defaults_and_extended_role_relationships_are_validated() {
+    let base = validate_docx_package(&fixture("header-footer"), None).unwrap();
+    let mut default_ct = base.parts.clone();
+    let types = String::from_utf8(default_ct["[Content_Types].xml"].clone())
+        .unwrap()
+        .replace(
+            "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>",
+            "",
+        )
+        .replace(
+            "<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+            "<Default Extension=\"xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>",
+        );
+    default_ct.insert("[Content_Types].xml".into(), types.into_bytes());
+    assert!(validate_docx_package(&repackage(&default_ct), Some(&base.manifest)).is_ok());
+
+    // A settings relationship pointing at word/styles.xml must fail on open and source comparison.
+    let memo = validate_docx_package(&fixture("memo"), None).unwrap();
+    let mut bad_role = memo.parts.clone();
+    let rels = String::from_utf8(
+        bad_role
+            .get("word/_rels/document.xml.rels")
+            .cloned()
+            .unwrap_or_else(|| {
+                b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>".to_vec()
+            }),
+    )
+    .unwrap()
+    .replace(
+        "</Relationships>",
+        "<Relationship Id=\"rBadSettings\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"styles.xml\"/></Relationships>",
+    );
+    bad_role.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
+    assert!(validate_docx_package(&repackage(&bad_role), None).is_err());
+    assert!(validate_docx_package(&repackage(&bad_role), Some(&memo.manifest)).is_err());
+}
+
+#[test]
+fn validated_legacy_draft_clears_stale_needs_recovery_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join("source.docx");
+    let original_bytes = fixture("memo");
+    fs::write(&source_path, &original_bytes).unwrap();
+    let mut docs = Documents::load(dir.path().join("docs")).unwrap();
+    let opened = docs.open(&source_path).unwrap();
+    drop(docs);
+
+    // Replace external source and mark legacy journal as needs_recovery while keeping intact private copy.
+    fs::write(&source_path, fixture("duplicate-paragraphs")).unwrap();
+    let journal = dir.path().join("docs/sessions.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    stored[&opened.session.id]["manifest"]["semantic_version"] = json!(1);
+    stored[&opened.session.id]["recoveryState"] =
+        json!({"state": "needs_recovery", "reason": "stale prior failure"});
+    fs::write(&journal, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+    let reloaded = Documents::load(dir.path().join("docs")).unwrap();
+    let session = reloaded
+        .list()
+        .into_iter()
+        .find(|s| s.id == opened.session.id)
+        .unwrap();
+    assert!(matches!(
+        session.recovery_state,
+        docpilot_lib::documents::RecoveryState::Ready
+    ));
+    assert_eq!(
+        reloaded.resume(&opened.session.id).unwrap().bytes,
+        original_bytes
+    );
 }
