@@ -2151,7 +2151,7 @@ test("Show paragraph highlights and scrolls targeted paragraphs clear of the AI 
   expect(scrolledState.overlaps).toBe(false);
 });
 
-test("AI composer popup follows cursor changes until AI interaction or changes begin", async ({
+test("AI composer popup follows cursor changes whenever the composer is open", async ({
   page,
 }) => {
   await activate(page, true);
@@ -2183,7 +2183,7 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
   const docPageBounds = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
   expect(panelBounds.x).toBeGreaterThanOrEqual(docPageBounds.x + docPageBounds.width - 1);
 
-  // Click another paragraph with no AI interaction -> highlight and bubble track the cursor on the document frame
+  // Click another paragraph -> highlight and bubble track the cursor on the document frame
   const line25 = (await page
     .locator(".ts-para", { hasText: "Cursor target 25" })
     .first()
@@ -2199,7 +2199,7 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
   await page.keyboard.press("ArrowUp");
   await expect(highlight).toContainText("Cursor target 24");
 
-  // Once an instruction is typed, moving the cursor no longer retargets
+  // Even after typing an instruction, moving cursor focus retargets to the new position and submits against it
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Keep this paragraph concise.");
@@ -2208,8 +2208,25 @@ test("AI composer popup follows cursor changes until AI interaction or changes b
     .first()
     .boundingBox())!;
   await page.mouse.click(line2Again.x + 40, line2Again.y + 7);
-  await page.waitForTimeout(300);
-  await expect(highlight).toContainText("Cursor target 24");
+  await expect(highlight).toContainText("Cursor target 2");
+  await expect(page.getByRole("textbox", { name: "AI instruction" })).toHaveValue(
+    "Keep this paragraph concise.",
+  );
+  await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+  await expect(page.locator(".proposal .before")).toContainText("Cursor target 2");
+
+  // After accepting an edit (with undo active), moving cursor focus while open continues to retarget
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.locator(".proposal")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText(
+    "Working checkpoint saved.",
+  );
+  const line5 = (await page
+    .locator(".ts-para", { hasText: "Cursor target 5" })
+    .first()
+    .boundingBox())!;
+  await page.mouse.click(line5.x + 20, line5.y + 7);
+  await expect(highlight).toContainText("Cursor target 5");
 });
 
 test("instruction citation can be edited and updated inline without leaving the popup", async ({

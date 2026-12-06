@@ -207,7 +207,6 @@ export function EditorWorkspace({
     [answer, setAnswer] = useState<{ text: string; sources: Chunk[] }>(),
     [coverage, setCoverage] = useState<{ covered: number; total: number }>();
   const [popup, setPopup] = useState(false),
-    [popupEdited, setPopupEdited] = useState(false),
     [passive, setPassive] = useState(false),
     [scope, setScope] = useState(false),
     [context, setContext] = useState<InlineContext>(),
@@ -234,10 +233,12 @@ export function EditorWorkspace({
     fileButton = useRef<HTMLButtonElement>(null),
     resumeComposer = useRef(false),
     popupOpen = useRef(false),
+    contextRef = useRef<InlineContext | undefined>(undefined),
     captureEpoch = useRef(0),
     overlayEpoch = useRef(0),
     composing = useRef(false);
   popupOpen.current = popup;
+  contextRef.current = context;
   const [undoRevision, setUndoRevision] = useState<string>();
   const undoRevisionRef = useRef<string | undefined>(undefined);
   function recordUndoRevision(revision?: string) {
@@ -1013,6 +1014,7 @@ export function EditorWorkspace({
       const remaining = review.proposal.ops.filter(
         (op) => targets && !targets.includes(op.target),
       );
+      if (appliedEdits && !remaining.length) setContext(undefined);
       setReview(undefined);
       task.setNotice(
         t(edits.length ? "history.accepted" : "history.noChanges"),
@@ -1185,11 +1187,7 @@ export function EditorWorkspace({
     !review &&
     !answer &&
     !task.busy &&
-    !locked &&
-    !scope &&
-    !undoRevision &&
-    !prompt.trim() &&
-    !popupEdited;
+    !locked;
   const canFollowCursorRef = useRef(canFollowCursor);
   canFollowCursorRef.current = canFollowCursor;
   async function capture(mode: "explicit" | "passive" | "follow" = "explicit") {
@@ -1230,30 +1228,35 @@ export function EditorWorkspace({
     }
   }
   useEffect(() => {
-    if (!popup) setPopupEdited(false);
-  }, [popup]);
-  useEffect(() => {
     if (!popup || (!review && !answer)) setEditingInstruction(false);
   }, [popup, review, answer]);
   useEffect(() => {
     if (!ready || !visible || !canFollowCursor) return;
     const instance = editor.current?.getInstance();
     if (!instance) return;
-    let initialized = false;
-    let lastKey = "";
-    const unsubscribe = instance.ui.selection.subscribe(({ snapshot }) => {
-      if (snapshot.status !== "ready") return;
-      const key = JSON.stringify({
+    const keyOf = (snapshot: ReturnType<typeof instance.ui.selection.getSnapshot>) =>
+      JSON.stringify({
         target: snapshot.selectionTarget,
         comments: snapshot.activeCommentIds,
         changes: snapshot.activeChangeIds,
         table: snapshot.tableSelection ?? null,
       });
-      if (!initialized) {
-        initialized = true;
-        lastKey = key;
-        return;
+    const initial = instance.ui.selection.getSnapshot();
+    let lastKey = initial.status === "ready" ? keyOf(initial) : "";
+    if (initial.status === "ready") {
+      const currentTarget = JSON.stringify(contextRef.current?.target ?? null);
+      const liveTarget = JSON.stringify(initial.selectionTarget ?? null);
+      if (
+        liveTarget !== "null" &&
+        currentTarget !== liveTarget &&
+        canFollowCursorRef.current
+      ) {
+        void capture("follow");
       }
+    }
+    const unsubscribe = instance.ui.selection.subscribe(({ snapshot }) => {
+      if (snapshot.status !== "ready") return;
+      const key = keyOf(snapshot);
       if (key === lastKey) return;
       lastKey = key;
       if (canFollowCursorRef.current) void capture("follow");
@@ -2351,7 +2354,7 @@ export function EditorWorkspace({
                   recordUndoRevision(undefined);
                   setPassive(false);
                   setContext(undefined);
-                  if (popupOpen.current) setPopupEdited(true);
+                  if (canFollowCursorRef.current) void capture("follow");
                   task.setNotice(t("editor.docChanged"));
                   if (!savingRef.current && !popupOpen.current)
                     completion.current?.input();
