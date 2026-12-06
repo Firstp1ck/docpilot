@@ -989,7 +989,32 @@ export function EditorWorkspace({
     <div className="workspace">
       <header className="document-bar" aria-label="Document bar">
         <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
-          D<span aria-hidden="true">↗</span>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M5 3.5h6.5L15.5 7.5V16a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 16V5A1.5 1.5 0 0 1 5 3.5Z"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M11 3.5V8h4.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M7 11.5h6M7 14.2h4"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
         </span>
         <div
           className="file-control"
@@ -1037,14 +1062,30 @@ export function EditorWorkspace({
         >
           <button
             ref={fileButton}
-            className="bar-button"
+            className="bar-button file-trigger"
             aria-haspopup="dialog"
             aria-expanded={menu === "file"}
             onClick={() => {
               toggleMenu("file");
             }}
           >
-            {t("editor.file")} <span aria-hidden="true">⌄</span>
+            <span>{t("editor.file")}</span>
+            <svg
+              className="bar-chevron"
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 4.5 6 7.5 9 4.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
             {draftSessions.length > 0 && (
               <span
                 className={warnings.length ? "draft-cue warning" : "draft-cue"}
@@ -1101,6 +1142,7 @@ export function EditorWorkspace({
             </div>
           )}
         </div>
+        <span className="bar-divider" aria-hidden="true" />
         <div className="document-name">
           <strong
             tabIndex={0}
@@ -1150,6 +1192,7 @@ export function EditorWorkspace({
           >
             {t("editor.saveReviewedCopy")}
           </button>
+          <span className="bar-divider" aria-hidden="true" />
           <button
             className="bar-button ai-bar-button"
             disabled={!ready || locked}
@@ -1203,27 +1246,100 @@ export function EditorWorkspace({
               )}
             </div>
           )}
+          <span className="bar-divider editor-bar-prefs" aria-hidden="true" />
           {visible && (
             <div className="bar-preferences editor-bar-prefs">
-              <select
-                aria-label={t("app.appearance")}
-                title={t("app.appearance")}
-                value={theme}
-                onChange={(e) => setTheme(e.target.value as ThemeMode)}
-              >
-                <option value="light">{t("app.theme.light")}</option>
-                <option value="dark">{t("app.theme.dark")}</option>
-                <option value="system">{t("app.theme.system")}</option>
-              </select>
-              <select
-                aria-label={t("app.language")}
-                title={t("app.language")}
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as Locale)}
-              >
-                <option value="en">{t("app.lang.en")}</option>
-                <option value="de">{t("app.lang.de")}</option>
-              </select>
+              <div className="bar-select-wrap">
+                <svg
+                  className="bar-select-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <select
+                  aria-label={t("app.appearance")}
+                  title={t("app.appearance")}
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value as ThemeMode)}
+                >
+                  <option value="light">{t("app.theme.light")}</option>
+                  <option value="dark">{t("app.theme.dark")}</option>
+                  <option value="system">{t("app.theme.system")}</option>
+                </select>
+                <svg
+                  className="bar-select-caret"
+                  width="11"
+                  height="11"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 4.5 6 7.5 9 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+              <div className="bar-select-wrap">
+                <svg
+                  className="bar-select-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="6"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
+                  <path
+                    d="M2.4 8h11.2M8 2c1.7 1.8 2.5 3.8 2.5 6S9.7 12.2 8 14C6.3 12.2 5.5 10.2 5.5 8S6.3 3.8 8 2Z"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+                <select
+                  aria-label={t("app.language")}
+                  title={t("app.language")}
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as Locale)}
+                >
+                  <option value="en">{t("app.lang.en")}</option>
+                  <option value="de">{t("app.lang.de")}</option>
+                </select>
+                <svg
+                  className="bar-select-caret"
+                  width="11"
+                  height="11"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 4.5 6 7.5 9 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
             </div>
           )}
           <button
@@ -1232,7 +1348,27 @@ export function EditorWorkspace({
             aria-label={t("app.settings")}
             onClick={onSettings}
           >
-            <span aria-hidden="true">⚙</span>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="8"
+                cy="8"
+                r="2.2"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+            </svg>
             <span className="wide-label">{t("app.settings")}</span>
           </button>
         </div>

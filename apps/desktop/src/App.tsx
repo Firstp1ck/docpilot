@@ -221,10 +221,25 @@ function AppShell() {
                 </strong>
                 {!settings && (
                   <div className="bar-preferences">
-                    <label>
-                      <span className="sr-only">{t("app.appearance")}</span>
+                    <div className="bar-select-wrap">
+                      <svg
+                        className="bar-select-icon"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
                       <select
                         aria-label={t("app.appearance")}
+                        title={t("app.appearance")}
                         value={theme}
                         onChange={(e) => setTheme(e.target.value as ThemeMode)}
                       >
@@ -232,18 +247,71 @@ function AppShell() {
                         <option value="dark">{t("app.theme.dark")}</option>
                         <option value="system">{t("app.theme.system")}</option>
                       </select>
-                    </label>
-                    <label>
-                      <span className="sr-only">{t("app.language")}</span>
+                      <svg
+                        className="bar-select-caret"
+                        width="11"
+                        height="11"
+                        viewBox="0 0 12 12"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 4.5 6 7.5 9 4.5"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    <div className="bar-select-wrap">
+                      <svg
+                        className="bar-select-icon"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r="6"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                        <path
+                          d="M2.4 8h11.2M8 2c1.7 1.8 2.5 3.8 2.5 6S9.7 12.2 8 14C6.3 12.2 5.5 10.2 5.5 8S6.3 3.8 8 2Z"
+                          stroke="currentColor"
+                          strokeWidth="1.2"
+                        />
+                      </svg>
                       <select
                         aria-label={t("app.language")}
+                        title={t("app.language")}
                         value={locale}
                         onChange={(e) => setLocale(e.target.value as Locale)}
                       >
                         <option value="en">{t("app.lang.en")}</option>
                         <option value="de">{t("app.lang.de")}</option>
                       </select>
-                    </label>
+                      <svg
+                        className="bar-select-caret"
+                        width="11"
+                        height="11"
+                        viewBox="0 0 12 12"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 4.5 6 7.5 9 4.5"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
                   </div>
                 )}
               </header>
