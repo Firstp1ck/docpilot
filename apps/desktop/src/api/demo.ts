@@ -193,12 +193,7 @@ export function createDemoBridge(
         output = {
           v: 1,
           kind: "skill-draft",
-          content: starterSkill(
-            prefs.language,
-            prefs.audience,
-            prefs.tone,
-            prefs.documentTypes,
-          ),
+          content: starterSkill(prefs.language, prefs.notes),
         };
       } else if (request.action === "autocomplete")
         output = {

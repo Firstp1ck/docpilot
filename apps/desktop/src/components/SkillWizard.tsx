@@ -9,7 +9,7 @@ import {
   type ProviderStatus,
   type SkillState,
 } from "../api";
-import { sha256, starterSkill } from "../api/skill";
+import { sha256, skillLanguageOptions, starterSkill } from "../api/skill";
 import { ProviderPanel, ProviderSelect } from "./ProviderPanel";
 import {
   Feedback,
@@ -37,10 +37,8 @@ export function SkillWizard(
   },
 ) {
   const [step, setStep] = useState(0),
-    [language, setLanguage] = useState("English"),
-    [audience, setAudience] = useState("Company colleagues"),
-    [tone, setTone] = useState("Clear and professional"),
-    [types, setTypes] = useState("Memos, procedures and reports");
+    [language, setLanguage] = useState<string>(skillLanguageOptions[0]),
+    [notes, setNotes] = useState("");
   const [content, setContent] = useState(""),
     [warnings, setWarnings] = useState<string[]>([]);
   const task = useTask([
@@ -54,15 +52,10 @@ export function SkillWizard(
   const connected = props.statuses.some(
     (s) => s.provider === props.provider && s.healthState === "ready",
   );
-  const steps = [
-    "Connect AI",
-    "Reference folder",
-    "Your preferences",
-    "Review & approve",
-  ];
+  const steps = ["Connect AI", "Reference folder & style", "Review & approve"];
   function goToStep(next: number) {
-    if (next === 3 && !content.trim()) {
-      setContent(starterSkill(language, audience, tone, types));
+    if (next === 2 && !content.trim()) {
+      setContent(starterSkill(language, notes));
     }
     setStep(next);
   }
@@ -124,68 +117,55 @@ export function SkillWizard(
         )}
         {step === 1 && (
           <>
-            <h2>Choose reference samples</h2>
+            <h2>Choose references and generate your skill</h2>
             <p>
-              Use a small folder of representative documents. Empty folders and
-              no references are both supported.
+              Use a small folder of representative documents so DocPilot learns
+              your tone, structure and terminology directly from them. Empty
+              folders and manual rules are also supported.
             </p>
-            <ProviderSelect
-              provider={props.provider}
-              onChange={props.onProvider}
-            />
+            <div className="preferences">
+              <ProviderSelect
+                provider={props.provider}
+                onChange={props.onProvider}
+                disabled={task.busy}
+              />
+              <label>
+                Language
+                <select
+                  aria-label="Language"
+                  value={language}
+                  disabled={task.busy}
+                  onChange={(e) => setLanguage(e.target.value)}
+                >
+                  {skillLanguageOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <ReferencePicker
               state={props.references}
               onChange={props.onReferences}
               provider={props.provider}
+              disabled={task.busy}
             />
-            <div className="wizard-footer">
-              <button className="secondary" onClick={() => setStep(0)}>
-                Back
-              </button>
-              <button onClick={() => setStep(2)}>
-                Continue to preferences
-              </button>
-            </div>
-          </>
-        )}
-        {step === 2 && (
-          <>
-            <h2>Describe your writing style</h2>
-            <div className="preferences">
-              <label>
-                Language
-                <input
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
-                />
-              </label>
-              <label>
-                Audience
-                <input
-                  value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
-                />
-              </label>
-              <label>
-                Tone
-                <input value={tone} onChange={(e) => setTone(e.target.value)} />
-              </label>
-              <label>
-                Document types
-                <input
-                  value={types}
-                  onChange={(e) => setTypes(e.target.value)}
-                />
-              </label>
-            </div>
-            <ProviderSelect
-              provider={props.provider}
-              onChange={props.onProvider}
-            />
+            <label className="notes-field">
+              Extra notes (optional)
+              <textarea
+                rows={2}
+                value={notes}
+                disabled={task.busy}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional: add rules or context not obvious from your reference documents."
+              />
+            </label>
             <p className="muted">
-              Generation sends your preferences and any consented reference
-              excerpts to the selected provider. The draft includes at least 12
-              generalized examples.
+              Generation sends your language choice, optional notes and any
+              consented reference excerpts to the selected provider. Tone,
+              audience, structure and formatting are inferred from your
+              reference documents, with at least 12 generalized examples.
             </p>
             {!connected && (
               <p className="feedback warning">
@@ -195,15 +175,15 @@ export function SkillWizard(
             )}
             {!consent && (
               <p className="feedback warning">
-                Return to Reference folder and approve sharing with the selected
-                provider before using AI.
+                Approve sharing with the selected provider above before
+                generating a skill draft.
               </p>
             )}
             <Feedback error={task.error} />
             <div className="wizard-footer">
               <button
                 className="secondary"
-                onClick={() => setStep(1)}
+                onClick={() => setStep(0)}
                 disabled={task.busy}
               >
                 Back
@@ -213,35 +193,28 @@ export function SkillWizard(
                   className="secondary"
                   disabled={task.busy}
                   onClick={() => {
-                    setContent(starterSkill(language, audience, tone, types));
+                    setContent(starterSkill(language, notes));
                     setWarnings([]);
-                    setStep(3);
+                    setStep(2);
                   }}
                 >
                   Write Manually
                 </button>
                 <button
-                  disabled={
-                    task.busy ||
-                    !connected ||
-                    !consent ||
-                    !language.trim() ||
-                    !audience.trim()
-                  }
+                  disabled={task.busy || !connected || !consent}
                   onClick={() =>
                     void task.run(async (id, valid) => {
+                      const trimmedNotes = notes.trim();
                       const request = {
                         ...newRequest(
                           props.provider,
                           "skill_draft",
-                          "Create generalized reusable company writing rules. Include at least twelve distinct generalized examples.",
+                          "Create generalized reusable company writing and formatting rules inferred from the reference documents (tone, audience, document structure and formatting). Include valid YAML front matter (name: writing-formatting, schema_version: 1, description, language, audience) and at least twelve distinct generalized examples.",
                         ),
                         requestId: id,
                         context: {
                           language,
-                          audience,
-                          tone,
-                          documentTypes: types,
+                          ...(trimmedNotes ? { notes: trimmedNotes } : {}),
                         },
                       };
                       const response = await api.call("generate_skill_draft", {
@@ -260,7 +233,7 @@ export function SkillWizard(
                       if (valid()) {
                         setContent(output.content);
                         setWarnings(response.warnings);
-                        setStep(3);
+                        setStep(2);
                       }
                     })
                   }
@@ -276,7 +249,7 @@ export function SkillWizard(
             )}
           </>
         )}
-        {step === 3 && (
+        {step === 2 && (
           <>
             <h2>Review and approve your skill</h2>
             <p>
@@ -288,12 +261,12 @@ export function SkillWizard(
               content={content}
               onContent={setContent}
               warnings={warnings}
-              onRegenerate={() => setStep(2)}
+              onRegenerate={() => setStep(1)}
               approveLabel="Approve & Activate Skill"
             />
             <div className="wizard-footer">
-              <button className="secondary" onClick={() => setStep(2)}>
-                Back to preferences
+              <button className="secondary" onClick={() => setStep(1)}>
+                Back to references
               </button>
             </div>
           </>

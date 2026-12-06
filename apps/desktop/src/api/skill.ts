@@ -5,12 +5,24 @@ export const skillSections = [
   "Formatting, lists and tables",
   "Generalized examples",
 ];
+export const skillLanguageOptions = [
+  "Match reference documents",
+  "German",
+  "English",
+  "French",
+  "Italian",
+] as const;
+
 export function starterSkill(
-  language = "English",
-  audience = "Company colleagues",
-  tone = "Clear and professional",
-  types = "Memos, procedures and reports",
+  language = "Match reference documents",
+  notes = "",
 ) {
+  const effectiveLanguage =
+    !language.trim() || language === "Match reference documents"
+      ? "English"
+      : language.trim();
+  const audience = "Laboratory personnel and scientists";
+  const extra = notes.trim() ? ` ${notes.trim()}` : "";
   const examples = [
     [
       "Use active voice",
@@ -69,7 +81,7 @@ export function starterSkill(
       "The save failed. Choose a new filename and retry.",
     ],
   ];
-  return `---\nname: writing-formatting\nschema_version: 1\ndescription: Reusable company writing and formatting guidance\nlanguage: ${JSON.stringify(language)}\naudience: ${JSON.stringify(audience)}\n---\n\n## Voice and terminology\nWrite in ${language} for ${audience}. Use a ${tone.toLowerCase()} tone. Preserve technical meaning, numbers and qualifications. Never invent facts.\n\n## Structure and headings\nSupport ${types}. Lead with the purpose and next action. Use descriptive sentence-case headings.\n\n## Formatting, lists and tables\nUse native paragraph styles. Keep lists parallel. Use simple rectangular tables with descriptive headers. Preserve human comments and revisions.\n\n## Generalized examples\nUse placeholders for names and identifiers.\n\n${examples.map(([title, before, after], i) => `### Example ${i + 1}: ${title}\nBefore: ${before}\nAfter: ${after}`).join("\n\n")}\n`;
+  return `---\nname: writing-formatting\nschema_version: 1\ndescription: Reusable company writing and formatting guidance\nlanguage: ${JSON.stringify(effectiveLanguage)}\naudience: ${JSON.stringify(audience)}\n---\n\n## Voice and terminology\nWrite in ${effectiveLanguage} for ${audience}. Preserve technical meaning, numbers, units and qualifications. Never invent facts.${extra}\n\n## Structure and headings\nFollow the structure and conventions of instrument and work instruction procedures. Lead with the purpose and next action. Use descriptive sentence-case headings.\n\n## Formatting, lists and tables\nUse native paragraph styles. Keep lists parallel. Use simple rectangular tables with descriptive headers. Preserve human comments and revisions.\n\n## Generalized examples\nUse placeholders for names and identifiers.\n\n${examples.map(([title, before, after], i) => `### Example ${i + 1}: ${title}\nBefore: ${before}\nAfter: ${after}`).join("\n\n")}\n`;
 }
 export function skillWarnings(
   content: string,

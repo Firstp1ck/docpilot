@@ -302,6 +302,11 @@ td {
 .app select {
   color-scheme: light;
   min-height: 38px;
+  cursor: pointer;
+}
+.app select:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 .app option {
   color: var(--ink);
@@ -368,7 +373,7 @@ td {
   list-style: none;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0;
   margin: 0 0 28px;
 }
@@ -446,9 +451,17 @@ td {
 }
 .preferences {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 22px;
-  margin: 24px 0;
+  grid-template-columns: repeat(2, minmax(0, 280px));
+  gap: 18px;
+  margin: 18px 0 22px;
+}
+.preferences .provider-select {
+  max-width: none;
+  font-size: inherit;
+}
+.notes-field {
+  margin: 20px 0 12px;
+  max-width: 780px;
 }
 .provider-select {
   max-width: 240px;
@@ -1198,20 +1211,13 @@ body {
   font-size: 12px;
 }
 .scope-options {
-  padding: 10px;
-  border: 1px solid #dae2df;
-  border-radius: 6px;
   margin: 0 0 14px;
-  display: grid;
-  gap: 5px;
-}
-.scope-options legend {
-  color: var(--muted);
-  padding: 0 5px;
-}
-.scope-options label {
   font-size: 12px;
-  align-items: center;
+  color: var(--muted);
+}
+.scope-options select {
+  min-height: 34px;
+  font-size: 13px;
 }
 .app input[type="radio"] {
   accent-color: var(--accent);
@@ -1417,18 +1423,14 @@ body {
   padding: 0;
 }
 .default-provider {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
   border: 1px solid var(--line);
-  padding: 18px;
+  padding: 16px 18px;
   border-radius: 7px;
   background: #f7f9f9;
   margin-bottom: 20px;
 }
-.default-provider legend {
-  font-weight: 600;
-  padding: 0 5px;
+.default-provider label {
+  max-width: 280px;
 }
 .automatic-disclosure {
   font-size: 12px;

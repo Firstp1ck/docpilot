@@ -249,20 +249,24 @@ export function App() {
                   aria-labelledby="tab-providers"
                   hidden={view !== "providers"}
                 >
-                  <fieldset className="default-provider">
-                    <legend>Default AI provider</legend>
-                    {(["claude", "codex", "agy"] as Provider[]).map((p) => (
-                      <label className="check" key={p}>
-                        <input
-                          type="radio"
-                          name="default-provider"
-                          checked={provider === p}
-                          onChange={() => void changeProvider(p)}
-                        />
-                        {providerNames[p]}
-                      </label>
-                    ))}
-                  </fieldset>
+                  <div className="default-provider">
+                    <label>
+                      Default AI provider
+                      <select
+                        aria-label="Default AI provider"
+                        value={provider}
+                        onChange={(e) =>
+                          void changeProvider(e.target.value as Provider)
+                        }
+                      >
+                        {(["claude", "codex", "agy"] as Provider[]).map((p) => (
+                          <option key={p} value={p}>
+                            {providerNames[p]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                   <p className="automatic-disclosure">
                     Automatic suggestions send up to 1,500 preceding and 300
                     following characters at an ordinary body caret, plus your

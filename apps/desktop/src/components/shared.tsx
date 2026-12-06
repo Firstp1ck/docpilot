@@ -207,36 +207,42 @@ export function ReferencePicker({
         Choose a folder of sample documents to guide your skill. This is
         optional. Your files stay read-only.
       </p>
-      <button
-        className="secondary"
-        disabled={disabled || task.busy}
-        onClick={() =>
-          void task.run(async (_, valid) => {
-            const root = await api.call("select_reference_root");
-            if (!valid() || !root) return;
-            onChange({ root, report: null, consentedProvider: null });
-            const report = await api.call("scan_references");
-            if (valid()) onChange({ root, report, consentedProvider: null });
-          })
-        }
-      >
-        {task.busy ? "Scanning…" : "Select Reference Directory"}
-      </button>
-      {state.root && (
+      <div className="actions">
         <button
           className="secondary"
           disabled={disabled || task.busy}
           onClick={() =>
             void task.run(async (_, valid) => {
-              await api.call("clear_reference_root");
-              if (valid())
-                onChange({ root: null, report: null, consentedProvider: null });
+              const root = await api.call("select_reference_root");
+              if (!valid() || !root) return;
+              onChange({ root, report: null, consentedProvider: null });
+              const report = await api.call("scan_references");
+              if (valid()) onChange({ root, report, consentedProvider: null });
             })
           }
         >
-          Clear folder
+          {task.busy ? "Scanning…" : "Select Reference Directory"}
         </button>
-      )}
+        {state.root && (
+          <button
+            className="secondary"
+            disabled={disabled || task.busy}
+            onClick={() =>
+              void task.run(async (_, valid) => {
+                await api.call("clear_reference_root");
+                if (valid())
+                  onChange({
+                    root: null,
+                    report: null,
+                    consentedProvider: null,
+                  });
+              })
+            }
+          >
+            Clear folder
+          </button>
+        )}
+      </div>
       {state.root && <p className="path">{state.root}</p>}
       {state.report && (
         <div className="scan-report">

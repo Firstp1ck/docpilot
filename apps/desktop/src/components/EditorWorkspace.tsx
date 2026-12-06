@@ -1555,31 +1555,26 @@ export function EditorWorkspace({
                         </>
                       )}
                     </div>
-                    <fieldset className="scope-options" disabled={task.busy}>
-                      <legend>Text to send</legend>
-                      <label className="check">
-                        <input
-                          type="radio"
-                          name="scope"
-                          checked={!scope}
-                          onChange={() => setScope(false)}
-                        />
-                        {context?.collapsed
-                          ? "This paragraph"
-                          : context
-                            ? `Selected paragraphs (${context.ids.length})`
-                            : "Choose body text"}
-                      </label>
-                      <label className="check">
-                        <input
-                          type="radio"
-                          name="scope"
-                          checked={scope}
-                          onChange={() => setScope(true)}
-                        />
-                        Document (bounded)
-                      </label>
-                    </fieldset>
+                    <label className="scope-options">
+                      Text to send
+                      <select
+                        aria-label="Text to send"
+                        disabled={task.busy}
+                        value={scope ? "document" : "selection"}
+                        onChange={(e) =>
+                          setScope(e.target.value === "document")
+                        }
+                      >
+                        <option value="selection">
+                          {context?.collapsed
+                            ? "This paragraph"
+                            : context
+                              ? `Selected paragraphs (${context.ids.length})`
+                              : "Choose body text"}
+                        </option>
+                        <option value="document">Document (bounded)</option>
+                      </select>
+                    </label>
                     {context?.excerpt && !scope && (
                       <p className="selection-excerpt">
                         Selected excerpt: “{context.excerpt}”

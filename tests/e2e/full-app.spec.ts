@@ -64,7 +64,6 @@ async function activate(page: Page, connect = false) {
     ).toContainText("ready");
   }
   await page.getByRole("button", { name: "Continue to references" }).click();
-  await page.getByRole("button", { name: "Continue to preferences" }).click();
   await page.getByRole("button", { name: "Write Manually" }).click();
   await page.getByRole("button", { name: "Approve & Activate Skill" }).click();
   await expect(
@@ -120,12 +119,12 @@ async function compose(page: Page, documentScope = true) {
   if (
     documentScope &&
     (await page
-      .getByRole("radio", { name: "Document (bounded)", exact: true })
+      .getByRole("combobox", { name: "Text to send", exact: true })
       .isVisible())
   )
     await page
-      .getByRole("radio", { name: "Document (bounded)", exact: true })
-      .check();
+      .getByRole("combobox", { name: "Text to send", exact: true })
+      .selectOption("document");
 }
 async function checkpoint(page: Page) {
   if (
@@ -154,7 +153,9 @@ async function continuation(page: Page) {
 }
 async function provider(page: Page, value: string) {
   await settings(page, "AI provider");
-  await page.getByRole("radio", { name: value, exact: true }).check();
+  await page
+    .getByRole("combobox", { name: "Default AI provider", exact: true })
+    .selectOption({ label: value });
   await back(page);
 }
 function oracle(path: string) {
@@ -232,9 +233,8 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   await expect(page.getByText("unextractable pdf")).toBeVisible();
   await expect(page.getByText("symlink or reparse point")).toBeVisible();
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
+  await page.getByLabel("Language", { exact: true }).selectOption("German");
   await shot(page, "02-wizard-references");
-  await page.getByRole("button", { name: "Continue to preferences" }).click();
-  await page.getByLabel("Audience", { exact: true }).fill("Quality reviewers");
   await page.getByRole("button", { name: "Generate Skill Draft" }).click();
   const editor = page.getByRole("textbox", { name: "Writing skill content" });
   await expect(editor).toContainText("### Example 12");
@@ -767,7 +767,6 @@ for (const size of [
       ),
     ).toBe(true);
     await page.getByRole("button", { name: "Continue to references" }).click();
-    await page.getByRole("button", { name: "Continue to preferences" }).click();
     await page.getByRole("button", { name: "Write Manually" }).click();
     await page
       .getByRole("button", { name: "Approve & Activate Skill" })
@@ -1158,8 +1157,13 @@ test("inline AI: caret and range privacy, Ctrl+K, formatting subset and one popu
     page.getByRole("dialog", { name: "Inline AI composer" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("radio", { name: "Selected paragraphs (1)", exact: true }),
-  ).toBeChecked();
+    page.getByRole("combobox", { name: "Text to send", exact: true }),
+  ).toHaveValue("selection");
+  await expect(
+    page
+      .getByRole("combobox", { name: "Text to send", exact: true })
+      .locator("option:checked"),
+  ).toHaveText("Selected paragraphs (1)");
   await expect(page.locator(".selection-excerpt")).toContainText("value");
   await page
     .getByRole("textbox", { name: "AI instruction" })
@@ -1300,7 +1304,9 @@ test("Settings preserves dirty editor, checkpoint freshness and provider prefere
     .click();
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
   await settings(page, "AI provider");
-  await page.getByRole("radio", { name: "OpenAI Codex", exact: true }).check();
+  await page
+    .getByRole("combobox", { name: "Default AI provider", exact: true })
+    .selectOption({ label: "OpenAI Codex" });
   await back(page);
   await expect(body).toContainText("LIVE SETTING ROUNDTRIP");
   await expect
@@ -1351,8 +1357,8 @@ test("Settings preserves dirty editor, checkpoint freshness and provider prefere
   await page.reload();
   await settings(page, "AI provider");
   await expect(
-    page.getByRole("radio", { name: "OpenAI Codex", exact: true }),
-  ).toBeChecked();
+    page.getByRole("combobox", { name: "Default AI provider", exact: true }),
+  ).toHaveValue("codex");
   await settings(page, "Reference sharing");
   await expect(
     page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
@@ -1465,8 +1471,8 @@ test("unapproved reference folder dispatches no document AI through actions, sho
   const prompt = page.getByRole("textbox", { name: "AI instruction" });
   await prompt.fill("Clarify.");
   await page
-    .getByRole("radio", { name: "Document (bounded)", exact: true })
-    .check();
+    .getByRole("combobox", { name: "Text to send", exact: true })
+    .selectOption("document");
   await expect(
     page.getByRole("button", { name: "Preview changes", exact: true }),
   ).toBeDisabled();
@@ -1550,8 +1556,13 @@ test("scoped proposals reject an out-of-scope target and formatting text writes"
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Control+k");
   await expect(
-    page.getByRole("radio", { name: "This paragraph", exact: true }),
-  ).toBeChecked();
+    page.getByRole("combobox", { name: "Text to send", exact: true }),
+  ).toHaveValue("selection");
+  await expect(
+    page
+      .getByRole("combobox", { name: "Text to send", exact: true })
+      .locator("option:checked"),
+  ).toHaveText("This paragraph");
   await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify.");
   await page
     .getByRole("button", { name: "Preview changes", exact: true })
