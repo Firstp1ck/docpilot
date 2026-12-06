@@ -714,7 +714,7 @@ td {
 .references > .provider-select {
   margin-bottom: 20px;
 }
-.references > .path {
+.reference-directory .path {
   font-family: Consolas, monospace;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -1954,6 +1954,43 @@ body {
   --accent: #329486;
   --paper: #1a2329;
   --wash: #161f24;
+  /* SuperDoc menus are portaled to body, so UI tokens belong at the root. */
+  --sd-ui-border: #34454f;
+  --sd-ui-hover-bg: #27353e;
+  --sd-ui-active-bg: #30434e;
+  --sd-ui-toolbar-bg: #172026;
+  --sd-ui-toolbar-button-text: #e6eef2;
+  --sd-ui-dropdown-bg: #1a2329;
+  --sd-ui-dropdown-border: #34454f;
+  --sd-ui-dropdown-text: #e6eef2;
+  --sd-ui-dropdown-hover-bg: #27353e;
+  --sd-ui-dropdown-hover-text: #e6eef2;
+  --sd-ui-dropdown-active-bg: #30434e;
+  --sd-ui-dropdown-selected-text: #e6eef2;
+  --sd-ui-menu-bg: #1a2329;
+  --sd-ui-menu-text: #e6eef2;
+  --sd-ui-menu-border: #34454f;
+  --sd-ui-menu-item-hover-bg: #27353e;
+  --sd-ui-menu-item-hover-text: #e6eef2;
+  --sd-ui-menu-header-bg: #172026;
+  --sd-ui-menu-text-muted: #98aab4;
+  --sd-ui-ruler-bg: #172026;
+  --sd-ui-ruler-text: #98aab4;
+  --sd-ui-comments-card-bg: #1f2a31;
+  --sd-ui-comments-card-hover-bg: #27353e;
+  --sd-ui-comments-card-active-bg: #27353e;
+  --sd-ui-comments-card-active-border: #34454f;
+  --sd-ui-comments-card-resolved-bg: #1a2329;
+  --sd-ui-comments-author-text: #e6eef2;
+  --sd-ui-comments-body-text: #e6eef2;
+  --sd-ui-comments-timestamp-text: #98aab4;
+  --sd-ui-comments-input-bg: #151e23;
+  --sd-ui-comments-input-border: #34454f;
+  --sd-ui-comments-separator: #34454f;
+  --sd-ui-comments-tag-bg: #34454f;
+  --sd-ui-comments-tag-text: #e6eef2;
+  --sd-ui-comments-insert-text: #7eb5ff;
+  --sd-ui-comments-delete-text: #ff8dab;
 }
 :root[data-theme="dark"] a {
   color: #5bc2b4;
@@ -2259,6 +2296,21 @@ body {
 :root[data-theme="dark"] .production-editor .superdoc-document {
   color: #111;
 }
+@media screen {
+  /* Remap the rendered page, including explicitly colored runs, without changing
+     document formatting or exported bytes. Images keep their original colors. */
+  :root[data-theme="dark"] .production-editor .superdoc-page {
+    background-color: #e0e0e0 !important;
+    filter: invert(1) hue-rotate(180deg);
+  }
+  :root[data-theme="dark"] .production-editor .superdoc-page :is(img, video, canvas, .docpilot-continuation-ghost) {
+    filter: hue-rotate(180deg) invert(1);
+  }
+}
+:root[data-theme="dark"] .document-mode {
+  --sd-ui-text: #e6eef2;
+  --sd-ui-text-muted: #98aab4;
+}
 @media (max-width: 800px) {
   .app-preferences {
     grid-template-columns: 1fr;
@@ -2266,6 +2318,14 @@ body {
 }
 
 .inference-settings { margin-block: 1.5rem; }
+.reference-directory {
+  border: 1px solid var(--line);
+  background: var(--wash);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-block: 16px;
+}
+.reference-directory p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .inference-settings h2 {
   font-size: 1rem;
   margin-bottom: .4rem;

@@ -243,6 +243,7 @@ export interface ReferenceState {
   root: string | null;
   report: ScanReport | null;
   consentedProvider: Provider | null;
+  unavailable?: boolean;
 }
 export function ReferencePicker({
   state,
@@ -260,6 +261,15 @@ export function ReferencePicker({
   return (
     <div className="references">
       <p>{t("shared.refIntro")}</p>
+      <div className="reference-directory" role="status">
+        <strong>{t("shared.currentRefDir")}</strong>
+        <p className={state.root ? "path" : "muted"}>
+          {state.root ?? t("shared.noRefDir")}
+        </p>
+      </div>
+      {state.unavailable && (
+        <p className="feedback warning">{t("shared.unavailableRefDir")}</p>
+      )}
       <div className="actions">
         <button
           className="secondary"
@@ -299,7 +309,6 @@ export function ReferencePicker({
           </button>
         )}
       </div>
-      {state.root && <p className="path">{state.root}</p>}
       {state.report && (
         <div className="scan-report">
           <p>
@@ -351,7 +360,7 @@ export function ReferencePicker({
           <input
             type="checkbox"
             checked={state.consentedProvider === provider}
-            disabled={disabled}
+            disabled={disabled || state.unavailable}
             onChange={(e) =>
               onChange({
                 ...state,

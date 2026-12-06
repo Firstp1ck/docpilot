@@ -96,6 +96,43 @@ pub struct AiProgress {
 }
 pub type ProgressSink = Arc<dyn Fn(AiProgress) + Send + Sync>;
 
+// Native code units preserve folder names that JSON strings cannot represent.
+#[derive(Serialize, Deserialize)]
+enum StoredReferencePath {
+    #[cfg(unix)]
+    Unix(Vec<u8>),
+    #[cfg(windows)]
+    Windows(Vec<u16>),
+}
+impl StoredReferencePath {
+    fn from_path(path: &std::path::Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Self::Unix(path.as_os_str().as_bytes().to_vec())
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            Self::Windows(path.as_os_str().encode_wide().collect())
+        }
+    }
+    fn into_path(self) -> PathBuf {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(bytes) => {
+                use std::os::unix::ffi::OsStringExt;
+                std::ffi::OsString::from_vec(bytes).into()
+            }
+            #[cfg(windows)]
+            Self::Windows(wide) => {
+                use std::os::windows::ffi::OsStringExt;
+                std::ffi::OsString::from_wide(&wide).into()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiResponse {
@@ -111,9 +148,17 @@ pub struct AiResponse {
 impl AppState {
     pub fn new(root: PathBuf) -> Result<Self> {
         private_dir(&root)?;
+        let reference_path = Self::read_reference_root(&root)?;
+        // A disconnected drive must not prevent opening documents or settings.
+        // Restoring a directory never restores provider-sharing consent.
+        let references = reference_path.and_then(|path| {
+            let mut references = References::select(&path).ok()?;
+            references.scan().ok()?;
+            Some(references)
+        });
         Ok(Self {
             documents: Mutex::new(Documents::load(root.join("sessions"))?),
-            references: Mutex::new(None),
+            references: Mutex::new(references),
             skills: Mutex::new(Skills::new(root.clone())?),
             statuses: Mutex::new(BTreeMap::new()),
             root,
@@ -122,6 +167,29 @@ impl AppState {
             jobs: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
         })
+    }
+    fn read_reference_root(root: &std::path::Path) -> Result<Option<PathBuf>> {
+        match std::fs::read(root.join("reference-root.json")) {
+            Ok(bytes) => Ok(
+                serde_json::from_slice::<Option<StoredReferencePath>>(&bytes)?
+                    .map(StoredReferencePath::into_path),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    pub fn configured_reference_root(&self) -> Result<Option<PathBuf>> {
+        Self::read_reference_root(&self.root)
+    }
+    pub fn set_reference_root(&self, path: Option<&std::path::Path>) -> Result<Option<String>> {
+        let references = path.map(References::select).transpose()?;
+        let display = references.as_ref().map(|refs| refs.display_root.clone());
+        let saved = serde_json::to_vec(&path.map(StoredReferencePath::from_path))?;
+        self.invalidate()?;
+        let mut current = lock(&self.references)?;
+        crate::storage::atomic_write(&self.root.join("reference-root.json"), &saved)?;
+        *current = references;
+        Ok(display)
     }
     pub fn default_provider(&self) -> Result<Provider> {
         let path = self.root.join("default-provider.json");

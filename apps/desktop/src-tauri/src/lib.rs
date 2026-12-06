@@ -136,16 +136,11 @@ async fn select_reference_root(
     let path = path
         .into_path()
         .map_err(|_| Error::new("dialog", "Choose a local filesystem folder"))?;
-    state.invalidate()?;
-    let refs = references::References::select(&path)?;
-    let display = refs.display_root.clone();
-    *lock(&state.references)? = Some(refs);
-    Ok(Some(display))
+    state.set_reference_root(Some(&path))
 }
 #[tauri::command]
 fn clear_reference_root(state: State<'_, AppState>) -> Result<()> {
-    state.invalidate()?;
-    *lock(&state.references)? = None;
+    state.set_reference_root(None)?;
     Ok(())
 }
 #[tauri::command]
@@ -320,8 +315,10 @@ fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> 
 }
 #[tauri::command]
 fn get_diagnostics(state: State<'_, AppState>) -> Result<Value> {
+    let configured = state.configured_reference_root()?;
+    let references = lock(&state.references)?;
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":lock(&state.references)?.as_ref().map(|r|r.display_root.clone()),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":references.as_ref().map(|r|r.display_root.clone()).or_else(|| configured.map(|path| path.to_string_lossy().into_owned())),"referenceAvailable":references.is_some(),"referenceReport":references.as_ref().map(references::References::scan_report),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
     )
 }
 pub fn run() {

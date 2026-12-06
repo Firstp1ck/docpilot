@@ -62,16 +62,15 @@ fn blocked(metadata: &cap_std::fs::Metadata) -> bool {
     }
 }
 impl References {
+    pub fn scan_report(&self) -> &ScanReport {
+        &self.report
+    }
     pub fn select(path: &Path) -> Result<Self> {
         let root = Dir::open_ambient_dir(path, ambient_authority())?;
         let revision = Uuid::new_v4().to_string();
         Ok(Self {
             root,
-            display_root: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            display_root: path.to_string_lossy().into_owned(),
             revision: revision.clone(),
             chunks: vec![],
             report: ScanReport {

@@ -18,10 +18,12 @@ const en = {
   "app.inferenceAi": "AI edits & questions",
   "app.inferenceContinuation": "Continuation",
   "app.model": "Model",
+  "app.customModel": "Custom model…",
+  "app.customModelId": "Custom model ID",
   "app.effort": "Thinking effort",
   "app.providerDefault": "Provider default",
   "app.modelHint":
-    "Enter a model name or ID. Leave blank to use the provider default. Choices are saved separately for each provider.",
+    "Choose a suggested model or enter a custom ID. Availability depends on your account and CLI. Choices are saved separately for each provider.",
   "app.effortHint":
     "Lower thinking effort can make short continuations faster. Available levels depend on the model.",
   "app.effort.low": "Low",
@@ -139,6 +141,9 @@ const en = {
   "shared.refIntro":
     "Choose a folder of sample documents to guide your skill. This is optional. Your files stay read-only.",
   "shared.selectRefDir": "Select Reference Directory",
+  "shared.currentRefDir": "Configured directory",
+  "shared.noRefDir": "No reference directory selected",
+  "shared.unavailableRefDir": "This directory could not be opened. Select it again or choose another directory.",
   "shared.scanning": "Scanning…",
   "shared.clearFolder": "Clear folder",
   "shared.scanSummary": "{files} files scanned · {chunks} chunks indexed",
@@ -372,10 +377,12 @@ const de: Record<TranslationKey, string> = {
   "app.inferenceAi": "KI-Bearbeitung & Fragen",
   "app.inferenceContinuation": "Fortsetzung",
   "app.model": "Modell",
+  "app.customModel": "Eigenes Modell…",
+  "app.customModelId": "Eigene Modell-ID",
   "app.effort": "Denkaufwand",
   "app.providerDefault": "Anbieterstandard",
   "app.modelHint":
-    "Modellname oder ID eingeben. Leer lassen für den Anbieterstandard. Die Auswahl wird je Anbieter gespeichert.",
+    "Ein vorgeschlagenes Modell wählen oder eine eigene ID eingeben. Die Verfügbarkeit hängt von Ihrem Konto und CLI ab. Die Auswahl wird je Anbieter gespeichert.",
   "app.effortHint":
     "Weniger Denkaufwand kann kurze Fortsetzungen beschleunigen. Verfügbare Stufen hängen vom Modell ab.",
   "app.effort.low": "Niedrig",
@@ -494,6 +501,9 @@ const de: Record<TranslationKey, string> = {
   "shared.refIntro":
     "Wählen Sie einen Ordner mit Beispieldokumenten als Vorlage für Ihren Skill. Dies ist optional. Ihre Dateien bleiben schreibgeschützt.",
   "shared.selectRefDir": "Referenzordner auswählen",
+  "shared.currentRefDir": "Eingerichteter Ordner",
+  "shared.noRefDir": "Kein Referenzordner ausgewählt",
+  "shared.unavailableRefDir": "Dieser Ordner konnte nicht geöffnet werden. Wählen Sie ihn erneut oder einen anderen Ordner aus.",
   "shared.scanning": "Wird durchsucht…",
   "shared.clearFolder": "Ordner entfernen",
   "shared.scanSummary":

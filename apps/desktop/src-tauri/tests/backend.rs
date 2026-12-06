@@ -1675,6 +1675,148 @@ fn validated_legacy_draft_clears_stale_needs_recovery_flag() {
 }
 
 #[test]
+fn configured_reference_directory_survives_restart_and_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = dir.path().join("company samples");
+    fs::create_dir(&samples).unwrap();
+    fs::write(
+        samples.join("sample.txt"),
+        "Use concise procedure headings.",
+    )
+    .unwrap();
+    let app_root = dir.path().join("app");
+    let state = docpilot_lib::state::AppState::new(app_root.clone()).unwrap();
+    assert_eq!(
+        state.set_reference_root(Some(&samples)).unwrap(),
+        Some(samples.to_string_lossy().into_owned())
+    );
+    let first_revision = state
+        .references
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .revision
+        .clone();
+    drop(state);
+    let restarted = docpilot_lib::state::AppState::new(app_root.clone()).unwrap();
+    assert_eq!(
+        restarted.configured_reference_root().unwrap(),
+        Some(samples.clone())
+    );
+    {
+        let refs = restarted.references.lock().unwrap();
+        let refs = refs.as_ref().unwrap();
+        assert_eq!(refs.display_root, samples.to_string_lossy());
+        assert_ne!(refs.revision, first_revision);
+        assert_eq!(refs.chunk_count(), 1);
+    }
+    assert!(
+        restarted
+            .set_reference_root(Some(&samples.join("missing")))
+            .is_err()
+    );
+    assert_eq!(
+        restarted.configured_reference_root().unwrap(),
+        Some(samples)
+    );
+    assert!(restarted.references.lock().unwrap().is_some());
+    restarted.set_reference_root(None).unwrap();
+    drop(restarted);
+    let cleared = docpilot_lib::state::AppState::new(app_root).unwrap();
+    assert!(cleared.configured_reference_root().unwrap().is_none());
+    assert!(cleared.references.lock().unwrap().is_none());
+}
+
+#[test]
+fn unavailable_reference_directory_keeps_its_configured_path_without_blocking_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = dir.path().join("samples");
+    fs::create_dir(&samples).unwrap();
+    let app_root = dir.path().join("app");
+    let state = docpilot_lib::state::AppState::new(app_root.clone()).unwrap();
+    state.set_reference_root(Some(&samples)).unwrap();
+    drop(state);
+    fs::remove_dir(&samples).unwrap();
+    let restarted = docpilot_lib::state::AppState::new(app_root).unwrap();
+    assert_eq!(
+        restarted.configured_reference_root().unwrap(),
+        Some(samples)
+    );
+    assert!(restarted.references.lock().unwrap().is_none());
+    restarted.set_reference_root(None).unwrap();
+    assert!(restarted.configured_reference_root().unwrap().is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn configured_reference_directory_preserves_non_utf8_paths() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let dir = tempfile::tempdir().unwrap();
+    let samples = dir
+        .path()
+        .join(OsString::from_vec(b"samples-\xff".to_vec()));
+    fs::create_dir(&samples).unwrap();
+    fs::write(samples.join("sample.txt"), "Use short headings.").unwrap();
+    let app_root = dir.path().join("app");
+    let state = docpilot_lib::state::AppState::new(app_root.clone()).unwrap();
+    state.set_reference_root(Some(&samples)).unwrap();
+    drop(state);
+    let restarted = docpilot_lib::state::AppState::new(app_root).unwrap();
+    assert_eq!(
+        restarted.configured_reference_root().unwrap(),
+        Some(samples)
+    );
+    assert_eq!(
+        restarted
+            .references
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .chunk_count(),
+        1
+    );
+}
+
+#[test]
+fn restored_reference_scan_keeps_exclusion_and_truncation_notices() {
+    let dir = tempfile::tempdir().unwrap();
+    let samples = dir.path().join("samples");
+    fs::create_dir(&samples).unwrap();
+    fs::write(samples.join("000-unreadable.pdf"), b"%PDF-1.4").unwrap();
+    for index in 0..501 {
+        fs::write(
+            samples.join(format!("sample-{index:03}.txt")),
+            "Use short headings.",
+        )
+        .unwrap();
+    }
+    let app_root = dir.path().join("app");
+    let state = docpilot_lib::state::AppState::new(app_root.clone()).unwrap();
+    state.set_reference_root(Some(&samples)).unwrap();
+    drop(state);
+    let restarted = docpilot_lib::state::AppState::new(app_root).unwrap();
+    let references = restarted.references.lock().unwrap();
+    let report = references.as_ref().unwrap().scan_report();
+    assert_eq!(report.indexed_files, 500);
+    assert!(report.truncated);
+    assert!(
+        report
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("Reference scan reached a limit")
+    );
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|file| file.file == "000-unreadable.pdf")
+    );
+}
+
+#[test]
 fn default_provider_preference_survives_restart_without_reference_consent() {
     let dir = tempfile::tempdir().unwrap();
     let state = docpilot_lib::state::AppState::new(dir.path().to_path_buf()).unwrap();
