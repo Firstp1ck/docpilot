@@ -113,7 +113,16 @@ export async function inspectUndo(doc: BrowserDocumentApi, edit: AppliedEdit, re
     for (const after of edit.after) {
       const current = await readHistoryBlock(doc, resolveBlockId(after.nodeId, remaps));
       for (const id of blockIds(current.node, current.nodeId)) owned.add(id);
-      if (semanticNode(current.node) !== semanticNode(after.node) || JSON.stringify(current.revisions ?? []) !== JSON.stringify(after.revisions ?? [])) return "history.conflict";
+      if (semanticNode(current.node) !== semanticNode(after.node) || JSON.stringify(current.revisions ?? []) !== JSON.stringify(after.revisions ?? [])) {
+        if (edit.before && semanticNode(current.node) === semanticNode(edit.before.node) && JSON.stringify(current.revisions ?? []) === JSON.stringify(edit.before.revisions ?? [])) {
+          return "history.missing";
+        }
+        if (edit.continuation) {
+          const expectedBefore = after.text.slice(0, edit.continuation.offset) + after.text.slice(edit.continuation.offset + edit.continuation.suffix.length);
+          if (current.text === expectedBefore) return "history.missing";
+        }
+        return "history.conflict";
+      }
     }
     if (edit.before) {
       const beforeId = resolveBlockId(edit.before.nodeId, remaps);

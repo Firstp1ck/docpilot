@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { SuperDocRef } from "@superdoc/react";
 import "superdoc/style.css";
 import {
@@ -27,7 +28,7 @@ import {
   type BlockRemap,
 } from "../api";
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
-import { readHistoryBlock, undoAppliedEdit, UndoRecoveryError, type HistoryRow } from "../editor/change-history";
+import { readHistoryBlock, resolveBlockId, undoAppliedEdit, UndoRecoveryError, type HistoryRow } from "../editor/change-history";
 import { uniqueDraftSessions } from "../editor/drafts";
 import {
   AutocompleteController,
@@ -103,6 +104,7 @@ export function EditorWorkspace({
   onSettings,
   onSharing,
   onSetup,
+  onShowDocuments,
   references,
   connectionReady,
   visible,
@@ -112,11 +114,15 @@ export function EditorWorkspace({
   onSettings: () => void;
   onSharing: () => void;
   onSetup: () => void;
+  onShowDocuments: () => void;
   references: ReferenceState;
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t, trackAiChanges, inference } = usePreferences();
+  const { t, trackAiChanges, autoSaveAiChanges, setAutoSaveAiChanges, inference } = usePreferences();
+  const autoSaveAiRef = useRef(autoSaveAiChanges);
+  autoSaveAiRef.current = autoSaveAiChanges;
+  const autoSaveQueued = useRef(false);
   const aiProfile = inference[provider].ai;
   const continuationProfile = inference[provider].continuation;
   const [sessionRefresh, setSessionRefresh] = useState(0);
@@ -166,6 +172,16 @@ export function EditorWorkspace({
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
     [ready, setReady] = useState(false);
+  const openedRef = useRef<OpenedDocument | undefined>(undefined);
+  openedRef.current = opened;
+  const [closePrompt, setClosePrompt] = useState<false | "open" | "saving" | "discarding">(false);
+  const [closePromptError, setClosePromptError] = useState("");
+  const closeBackdropDown = useRef(false);
+  const closeSaveRef = useRef<HTMLButtonElement>(null);
+  const closeDialogRef = useRef<HTMLDivElement>(null);
+  const closeReturnFocus = useRef<HTMLElement | null>(null);
+  const onShowDocumentsRef = useRef(onShowDocuments);
+  onShowDocumentsRef.current = onShowDocuments;
   const [modified, setModified] = useState(false),
     [diskStatus, setDiskStatus] = useState(""),
     [error, setError] = useState(""),
@@ -463,15 +479,45 @@ export function EditorWorkspace({
       }
     };
     window.addEventListener("beforeunload", beforeUnload);
+    const requestClose = () => {
+      if (!unsavedRef.current || !openedRef.current) {
+        void api.call("confirm_app_close").catch(() => {});
+        return;
+      }
+      onShowDocumentsRef.current();
+      closeReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPopup(false);
+      setPassive(false);
+      setMenu(undefined);
+      setClosePromptError("");
+      setClosePrompt("open");
+    };
+    window.addEventListener("docpilot:close-requested", requestClose);
+    let unlistenClose: (() => void) | undefined;
+    if (!api.demo) {
+      void listen("docpilot:close-requested", requestClose).then((fn) => {
+        unlistenClose = fn;
+      }).catch(() => {});
+    }
     return () => {
       window.removeEventListener("blur", clear);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("docpilot:close-requested", requestClose);
+      unlistenClose?.();
       completion.current?.dispose();
       discardStagedDocument();
     };
   }, []);
+  useEffect(() => {
+    void api.call("set_unsaved_changes", { hasUnsaved: modified }).catch(() => {});
+  }, [modified]);
+  useEffect(() => {
+    if (closePrompt === "open") {
+      closeSaveRef.current?.focus();
+    }
+  }, [closePrompt]);
   function connectCompletion() {
     completion.current?.dispose();
     completion.current = undefined;
@@ -555,15 +601,23 @@ export function EditorWorkspace({
       },
       async (accepted) => {
         const turn = continuationTurns.current.get(continuationKey(accepted));
+        let appliedCount = 0;
         if (turn && completionCore) {
           let edits: AppliedEdit[] = [];
           try {
             const after = await readHistoryBlock(completionCore.doc, accepted.context.blockId);
             edits = [{ id: crypto.randomUUID(), target: accepted.context.blockId, createdAt: Date.now(), operations: ["autocomplete"], before: null, after: [after], continuation: { offset: accepted.context.offset, suffix: accepted.suffix } }];
+            appliedCount = edits.length;
           } catch (e) { setError(message(e)); }
+          if (appliedCount) {
+            modifiedRef.current = true;
+            unsavedRef.current = true;
+            setModified(true);
+          }
           rememberDecision(sessionId,turn,"accepted",[accepted.context.blockId],{ edits });
         }
         setSessionRefresh((v) => v + 1);
+        if (appliedCount && autoSaveAiRef.current) triggerAutoSave();
       },
     );
   }
@@ -590,6 +644,7 @@ export function EditorWorkspace({
     setDiskStatus("Working copy opened. Original untouched.");
     setOpened(next);
     setLoadKey((n) => n + 1);
+    setSessionRefresh((v) => v + 1);
     setSessions((old) => [
       ...old.filter((s) => s.id !== next.session.id),
       next.session,
@@ -604,6 +659,14 @@ export function EditorWorkspace({
       )
     )
       return;
+    if (unsavedRef.current && opened) {
+      pendingDecisions.current = pendingDecisions.current.filter((item) => item.docId !== opened.session.id);
+      if (decisionFlush.current) {
+        await decisionFlush.current.catch(() => {});
+      }
+      setMemoryError("");
+      await api.call("discard_unsaved_session_changes", { docId: opened.session.id }).catch(() => {});
+    }
     setError("");
     setSaving(true);
     savingRef.current = true;
@@ -631,9 +694,18 @@ export function EditorWorkspace({
       setSaving(false);
     }
   }
-  async function save(publish: boolean) {
+  function triggerAutoSave() {
+    if (!autoSaveAiRef.current || !openedRef.current || core.current?.publicationBlocked) return;
+    if (savingRef.current || mutating.current) {
+      autoSaveQueued.current = true;
+      return;
+    }
+    void save(false);
+  }
+  async function save(publish: boolean): Promise<boolean> {
+    const current = openedRef.current;
     if (
-      !opened ||
+      !current ||
       !editor.current ||
       !core.current ||
       savingRef.current ||
@@ -641,7 +713,7 @@ export function EditorWorkspace({
       core.current.busy ||
       core.current.publicationBlocked
     )
-      return;
+      return false;
     savingRef.current = true;
     setSaving(true);
     setError("");
@@ -650,25 +722,28 @@ export function EditorWorkspace({
     task.cancel();
     try {
       await AutocompleteController.settledFor(editor.current?.getInstance());
+      if (!publish && decisionFlush.current) {
+        await decisionFlush.current.catch(() => {});
+      }
       const bytes = modifiedRef.current
         ? await exportDocx(editor.current)
-        : opened.bytes;
-      prefetchedDocs.current.delete(opened.session.id);
+        : current.bytes;
+      prefetchedDocs.current.delete(current.session.id);
       discardStagedDocument();
       const session = publish
         ? await api.call("publish_reviewed_copy", {
-            sessionId: opened.session.id,
+            sessionId: current.session.id,
             bytes,
           })
         : await api.call("save_working_copy_bytes", {
-            sessionId: opened.session.id,
+            sessionId: current.session.id,
             bytes,
           });
       if (!session) {
         setDiskStatus("Save cancelled. Edits kept.");
-        return;
+        return false;
       }
-      setOpened({ ...opened, session });
+      setOpened((prev) => (prev && prev.session.id === session.id ? { ...prev, session } : prev));
       setSessions((old) => [
         ...old.filter((s) => s.id !== session.id),
         session,
@@ -681,14 +756,76 @@ export function EditorWorkspace({
         setModified(false);
         unsavedRef.current = false;
       }
+      return true;
     } catch (e) {
       setDiskStatus("Not saved. Your edits are still open.");
       setError(
         `${message(e)}${String((e as { code?: string })?.code) === "collision" ? " Save Reviewed Copy again and choose a different filename." : ""}`,
       );
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
+      if (autoSaveQueued.current) {
+        autoSaveQueued.current = false;
+        if (autoSaveAiRef.current && unsavedRef.current && !core.current?.publicationBlocked) {
+          void save(false);
+        }
+      }
+    }
+  }
+  function cancelClosePrompt() {
+    setClosePrompt(false);
+    setClosePromptError("");
+    const target = closeReturnFocus.current;
+    closeReturnFocus.current = null;
+    target?.focus();
+  }
+  async function handleCloseSave() {
+    if (closePrompt !== "open") return;
+    setClosePrompt("saving");
+    setClosePromptError("");
+    try {
+      await flushDecisions();
+      const saved = await save(false);
+      if (!saved) {
+        setClosePrompt("open");
+        setClosePromptError(t("editor.blockedAlert"));
+        return;
+      }
+      setClosePrompt(false);
+      await api.call("confirm_app_close");
+    } catch (e) {
+      setClosePrompt("open");
+      setClosePromptError(message(e));
+    }
+  }
+  async function handleCloseDiscard() {
+    if (closePrompt !== "open") return;
+    setClosePrompt("discarding");
+    setClosePromptError("");
+    try {
+      const current = openedRef.current;
+      if (current) {
+        pendingDecisions.current = pendingDecisions.current.filter((item) => item.docId !== current.session.id);
+        if (decisionFlush.current) {
+          await decisionFlush.current.catch(() => {});
+        }
+        setMemoryError("");
+        await api.call("discard_unsaved_session_changes", { docId: current.session.id });
+        setSessionRefresh((v) => v + 1);
+      }
+      unsavedRef.current = false;
+      setModified(false);
+      if (api.demo && current) {
+        const reverted = await api.call("resume_document", { sessionId: current.session.id });
+        load(reverted);
+      }
+      setClosePrompt(false);
+      await api.call("confirm_app_close");
+    } catch (e) {
+      setClosePrompt("open");
+      setClosePromptError(message(e));
     }
   }
   async function run(
@@ -824,6 +961,7 @@ export function EditorWorkspace({
     mutating.current = true;
     setError("");
     completion.current?.invalidate();
+    let appliedEdits = false;
     try {
       await AutocompleteController.settledFor(editor.current?.getInstance());
       const selected = review.proposal.ops.filter(
@@ -835,6 +973,7 @@ export function EditorWorkspace({
         new Set(review.sources.map((s) => s.id)),
       );
       if (edits.length) {
+        appliedEdits = true;
         modifiedRef.current = true;
         unsavedRef.current = true;
         setModified(true);
@@ -893,6 +1032,7 @@ export function EditorWorkspace({
       mutating.current = false;
       setChanging(false);
     }
+    if (appliedEdits && autoSaveAiRef.current) triggerAutoSave();
   }
   async function undo() {
     if (!core.current || !undoRevision || mutating.current || savingRef.current)
@@ -902,6 +1042,7 @@ export function EditorWorkspace({
     setError("");
     completion.current?.invalidate();
     setReview(undefined);
+    let undoneOk = false;
     try {
       await AutocompleteController.settledFor(editor.current?.getInstance());
       if (
@@ -917,12 +1058,14 @@ export function EditorWorkspace({
       unsavedRef.current = true;
       setModified(true);
       recordUndoRevision(undefined);
+      undoneOk = true;
     } catch (e) {
       setError(message(e));
     } finally {
       mutating.current = false;
       setChanging(false);
     }
+    if (undoneOk && autoSaveAiRef.current) triggerAutoSave();
   }
   async function undoHistory(row: HistoryRow, remaps: BlockRemap[]) {
     const activeCore = core.current;
@@ -937,6 +1080,7 @@ export function EditorWorkspace({
     setPopup(false);
     setPassive(false);
     setMenu(undefined);
+    let undoneOk = false;
     try {
       await AutocompleteController.settledFor(editor.current?.getInstance());
       await flushDecisions();
@@ -949,6 +1093,7 @@ export function EditorWorkspace({
       setModified(true);
       recordUndoRevision(undefined);
       task.setNotice(t("history.undoSuccess"));
+      undoneOk = true;
     } catch (e) {
       if (e instanceof UndoRecoveryError) activeCore.publicationBlocked = true;
       const detail = message(e);
@@ -959,6 +1104,7 @@ export function EditorWorkspace({
       setChanging(false);
       setSessionRefresh((v) => v + 1);
     }
+    if (undoneOk && autoSaveAiRef.current) triggerAutoSave();
   }
   const locked = saving || changing;
   const blocked = core.current?.publicationBlocked;
@@ -1290,17 +1436,26 @@ export function EditorWorkspace({
       const vp = scrollport.getBoundingClientRect();
       const box = paragraphBox(rect);
       if (box.top < vp.top + 16 || box.bottom > vp.bottom - 16) return false;
-      const pop = popupRef.current?.getBoundingClientRect();
-      if (
-        pop &&
-        pop.width > 0 &&
-        pop.height > 0 &&
-        box.left < pop.right + 8 &&
-        box.right > pop.left - 8 &&
-        box.top < pop.bottom + 8 &&
-        box.bottom > pop.top - 8
-      )
-        return false;
+      const obstacles = [
+        popupRef.current?.getBoundingClientRect(),
+        ...Array.from(
+          document.querySelectorAll<HTMLElement>(
+            "#document-change-history .session-history-browser, #document-change-history .session-history-bubble",
+          ),
+        ).map((el) => el.getBoundingClientRect()),
+      ];
+      for (const pop of obstacles) {
+        if (
+          pop &&
+          pop.width > 0 &&
+          pop.height > 0 &&
+          box.left < pop.right + 8 &&
+          box.right > pop.left - 8 &&
+          box.top < pop.bottom + 8 &&
+          box.bottom > pop.top - 8
+        )
+          return false;
+      }
       return true;
     };
     try {
@@ -1348,6 +1503,41 @@ export function EditorWorkspace({
       { start: 0, end: next.text.length },
       t("editor.paragraphRevealReviewError"),
     );
+  }
+  async function jumpToHistoryEdit(row: HistoryRow, remaps: BlockRemap[]) {
+    const activeCore = core.current;
+    if (!activeCore) return;
+    const afterIds = [...new Set(row.edit.after.map((block) => resolveBlockId(block.nodeId, remaps)))];
+    const beforeIds = row.edit.before ? [resolveBlockId(row.edit.before.nodeId, remaps)] : [];
+    const candidates = row.undone && beforeIds.length
+      ? [...new Set([...beforeIds, ...afterIds])]
+      : [...new Set([...afterIds, ...beforeIds])];
+    if (!candidates.length) {
+      task.setNotice(t("history.missing"));
+      return;
+    }
+    try {
+      const listed = await activeCore.doc.blocks.list({ nodeIds: candidates, includeText: true, limit: 128 });
+      const byId = new Map(listed.blocks.map((block) => [block.nodeId, block]));
+      const found = candidates.map((id) => byId.get(id)).filter((b): b is NonNullable<typeof b> => !!b);
+      if (!found.length) {
+        task.setNotice(t("history.missing"));
+        return;
+      }
+      const primary = found[0];
+      const text = primary.text ?? primary.textPreview ?? "";
+      const cont = !row.undone ? row.edit.continuation : undefined;
+      const range = cont && text.slice(cont.offset, cont.offset + cont.suffix.length) === cont.suffix
+        ? { start: cont.offset, end: cont.offset + cont.suffix.length }
+        : { start: 0, end: text.length };
+      await revealParagraphs(
+        found.map((block) => block.nodeId),
+        range,
+        t("history.missing"),
+      );
+    } catch {
+      task.setNotice(t("history.missing"));
+    }
   }
   useEffect(() => {
     return () => disposeHighlight();
@@ -1877,6 +2067,20 @@ export function EditorWorkspace({
               )}
               <button
                 type="button"
+                role="switch"
+                aria-checked={autoSaveAiChanges}
+                aria-label={t("editor.autoSaveAi")}
+                title={t("editor.autoSaveHelp")}
+                className={`bar-switch${autoSaveAiChanges ? " is-on" : ""}`}
+                onClick={() => setAutoSaveAiChanges(!autoSaveAiChanges)}
+              >
+                <span className="bar-switch-track" aria-hidden="true">
+                  <span className="bar-switch-thumb" />
+                </span>
+                <span className="bar-switch-label">{t("editor.autoSaveShort")}</span>
+              </button>
+              <button
+                type="button"
                 className="bar-button icon-button bar-utility checkpoint-button"
                 aria-label={t("editor.saveCheckpoint")}
                 title={t("editor.saveCheckpoint")}
@@ -2155,7 +2359,7 @@ export function EditorWorkspace({
           />
         </section>
       )}
-      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
         <div
           className="inline-ai-actions"
@@ -2784,6 +2988,102 @@ export function EditorWorkspace({
             >
               <IconClose size={16} />
             </button>
+          </div>
+        </div>
+      )}
+      {closePrompt !== false && (
+        <div
+          className="modal-backdrop"
+          onPointerDown={(e) => {
+            closeBackdropDown.current = e.target === e.currentTarget && e.button === 0;
+          }}
+          onPointerUp={(e) => {
+            if (closeBackdropDown.current && e.target === e.currentTarget && closePrompt === "open") {
+              e.stopPropagation();
+              cancelClosePrompt();
+            }
+            closeBackdropDown.current = false;
+          }}
+        >
+          <div
+            ref={closeDialogRef}
+            className="close-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="close-prompt-title"
+            aria-describedby="close-prompt-body"
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && closePrompt === "open") {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelClosePrompt();
+                return;
+              }
+              if (e.key === "Tab" && closeDialogRef.current) {
+                const focusables = Array.from(
+                  closeDialogRef.current.querySelectorAll<HTMLElement>(
+                    'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+                  ),
+                );
+                if (!focusables.length) return;
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                  e.preventDefault();
+                  last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                  e.preventDefault();
+                  first.focus();
+                }
+              }
+            }}
+          >
+            <div className="close-confirm-header">
+              <h2 id="close-prompt-title">{t("editor.closePromptTitle")}</h2>
+              <button
+                type="button"
+                className="bar-button icon-button"
+                aria-label={t("editor.cancel")}
+                disabled={closePrompt !== "open"}
+                onClick={cancelClosePrompt}
+              >
+                <IconClose />
+              </button>
+            </div>
+            <p id="close-prompt-body">{t("editor.closePromptBody")}</p>
+            {closePromptError && (
+              <div className="feedback error" role="alert">
+                {closePromptError}
+              </div>
+            )}
+            <div className="close-confirm-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={closePrompt !== "open"}
+                onClick={cancelClosePrompt}
+              >
+                {t("editor.cancel")}
+              </button>
+              <button
+                type="button"
+                className="secondary close-discard-btn"
+                disabled={closePrompt !== "open"}
+                aria-busy={closePrompt === "discarding"}
+                onClick={() => void handleCloseDiscard()}
+              >
+                {t(closePrompt === "discarding" ? "editor.closeDiscarding" : "editor.closeDiscard")}
+              </button>
+              <button
+                ref={closeSaveRef}
+                type="button"
+                disabled={closePrompt !== "open" || blocked}
+                aria-busy={closePrompt === "saving"}
+                onClick={() => void handleCloseSave()}
+              >
+                {t(closePrompt === "saving" ? "editor.closeSaving" : "editor.closeSave")}
+              </button>
+            </div>
           </div>
         </div>
       )}

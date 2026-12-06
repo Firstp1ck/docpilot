@@ -541,3 +541,60 @@ fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
         4
     );
 }
+
+#[test]
+fn discarding_unsaved_entries_reverts_journal_to_last_saved_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("session.json");
+    let mut session = Transcript::load(&path, "doc-1").unwrap();
+    assert_eq!(session.saved_entries, Some(0));
+
+    // Saved turn + decision
+    session.append_turn(turn(0, "saved")).unwrap();
+    session
+        .decide(
+            serde_json::from_value(json!({
+                "eventId": "dec-0",
+                "requestId": "turn-0",
+                "outcome": "accepted",
+                "targets": ["b0"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    session.mark_saved();
+    session.save(&path).unwrap();
+
+    // Unsaved turn + decision + compaction checkpoint past the saved boundary
+    session.append_turn(turn(1, "unsaved")).unwrap();
+    session
+        .decide(
+            serde_json::from_value(json!({
+                "eventId": "dec-1",
+                "requestId": "turn-1",
+                "outcome": "accepted",
+                "targets": ["b1"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    session
+        .checkpoint(session.entries.len(), "unsaved summary".into(), 100)
+        .unwrap();
+    session.save(&path).unwrap();
+
+    let mut reloaded = Transcript::load(&path, "doc-1").unwrap();
+    assert_eq!(reloaded.entries.len(), 4);
+    assert_eq!(reloaded.checkpoints.len(), 1);
+    assert!(reloaded.discard_unsaved());
+    reloaded.save(&path).unwrap();
+
+    let reverted = Transcript::load(&path, "doc-1").unwrap();
+    assert_eq!(reloaded.entries.len(), 2);
+    assert_eq!(reverted.entries.len(), 2);
+    assert!(reverted.checkpoints.is_empty());
+    assert_eq!(reverted.history().turns.len(), 1);
+    assert_eq!(reverted.history().decisions.len(), 1);
+    assert_eq!(reverted.history().decisions[0].event_id, "dec-0");
+    assert!(!reverted.clone().discard_unsaved());
+}

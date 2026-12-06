@@ -232,6 +232,7 @@ function AppShell() {
                 onSetup={() => navigate(skill?.active ? "skill" : "setup")}
                 onSettings={() => navigate("providers")}
                 onSharing={() => navigate("references")}
+                onShowDocuments={() => navigate("documents")}
                 visible={view === "documents"}
               />
             </div>

@@ -221,6 +221,8 @@ pub struct Transcript {
     document_id: String,
     pub entries: Vec<Entry>,
     pub checkpoints: Vec<Checkpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_entries: Option<usize>,
 }
 impl Transcript {
     pub fn recovered_for(&self, document_id: &str) -> Self {
@@ -241,6 +243,7 @@ impl Transcript {
                 document_id: document_id.into(),
                 entries: vec![],
                 checkpoints: vec![],
+                saved_entries: Some(0),
             },
             Err(e) => return Err(e.into()),
         };
@@ -329,6 +332,7 @@ impl Transcript {
                 && !checkpoint.summary.trim().is_empty();
             covered = checkpoint.covered_entries;
         }
+        valid &= self.saved_entries.is_none_or(|n| n <= self.entries.len());
         if !valid {
             return Err(Error::new(
                 "agent_session",
@@ -340,6 +344,19 @@ impl Transcript {
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate(&self.document_id)?;
         atomic_write(path, &serde_json::to_vec(self)?)
+    }
+    pub fn mark_saved(&mut self) {
+        self.saved_entries = Some(self.entries.len());
+    }
+    pub fn discard_unsaved(&mut self) -> bool {
+        let target = self.saved_entries.unwrap_or(0).min(self.entries.len());
+        if self.entries.len() == target && self.saved_entries == Some(target) {
+            return false;
+        }
+        self.entries.truncate(target);
+        self.checkpoints.retain(|c| c.covered_entries <= target);
+        self.saved_entries = Some(target);
+        true
     }
     pub fn start(&self) -> usize {
         self.checkpoints.last().map_or(0, |c| c.covered_entries)

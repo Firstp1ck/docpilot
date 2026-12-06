@@ -1372,7 +1372,13 @@ body {
   background: #e5ecef;
   color: #465a63;
 }
-.app .session-history-undo-btn {
+.session-history-bubble-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.app .session-history-action-btn {
   width: 32px;
   height: 32px;
   min-width: 32px;
@@ -1384,13 +1390,13 @@ body {
   color: var(--ink);
   box-shadow: 0 1px 2px rgba(19, 45, 59, 0.05);
 }
-.app .session-history-undo-btn:hover:not(:disabled) {
+.app .session-history-action-btn:hover:not(:disabled) {
   background: #edf6f4;
   border-color: var(--accent);
   color: var(--accent);
   box-shadow: 0 1px 4px rgba(19, 45, 59, 0.08);
 }
-.app .session-history-undo-btn:disabled {
+.app .session-history-action-btn:disabled {
   background: var(--wash);
   border-color: var(--line);
   color: var(--muted);
@@ -1534,6 +1540,7 @@ body {
   height: 22px;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
@@ -2444,7 +2451,10 @@ body {
     padding: 4px 6px;
   }
   .disk-status {
-    max-width: 100px;
+    width: 18px;
+    max-width: 18px;
+    font-size: 0;
+    gap: 0;
   }
   .settings-tabs {
     gap: 0;
@@ -3031,23 +3041,190 @@ body {
 :root[data-theme="dark"] .session-history-reason {
   color: #e6c97a;
 }
-:root[data-theme="dark"] .app .session-history-undo-btn {
+:root[data-theme="dark"] .app .session-history-action-btn {
   background: #1e2a31;
   border-color: #354751;
   color: #e6eef2;
   box-shadow: none;
 }
-:root[data-theme="dark"] .app .session-history-undo-btn:hover:not(:disabled) {
+:root[data-theme="dark"] .app .session-history-action-btn:hover:not(:disabled) {
   background: #1c3834;
   border-color: #46b2a3;
   color: #75d4c6;
   box-shadow: none;
 }
-:root[data-theme="dark"] .app .session-history-undo-btn:disabled {
+:root[data-theme="dark"] .app .session-history-action-btn:disabled {
   background: #172126;
   border-color: #27363e;
   color: #6f828d;
   opacity: 0.45;
+}
+
+/* Header auto-save switch */
+.app .bar-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.app .bar-switch:hover:not(:disabled) {
+  background: #edf2f4;
+  border-color: #c2cfd4;
+  color: var(--ink);
+  box-shadow: none;
+}
+.app .bar-switch.is-on {
+  background: #ecf5f3;
+  border-color: #bed9d3;
+  color: var(--ink);
+}
+.app .bar-switch.is-on:hover:not(:disabled) {
+  background: #e2f0ed;
+  border-color: #a6ccc3;
+}
+.bar-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  height: 14px;
+  border-radius: 999px;
+  background: #bfc9ce;
+  transition: background 0.14s ease;
+  flex-shrink: 0;
+}
+.bar-switch.is-on .bar-switch-track {
+  background: var(--accent);
+}
+.bar-switch-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  transform: translateX(2px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 0.14s ease;
+}
+.bar-switch.is-on .bar-switch-thumb {
+  transform: translateX(12px);
+}
+@media (max-width: 960px) {
+  .bar-switch-label {
+    display: none;
+  }
+  .app .bar-switch {
+    padding: 0 6px;
+  }
+}
+:root[data-theme="dark"] .app .bar-switch {
+  background: #1a252b;
+  border-color: #2f4049;
+  color: var(--muted);
+  box-shadow: none;
+}
+:root[data-theme="dark"] .app .bar-switch:hover:not(:disabled) {
+  background: #223038;
+  border-color: #3d525d;
+  color: var(--ink);
+  box-shadow: none;
+}
+:root[data-theme="dark"] .app .bar-switch.is-on {
+  background: #17302c;
+  border-color: #2c5b53;
+  color: #dbeae7;
+}
+:root[data-theme="dark"] .app .bar-switch.is-on:hover:not(:disabled) {
+  background: #1c3a35;
+  border-color: #377066;
+}
+:root[data-theme="dark"] .bar-switch-track {
+  background: #3d4f59;
+}
+:root[data-theme="dark"] .bar-switch.is-on .bar-switch-track {
+  background: #329486;
+}
+
+/* Unsaved close confirmation modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(17, 29, 36, 0.42);
+  backdrop-filter: blur(2px);
+}
+.close-confirm-dialog {
+  width: min(440px, 100%);
+  background: var(--paper);
+  border: 1px solid #cfd9dd;
+  border-radius: 12px;
+  padding: 18px 20px 16px;
+  box-shadow: 0 18px 48px rgba(17, 29, 36, 0.24);
+  color: var(--ink);
+}
+.close-confirm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.close-confirm-header h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.close-confirm-dialog p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.close-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.app .close-discard-btn {
+  color: #991b1b;
+  border-color: #e6bdb8;
+  background: #fdf6f5;
+}
+.app .close-discard-btn:hover:not(:disabled) {
+  background: #fae8e5;
+  border-color: #d99f98;
+}
+:root[data-theme="dark"] .modal-backdrop {
+  background: rgba(6, 11, 14, 0.68);
+}
+:root[data-theme="dark"] .close-confirm-dialog {
+  background: #1a2329;
+  border-color: #2f404a;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="dark"] .app .close-discard-btn {
+  color: #f4b4ac;
+  border-color: #6b3530;
+  background: #2f1b19;
+}
+:root[data-theme="dark"] .app .close-discard-btn:hover:not(:disabled) {
+  background: #3d221f;
+  border-color: #87433d;
 }
 @media (max-width: 850px) {
   :root[data-theme="dark"] .session-history-bubble::before,

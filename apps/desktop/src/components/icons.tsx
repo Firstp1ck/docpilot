@@ -465,3 +465,25 @@ export function IconSparkles({ size = 13, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconLocate({ size = 15, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="6.5" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="12" cy="12" r="2" fill="currentColor" />
+      <path
+        d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

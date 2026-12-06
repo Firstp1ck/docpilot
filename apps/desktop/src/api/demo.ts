@@ -24,7 +24,7 @@ import type {
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
-  conversations?: Record<string, { entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
+  conversations?: Record<string, { savedEntries?: number; entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
   skill: SkillState;
@@ -132,7 +132,7 @@ export function createDemoBridge(
   const conversation = (docId: string) => {
     document(docId);
     data.conversations ??= {};
-    return data.conversations[docId] ??= { entries: [] };
+    return data.conversations[docId] ??= { savedEntries: 0, entries: [] };
   };
   const contextStatus = (docId: string, provider: Provider, model: string | null | undefined, context: Record<string, unknown>): ContextStatus => {
     const session = conversation(docId);
@@ -476,6 +476,8 @@ export function createDemoBridge(
       d.session.checkpointHash = await sha256(new Uint8Array(raw));
       d.session.publishState = { state: "draft" };
       d.session.recoveryState = { state: "ready" };
+      const session = conversation(sessionId);
+      session.savedEntries = session.entries.length;
       persist();
       return structuredClone(d.session);
     },
@@ -532,6 +534,15 @@ export function createDemoBridge(
       session.entries.push({ id: decision.eventId, decision });
       persist();
     },
+    discard_unsaved_session_changes: ({ docId }) => {
+      const session = conversation(docId);
+      const target = Math.min(session.savedEntries ?? 0, session.entries.length);
+      session.entries.length = target;
+      session.savedEntries = target;
+      persist();
+    },
+    set_unsaved_changes: () => {},
+    confirm_app_close: () => {},
     cancel_request: ({ requestId }) => {
       const job = jobs.get(requestId);
       if (job) job.cancelled = true;

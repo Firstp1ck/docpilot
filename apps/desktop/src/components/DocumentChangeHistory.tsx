@@ -3,7 +3,7 @@ import { message, providerNames, type BlockRemap, type HistoryBlock } from "../a
 import type { EditorCore } from "../editor/EditorCore";
 import { documentHistory, inspectUndo, type HistoryRow } from "../editor/change-history";
 import { usePreferences, type TranslationKey } from "../preferences";
-import { IconCheck, IconChevronRight, IconClose, IconUndo } from "./icons";
+import { IconCheck, IconChevronRight, IconClose, IconLocate, IconUndo } from "./icons";
 import { textDiff } from "../editor/text-diff";
 
 function blockFormat(block?: HistoryBlock | null) {
@@ -65,7 +65,7 @@ function HistoryDetails({ row }: { row: HistoryRow }) {
   );
 }
 
-export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo }: {
+export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo, onJumpTo }: {
   core?: EditorCore;
   refresh: number;
   model: ReturnType<typeof documentHistory>;
@@ -75,6 +75,7 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
   locked: boolean;
   close: () => void;
   onUndo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
+  onJumpTo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
 }) {
   const { t, locale } = usePreferences();
   const [undoError, setUndoError] = useState("");
@@ -345,17 +346,29 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
                 <span className="session-history-model-meta">{inferenceSummary(selected)}</span>
               )}
             </div>
-            <button
-              type="button"
-              className="session-history-undo-btn icon-button"
-              aria-label={t(pending === selected.id ? "history.undoing" : "history.undo")}
-              title={t(pending === selected.id ? "history.undoing" : "history.undo")}
-              aria-busy={pending === selected.id}
-              disabled={!selectedAvailable || locked || !!pending}
-              onClick={() => void undo(selected)}
-            >
-              {pending === selected.id ? <span className="session-spinner" aria-hidden="true" /> : <IconUndo size={15} />}
-            </button>
+            <div className="session-history-bubble-actions">
+              <button
+                type="button"
+                className="session-history-action-btn icon-button"
+                aria-label={t("history.jumpTo")}
+                title={t("history.jumpTo")}
+                disabled={!core || locked || selectedReason === "history.missing"}
+                onClick={() => void onJumpTo(selected, model.remaps)}
+              >
+                <IconLocate size={15} />
+              </button>
+              <button
+                type="button"
+                className="session-history-undo-btn session-history-action-btn icon-button"
+                aria-label={t(pending === selected.id ? "history.undoing" : "history.undo")}
+                title={t(pending === selected.id ? "history.undoing" : "history.undo")}
+                aria-busy={pending === selected.id}
+                disabled={!selectedAvailable || locked || !!pending}
+                onClick={() => void undo(selected)}
+              >
+                {pending === selected.id ? <span className="session-spinner" aria-hidden="true" /> : <IconUndo size={15} />}
+              </button>
+            </div>
           </div>
         </div>
       )}

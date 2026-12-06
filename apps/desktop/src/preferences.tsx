@@ -28,6 +28,7 @@ const en = {
   "history.notRecorded": "Not recorded",
   "history.undone": "Undone",
   "history.undo": "Undo this edit",
+  "history.jumpTo": "Show in document",
   "history.undoing": "Undoing…",
   "history.undoSuccess": "The selected edit was undone. Other changes were kept.",
   "history.accepted": "DocPilot edit accepted. Open Document session to review and undo individual changes.",
@@ -304,6 +305,17 @@ const en = {
   "editor.changesSinceCheckpoint": "Changes since checkpoint",
   "editor.documentStatusAria": "Document status",
   "editor.saveCheckpoint": "Save checkpoint",
+  "editor.autoSaveAi": "Auto-save AI changes",
+  "editor.autoSaveShort": "Auto-save",
+  "editor.autoSaveHelp":
+    "Automatically save a working checkpoint after each AI change.",
+  "editor.closePromptTitle": "Save changes before closing?",
+  "editor.closePromptBody":
+    "You have unsaved changes since the last checkpoint. Save them to keep your work, or discard them to revert to the last saved checkpoint.",
+  "editor.closeSave": "Save and close",
+  "editor.closeDiscard": "Discard and close",
+  "editor.closeSaving": "Saving…",
+  "editor.closeDiscarding": "Reverting…",
   "editor.saveReviewedCopy": "Save Reviewed Copy",
   "editor.reviewCount": "Review ({count})",
   "editor.ai": "AI",
@@ -433,6 +445,7 @@ const de: Record<TranslationKey, string> = {
   "history.notRecorded": "Nicht aufgezeichnet",
   "history.undone": "Rückgängig gemacht",
   "history.undo": "Diese Änderung rückgängig machen",
+  "history.jumpTo": "Im Dokument anzeigen",
   "history.undoing": "Wird rückgängig gemacht…",
   "history.undoSuccess": "Die ausgewählte Änderung wurde rückgängig gemacht. Andere Änderungen bleiben erhalten.",
   "history.accepted": "DocPilot-Änderung übernommen. Öffnen Sie die Dokumentsitzung, um einzelne Änderungen zu prüfen und rückgängig zu machen.",
@@ -713,6 +726,17 @@ const de: Record<TranslationKey, string> = {
   "editor.changesSinceCheckpoint": "Änderungen seit Zwischenstand",
   "editor.documentStatusAria": "Dokumentstatus",
   "editor.saveCheckpoint": "Zwischenstand sichern",
+  "editor.autoSaveAi": "KI-Änderungen automatisch speichern",
+  "editor.autoSaveShort": "Auto-Speichern",
+  "editor.autoSaveHelp":
+    "Nach jeder KI-Änderung automatisch einen Zwischenstand sichern.",
+  "editor.closePromptTitle": "Änderungen vor dem Schließen speichern?",
+  "editor.closePromptBody":
+    "Es gibt ungespeicherte Änderungen seit dem letzten Zwischenstand. Speichern Sie sie oder verwerfen Sie sie, um zum letzten gespeicherten Zwischenstand zurückzukehren.",
+  "editor.closeSave": "Speichern & schließen",
+  "editor.closeDiscard": "Verwerfen & schließen",
+  "editor.closeSaving": "Wird gespeichert…",
+  "editor.closeDiscarding": "Wird verworfen…",
   "editor.saveReviewedCopy": "Geprüfte Kopie speichern",
   "editor.reviewCount": "Prüfen ({count})",
   "editor.ai": "KI",
@@ -884,6 +908,7 @@ interface StoredPrefs {
   theme: ThemeMode;
   locale: Locale;
   trackAiChanges: boolean;
+  autoSaveAiChanges: boolean;
 }
 
 function loadPrefs(): StoredPrefs {
@@ -903,6 +928,7 @@ function loadPrefs(): StoredPrefs {
             ? parsed.locale
             : "en",
         trackAiChanges: parsed.trackAiChanges !== false,
+        autoSaveAiChanges: parsed.autoSaveAiChanges !== false,
         inference: inferenceProfiles(parsed.inference),
       };
     }
@@ -913,6 +939,7 @@ function loadPrefs(): StoredPrefs {
     theme: "light",
     locale: "en",
     trackAiChanges: true,
+    autoSaveAiChanges: true,
     inference: inferenceProfiles(),
   };
 }
@@ -950,6 +977,8 @@ interface PreferencesValue {
   setLocale: (locale: Locale) => void;
   trackAiChanges: boolean;
   setTrackAiChanges: (trackAiChanges: boolean) => void;
+  autoSaveAiChanges: boolean;
+  setAutoSaveAiChanges: (autoSaveAiChanges: boolean) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -1002,6 +1031,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       trackAiChanges: prefs.trackAiChanges,
       setTrackAiChanges: (trackAiChanges) =>
         setPrefs((old) => ({ ...old, trackAiChanges })),
+      autoSaveAiChanges: prefs.autoSaveAiChanges,
+      setAutoSaveAiChanges: (autoSaveAiChanges) =>
+        setPrefs((old) => ({ ...old, autoSaveAiChanges })),
       t: (key, vars) => {
         let text = catalog[key];
         if (vars) {

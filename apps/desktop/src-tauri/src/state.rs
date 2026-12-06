@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -75,6 +75,8 @@ pub struct AppState {
     session_gates: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     session_usage: Mutex<BTreeMap<String, crate::providers::context::Usage>>,
     default_windows: Mutex<BTreeMap<Provider, usize>>,
+    pub unsaved_changes: AtomicBool,
+    pub allow_close: AtomicBool,
 }
 struct CompactionOptions<'a> {
     budget: usize,
@@ -183,6 +185,8 @@ impl AppState {
             session_gates: Mutex::new(BTreeMap::new()),
             session_usage: Mutex::new(BTreeMap::new()),
             default_windows: Mutex::new(BTreeMap::new()),
+            unsaved_changes: AtomicBool::new(false),
+            allow_close: AtomicBool::new(false),
         })
     }
     fn effective_window(
@@ -234,6 +238,42 @@ impl AppState {
     }
     pub fn session_history(&self, doc_id: &str) -> Result<agent_session::SessionHistory> {
         Ok(Transcript::load(&self.session_path(doc_id)?, doc_id)?.history())
+    }
+    pub async fn mark_session_saved(&self, doc_id: &str) -> Result<()> {
+        let _guard = self.session_gate(doc_id)?.lock_owned().await;
+        let path = self.session_path(doc_id)?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        transcript.mark_saved();
+        transcript.save(&path)
+    }
+    pub async fn ensure_session_baseline(&self, doc_id: &str) -> Result<()> {
+        let _guard = self.session_gate(doc_id)?.lock_owned().await;
+        let path = self.session_path(doc_id)?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        if transcript.saved_entries.is_none() {
+            transcript.mark_saved();
+            transcript.save(&path)?;
+        }
+        Ok(())
+    }
+    pub async fn discard_unsaved_session(&self, doc_id: &str) -> Result<()> {
+        let _guard = self.session_gate(doc_id)?.lock_owned().await;
+        let path = self.session_path(doc_id)?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        if transcript.discard_unsaved() {
+            transcript.save(&path)?;
+            lock(&self.cache)?.invalidate();
+        }
+        Ok(())
     }
     pub fn context_status(
         &self,

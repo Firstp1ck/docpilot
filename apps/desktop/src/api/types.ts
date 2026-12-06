@@ -215,6 +215,9 @@ export interface Commands {
   get_context_status: [{ docId: string; provider: Provider; model?: string | null; context: Record<string, unknown> }, ContextStatus];
   record_session_decision: [{ docId: string; decision: SessionDecision }, void];
   get_session_history: [{ docId: string }, SessionHistory];
+  discard_unsaved_session_changes: [{ docId: string }, void];
+  set_unsaved_changes: [{ hasUnsaved: boolean }, void];
+  confirm_app_close: [undefined, void];
   cancel_request: [{ requestId: string }, void];
   get_diagnostics: [undefined, unknown];
 }

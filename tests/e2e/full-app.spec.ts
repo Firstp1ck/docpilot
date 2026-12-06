@@ -3207,3 +3207,96 @@ test("change history excludes explanations, unapplied previews and accepted oper
   await expect(button).toContainText("0 changes");
   await shot(page, "document-change-history-only-applied", false);
 });
+
+test("history jump-to reveals the changed paragraph, auto-save is on by default, and unsaved close prompts to save or revert", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await setTrackChanges(page, false);
+
+  const autoSaveSwitch = page.getByRole("switch", { name: "Auto-save AI changes", exact: true });
+  await expect(autoSaveSwitch).toBeVisible();
+  await expect(autoSaveSwitch).toHaveAttribute("aria-checked", "true");
+
+  // With auto-save ON by default, accepting an AI edit checkpoints automatically without clicking Save checkpoint.
+  await compose(page);
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Clarify the paragraph automatically");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).last().click();
+  await expect(page.getByRole("region", { name: "Proposed changes" })).toBeVisible();
+  await page.getByRole("button", { name: /^Accept all/ }).click();
+  await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working checkpoint saved.");
+  await expect(page.getByText("Changes since checkpoint", { exact: true })).toHaveCount(0);
+
+  // Jump-to icon inside the change bubble highlights the affected paragraph in the document.
+  const footer = page.getByRole("contentinfo", { name: "Document session" });
+  const historyBtn = footer.getByRole("button", { name: /^Document session/ });
+  await historyBtn.click();
+  const panel = page.getByRole("region", { name: "Document changes", exact: true });
+  await panel.locator(".session-history-row").click();
+  const bubble = panel.locator(".session-history-bubble");
+  const jumpBtn = bubble.getByRole("button", { name: "Show in document", exact: true });
+  await expect(jumpBtn).toBeEnabled();
+  await expect(jumpBtn).toHaveText("");
+  await jumpBtn.click();
+  await expect(page.locator(".production-editor .docpilot-paragraph-highlight").first()).toBeVisible();
+  await shot(page, "document-change-history-jump-to", false);
+  await page.keyboard.press("Escape");
+
+  // Reloading preserves the auto-saved edit and keeps it undoable.
+  await page.reload();
+  await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  await expect(body).toContainText("Review the released value");
+
+  // Turn auto-save OFF in the header and confirm preference persists across reload.
+  await expect(autoSaveSwitch).toHaveAttribute("aria-checked", "true");
+  await autoSaveSwitch.click();
+  await expect(autoSaveSwitch).toHaveAttribute("aria-checked", "false");
+  await page.reload();
+  await open(page);
+  await expect(autoSaveSwitch).toHaveAttribute("aria-checked", "false");
+
+  // With auto-save OFF, an accepted AI continuation remains unsaved.
+  await continuation(page);
+  await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(body).toContainText("Continue carefully.");
+  await expect(page.getByText("Changes since checkpoint", { exact: true })).toBeVisible();
+
+  // Closing with unsaved changes prompts to save or discard; Escape cancels safely.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("docpilot:close-requested")));
+  const dialog = page.getByRole("dialog", { name: "Save changes before closing?", exact: true });
+  await expect(dialog).toBeVisible();
+  await shot(page, "unsaved-close-confirm-dialog", false);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(body).toContainText("Continue carefully.");
+
+  // Choosing "Discard and close" reverts both the unsaved document edit and its unsaved history entry.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("docpilot:close-requested")));
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Discard and close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(body).not.toContainText("Continue carefully.");
+  await expect(page.getByText("Changes since checkpoint", { exact: true })).toHaveCount(0);
+  await expect(historyBtn).toContainText("1 change");
+  await historyBtn.click();
+  await expect(panel.getByRole("article")).toHaveCount(1);
+  await expect(panel).not.toContainText("Continue carefully.");
+  await page.keyboard.press("Escape");
+
+  // Choosing "Save and close" saves the unsaved change so it survives reload.
+  await continuation(page);
+  await expect(page.getByRole("status", { name: "Continuation suggestion" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(body).toContainText("Continue carefully.");
+  await expect(page.getByText("Changes since checkpoint", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("docpilot:close-requested")));
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Save and close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Changes since checkpoint", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await open(page);
+  await expect(body).toContainText("Continue carefully.");
+  await expect(historyBtn).toContainText("2 changes");
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { documentHistory, isDocumentChange, resolveBlockId, semanticNode } from "../../apps/desktop/src/editor/change-history";
+import { documentHistory, inspectUndo, isDocumentChange, resolveBlockId, semanticNode } from "../../apps/desktop/src/editor/change-history";
+import type { BrowserDocumentApi } from "superdoc/ui";
 import type { AppliedEdit, SessionHistory } from "../../apps/desktop/src/api/types";
 const edit: AppliedEdit = {
   id: "edit-a", target: "b0", createdAt: 1000, operations: ["replaceText"], before: null,
@@ -50,5 +51,34 @@ describe("applied document history", () => {
     const paragraph = { kind: "paragraph", paragraphIds: { paraId: "old" }, paragraph: { styleRef: "Normal", inlines: [{ kind: "run", run: { text: "Keep" } }] } };
     expect(semanticNode(paragraph)).toBe(semanticNode({ ...paragraph, paragraphIds: { paraId: "new" } }));
     expect(semanticNode(paragraph)).not.toBe(semanticNode({ ...paragraph, paragraph: { ...paragraph.paragraph, styleRef: "Heading1" } }));
+  });
+  it("reports missing rather than conflict when the loaded working copy is still at the before state", async () => {
+    const beforeNode = { kind: "paragraph", text: "Original text." };
+    const afterNode = { kind: "paragraph", text: "Original text. Added sentence." };
+    const doc = {
+      blocks: { list: async () => ({ blocks: [{ nodeId: "p0", nodeType: "paragraph", text: "Original text." }], revision: "1" }) },
+      getNode: async () => ({ node: beforeNode }),
+      trackChanges: { list: async () => ({ total: 0, items: [] }) },
+      comments: { list: async () => ({ total: 0, items: [] }) },
+    } as unknown as BrowserDocumentApi;
+    const continuationEdit: AppliedEdit = {
+      id: "cont-1",
+      target: "p0",
+      createdAt: 1000,
+      operations: ["autocomplete"],
+      before: null,
+      after: [{ nodeId: "p0", nodeType: "paragraph", text: "Original text. Added sentence.", node: afterNode }],
+      continuation: { offset: 14, suffix: " Added sentence." },
+    };
+    const replacementEdit: AppliedEdit = {
+      id: "rep-1",
+      target: "p0",
+      createdAt: 1000,
+      operations: ["replaceText"],
+      before: { nodeId: "p0", nodeType: "paragraph", text: "Original text.", node: beforeNode },
+      after: [{ nodeId: "p0", nodeType: "paragraph", text: "Original text. Added sentence.", node: afterNode }],
+    };
+    expect(await inspectUndo(doc, continuationEdit, [])).toBe("history.missing");
+    expect(await inspectUndo(doc, replacementEdit, [])).toBe("history.missing");
   });
 });

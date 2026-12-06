@@ -15,7 +15,8 @@ use crate::{
     state::{AiRequest, AiResponse, AppState, lock},
 };
 use serde_json::{Value, json};
-use tauri::{Manager, State, ipc::Channel};
+use std::sync::atomic::Ordering;
+use tauri::{Emitter, Manager, State, WindowEvent, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
@@ -275,13 +276,19 @@ async fn save_working_copy_bytes(
     request: tauri::ipc::Request<'_>,
 ) -> Result<documents::SessionWire> {
     let (session_id, bytes) = extract_session_bytes(request)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let session = lock(&state.documents)?.checkpoint(&session_id, &bytes)?;
-        Ok(documents::SessionWire::from(session))
+    let checkpoint_id = session_id.clone();
+    let app_for_save = app.clone();
+    let wire = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_save.state::<AppState>();
+        let session = lock(&state.documents)?.checkpoint(&checkpoint_id, &bytes)?;
+        Ok::<_, Error>(documents::SessionWire::from(session))
     })
     .await
-    .map_err(|_| Error::new("io", "Checkpoint save task failed"))?
+    .map_err(|_| Error::new("io", "Checkpoint save task failed"))??;
+    let state = app.state::<AppState>();
+    state.mark_session_saved(&session_id).await?;
+    state.unsaved_changes.store(false, Ordering::SeqCst);
+    Ok(wire)
 }
 #[tauri::command]
 async fn publish_reviewed_copy(
@@ -325,13 +332,18 @@ async fn resume_document(
     app: tauri::AppHandle,
     session_id: String,
 ) -> Result<tauri::ipc::Response> {
+    let resume_id = session_id.clone();
+    let app_for_resume = app.clone();
     let frame = tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let opened = lock(&state.documents)?.resume(&session_id)?;
+        let state = app_for_resume.state::<AppState>();
+        let opened = lock(&state.documents)?.resume(&resume_id)?;
         opened.into_ipc_frame()
     })
     .await
     .map_err(|_| Error::new("io", "Document resume task failed"))??;
+    app.state::<AppState>()
+        .ensure_session_baseline(&session_id)
+        .await?;
     Ok(tauri::ipc::Response::new(frame))
 }
 #[tauri::command]
@@ -398,6 +410,27 @@ fn get_session_history(
     state.session_history(&doc_id)
 }
 #[tauri::command]
+async fn discard_unsaved_session_changes(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<()> {
+    state.discard_unsaved_session(&doc_id).await?;
+    state.unsaved_changes.store(false, Ordering::SeqCst);
+    Ok(())
+}
+#[tauri::command]
+fn set_unsaved_changes(state: State<'_, AppState>, has_unsaved: bool) {
+    state.unsaved_changes.store(has_unsaved, Ordering::SeqCst);
+}
+#[tauri::command]
+fn confirm_app_close(state: State<'_, AppState>, window: tauri::WebviewWindow) -> Result<()> {
+    state.unsaved_changes.store(false, Ordering::SeqCst);
+    state.allow_close.store(true, Ordering::SeqCst);
+    window
+        .destroy()
+        .map_err(|e| Error::new("window", e.to_string()))
+}
+#[tauri::command]
 fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> {
     state.cancel(&request_id)
 }
@@ -415,6 +448,17 @@ pub fn run() {
         .setup(|app| {
             app.manage(AppState::new(app.path().app_data_dir()?)?);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.allow_close.load(Ordering::SeqCst)
+                    && state.unsaved_changes.load(Ordering::SeqCst)
+                {
+                    api.prevent_close();
+                    let _ = window.emit("docpilot:close-requested", ());
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_default_provider,
@@ -444,6 +488,9 @@ pub fn run() {
             get_context_status,
             record_session_decision,
             get_session_history,
+            discard_unsaved_session_changes,
+            set_unsaved_changes,
+            confirm_app_close,
             cancel_request,
             get_diagnostics
         ])
