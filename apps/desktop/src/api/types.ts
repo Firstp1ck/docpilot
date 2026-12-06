@@ -20,6 +20,7 @@ export interface ProviderStatus {
   lastChecked: number;
   authCommand: string;
   detail: string | null;
+  updateAvailable?: boolean;
 }
 export interface InstallPlan {
   provider: Provider;
@@ -127,6 +128,7 @@ export interface Commands {
   get_default_provider: [undefined, Provider];
   set_default_provider: [{ provider: Provider }, void];
   inspect_providers: [undefined, ProviderStatus[]];
+  update_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
   get_install_plan: [{ provider: Provider; route: InstallRoute }, InstallPlan];
   probe_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
   open_auth_terminal: [{ provider: Provider }, void];

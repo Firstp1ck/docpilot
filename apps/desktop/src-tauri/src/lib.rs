@@ -62,6 +62,42 @@ async fn install_provider(
     Ok(status)
 }
 #[tauri::command]
+async fn update_provider(
+    state: State<'_, AppState>,
+    provider: Provider,
+    request_id: String,
+) -> Result<ProviderStatus> {
+    let executable = providers::detect(provider).ok_or_else(|| {
+        Error::new(
+            "not_installed",
+            format!("{} CLI is not installed; install it first", provider.name()),
+        )
+    })?;
+    let (_, token) = state.begin(&request_id, format!("update:{}", provider.name()))?;
+    let out = providers::runner::run(
+        &executable,
+        &["update".into()],
+        vec![],
+        &providers::runner::neutral_root(&state.root),
+        std::time::Duration::from_secs(300),
+        token,
+    )
+    .await?;
+    if !out.success {
+        return Err(Error::new(
+            "update_failed",
+            if out.stderr.is_empty() {
+                format!("{} update exited with an error", provider.name())
+            } else {
+                out.stderr
+            },
+        ));
+    }
+    let status = providers::inspect(provider, &state.root.join("jobs")).await;
+    lock(&state.statuses)?.insert(provider, status.clone());
+    Ok(status)
+}
+#[tauri::command]
 fn get_install_plan(
     provider: Provider,
     route: providers::install::InstallRoute,
@@ -296,6 +332,7 @@ pub fn run() {
             set_default_provider,
             inspect_providers,
             install_provider,
+            update_provider,
             get_install_plan,
             probe_provider,
             open_auth_terminal,

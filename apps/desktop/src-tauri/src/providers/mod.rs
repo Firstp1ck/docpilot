@@ -66,6 +66,7 @@ pub struct ProviderStatus {
     pub last_checked: u64,
     pub auth_command: String,
     pub detail: Option<String>,
+    pub update_available: bool,
 }
 pub fn timestamp() -> u64 {
     SystemTime::now()
@@ -214,6 +215,7 @@ pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
         last_checked: timestamp(),
         auth_command: provider.auth_command().into(),
         detail: None,
+        update_available: false,
     };
     if tokio::time::timeout(Duration::from_secs(5), inspect_status(&mut status, jobs))
         .await

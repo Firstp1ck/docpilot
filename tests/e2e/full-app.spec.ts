@@ -300,12 +300,34 @@ test("providers: canonical Windows install plans, integrity refusal, copy comman
     await expect(
       card.getByRole("button", { name: "Open Terminal" }),
     ).toHaveCount(0);
+    await expect(card.locator("details.install")).toHaveCount(0);
   }
+  await page.evaluate(() => {
+    const raw = localStorage.getItem("docpilot-browser-demo-v1");
+    if (!raw) return;
+    const state = JSON.parse(raw);
+    const codex = state.providers.find(
+      (p: { provider: string }) => p.provider === "codex",
+    );
+    codex.installedVersion = null;
+    codex.executable = null;
+    codex.healthState = "untested";
+    const agy = state.providers.find(
+      (p: { provider: string }) => p.provider === "agy",
+    );
+    agy.updateAvailable = true;
+    localStorage.setItem("docpilot-browser-demo-v1", JSON.stringify(state));
+  });
+  await page.reload();
+  await settings(page, "AI provider");
+  const agy = page.getByRole("article", { name: "Antigravity", exact: true });
+  await agy.getByRole("button", { name: "Update CLI", exact: true }).click();
+  await expect(agy).toContainText("Version demo-2.0");
+  await expect(agy.locator("details.install")).toHaveCount(0);
   const codex = page.getByRole("article", {
     name: "OpenAI Codex",
     exact: true,
   });
-  await codex.getByText("Install or update CLI", { exact: true }).click();
   await codex.getByLabel("OpenAI Codex install route").selectOption("npm");
   await expect(codex.locator(".command-plan")).toContainText(
     "npm install -g @openai/codex",

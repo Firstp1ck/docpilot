@@ -312,6 +312,25 @@ export function createDemoBridge(
       invalidate(); data.defaultProvider = provider; persist();
     },
     inspect_providers: () => structuredClone(data.providers),
+    update_provider: async ({ provider, requestId }) => {
+      const job = begin(requestId, `update:${provider}`);
+      try {
+        await wait();
+        if (job.cancelled) failure("cancelled", "Update cancelled");
+        Object.assign(status(provider), {
+          installedVersion: "demo-2.0",
+          updateAvailable: false,
+          healthState: "untested",
+          lastChecked: Math.floor(Date.now() / 1000),
+          detail:
+            "Demo CLI updated. Click Check connections to verify.",
+        });
+        persist();
+        return structuredClone(status(provider));
+      } finally {
+        jobs.delete(requestId);
+      }
+    },
     get_install_plan: ({ provider, route }) => demoInstallPlan(provider, route),
     probe_provider: async ({ provider, requestId }) => {
       const job = begin(requestId, `probe:${provider}`);

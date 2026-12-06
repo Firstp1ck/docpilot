@@ -99,7 +99,16 @@ function ProviderCard({
     [progress, setProgress] = useState<InstallProgress>();
   const [installId, setInstallId] = useState<string>();
   const task = useTask([status.provider, route]);
+  const absent = !status.installedVersion;
+  const needsUpdate =
+    !absent &&
+    (!!status.updateAvailable || status.healthState === "incompatible");
+  const showInstallUi = absent || needsUpdate;
   useEffect(() => {
+    if (!showInstallUi) {
+      setPlan(undefined);
+      return;
+    }
     let live = true;
     setPlan(undefined);
     api
@@ -113,7 +122,7 @@ function ProviderCard({
     return () => {
       live = false;
     };
-  }, [status.provider, route]);
+  }, [status.provider, route, showInstallUi]);
   const provider = status.provider;
   return (
     <article className="provider-card" aria-label={providerNames[provider]}>
@@ -191,89 +200,116 @@ function ProviderCard({
           </div>
         </>
       )}
-      <details className="install">
-        <summary>Install or update CLI</summary>
-        <p className="muted">
-          Windows installation. On managed computers, ask IT to approve the
-          route.
-        </p>
-        <label>
-          Install route
-          <select
-            aria-label={`${providerNames[provider]} install route`}
-            value={route}
+      {needsUpdate && (
+        <div className="actions">
+          <button
             disabled={task.busy}
-            onChange={(e) => setRoute(e.target.value as InstallRoute)}
+            onClick={() =>
+              void task.run(async (id, valid) => {
+                const next = await api.call("update_provider", {
+                  provider,
+                  requestId: id,
+                });
+                if (valid()) {
+                  onStatus(next);
+                  task.setNotice(
+                    "Update finished. Click Check connections to verify the updated CLI.",
+                  );
+                }
+              })
+            }
           >
-            <option value="native">Native installer</option>
-            <option value="script">Verified script</option>
-            {provider === "codex" && (
-              <option value="npm">Managed Node / npm</option>
-            )}
-          </select>
-        </label>
-        {plan && (
-          <>
-            <div className="command-plan">
-              <code>{plan.command.join(" ")}</code>
-              {plan.scriptUrl && <p>{plan.scriptUrl}</p>}
-              <CopyButton text={plan.command.join(" ")} />
-            </div>
-            {plan.requiresDigestApproval && (
-              <label>
-                IT-approved SHA-256 digest
-                <input
-                  value={digest}
-                  onChange={(e) => setDigest(e.target.value)}
-                  placeholder="Paste the approved digest"
-                  spellCheck={false}
-                />
-                <small>
-                  The script will run only when its digest matches. No
-                  execution-policy changes.
-                </small>
-              </label>
-            )}
-            <button
+            {task.busy && !installId ? "Updating…" : "Update CLI"}
+          </button>
+        </div>
+      )}
+      {showInstallUi && (
+        <details className="install" open={absent}>
+          <summary>
+            {absent ? "Install CLI" : "Manual install or update route"}
+          </summary>
+          <p className="muted">
+            Windows installation. On managed computers, ask IT to approve the
+            route.
+          </p>
+          <label>
+            Install route
+            <select
+              aria-label={`${providerNames[provider]} install route`}
+              value={route}
               disabled={task.busy}
-              onClick={() =>
-                void task.run(async (id, valid) => {
-                  setInstallId(id);
-                  setProgress(undefined);
-                  try {
-                    const next = await api.install(
-                      provider,
-                      route,
-                      id,
-                      digest || null,
-                      (event) => {
-                        if (valid()) setProgress(event);
-                      },
-                    );
-                    if (valid()) {
-                      onStatus(next);
-                      task.setNotice(
-                        "Installation finished. Sign in, then run Test connection to qualify this CLI before sending company data.",
-                      );
-                    }
-                  } finally {
-                    if (valid()) setInstallId(undefined);
-                  }
-                })
-              }
+              onChange={(e) => setRoute(e.target.value as InstallRoute)}
             >
-              Install CLI
-            </button>
-          </>
-        )}
-        {progress && (
-          <div role="status" className="install-progress">
-            <strong>{progress.stage}</strong>
-            <p>{progress.detail}</p>
-            {progress.digest && <code>{progress.digest}</code>}
-          </div>
-        )}
-      </details>
+              <option value="native">Native installer</option>
+              <option value="script">Verified script</option>
+              {provider === "codex" && (
+                <option value="npm">Managed Node / npm</option>
+              )}
+            </select>
+          </label>
+          {plan && (
+            <>
+              <div className="command-plan">
+                <code>{plan.command.join(" ")}</code>
+                {plan.scriptUrl && <p>{plan.scriptUrl}</p>}
+                <CopyButton text={plan.command.join(" ")} />
+              </div>
+              {plan.requiresDigestApproval && (
+                <label>
+                  IT-approved SHA-256 digest
+                  <input
+                    value={digest}
+                    onChange={(e) => setDigest(e.target.value)}
+                    placeholder="Paste the approved digest"
+                    spellCheck={false}
+                  />
+                  <small>
+                    The script will run only when its digest matches. No
+                    execution-policy changes.
+                  </small>
+                </label>
+              )}
+              <button
+                disabled={task.busy}
+                onClick={() =>
+                  void task.run(async (id, valid) => {
+                    setInstallId(id);
+                    setProgress(undefined);
+                    try {
+                      const next = await api.install(
+                        provider,
+                        route,
+                        id,
+                        digest || null,
+                        (event) => {
+                          if (valid()) setProgress(event);
+                        },
+                      );
+                      if (valid()) {
+                        onStatus(next);
+                        task.setNotice(
+                          "Installation finished. Sign in, then click Check connections to qualify this CLI before sending company data.",
+                        );
+                      }
+                    } finally {
+                      if (valid()) setInstallId(undefined);
+                    }
+                  })
+                }
+              >
+                Install CLI
+              </button>
+            </>
+          )}
+          {progress && (
+            <div role="status" className="install-progress">
+              <strong>{progress.stage}</strong>
+              <p>{progress.detail}</p>
+              {progress.digest && <code>{progress.digest}</code>}
+            </div>
+          )}
+        </details>
+      )}
       {task.busy && (
         <button
           className="secondary small"
