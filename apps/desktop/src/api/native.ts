@@ -1,0 +1,30 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type {
+  Bridge,
+  Commands,
+  InstallProgress,
+  ProviderStatus,
+} from "./types";
+export const nativeBridge: Bridge = {
+  demo: false,
+  call<K extends keyof Commands>(
+    command: K,
+    ...args: Commands[K][0] extends undefined ? [] : [Commands[K][0]]
+  ) {
+    return invoke<Commands[K][1]>(
+      command,
+      args[0] as Record<string, unknown> | undefined,
+    );
+  },
+  install(provider, route, requestId, approvedDigest, onProgress) {
+    const progress = new Channel<InstallProgress>();
+    progress.onmessage = onProgress;
+    return invoke<ProviderStatus>("install_provider", {
+      provider,
+      route,
+      requestId,
+      approvedDigest,
+      progress,
+    });
+  },
+};

@@ -1,0 +1,298 @@
+import { useEffect, useState } from "react";
+import {
+  api,
+  providerNames,
+  type InstallPlan,
+  type InstallProgress,
+  type InstallRoute,
+  type Provider,
+  type ProviderStatus,
+} from "../api";
+import { CopyButton, Feedback, SectionHeading, useTask } from "./shared";
+export function ProviderPanel({
+  statuses,
+  onStatus,
+  compact = false,
+}: {
+  statuses: ProviderStatus[];
+  onStatus: (status: ProviderStatus) => void;
+  compact?: boolean;
+}) {
+  const task = useTask();
+  return (
+    <section aria-label="AI connections">
+      {!compact && (
+        <SectionHeading
+          title="AI connections"
+          description="Install a command-line AI tool, sign in, then test the connection. Your company may manage installation for you."
+        >
+          <button
+            className="secondary"
+            disabled={task.busy}
+            onClick={() =>
+              void task.run(async (_, valid) => {
+                const next = await api.call("inspect_providers");
+                if (valid()) next.forEach(onStatus);
+              })
+            }
+          >
+            Refresh status
+          </button>
+        </SectionHeading>
+      )}
+      <Feedback error={task.error} />
+      <div className={`provider-grid ${compact ? "compact" : ""}`}>
+        {statuses.map((status) => (
+          <ProviderCard
+            key={status.provider}
+            status={status}
+            onStatus={onStatus}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+function ProviderCard({
+  status,
+  onStatus,
+}: {
+  status: ProviderStatus;
+  onStatus: (status: ProviderStatus) => void;
+}) {
+  const [route, setRoute] = useState<InstallRoute>("native"),
+    [plan, setPlan] = useState<InstallPlan>(),
+    [digest, setDigest] = useState(""),
+    [progress, setProgress] = useState<InstallProgress>();
+  const [installId, setInstallId] = useState<string>();
+  const task = useTask([status.provider, route]);
+  useEffect(() => {
+    let live = true;
+    setPlan(undefined);
+    api
+      .call("get_install_plan", { provider: status.provider, route })
+      .then((value) => {
+        if (live) setPlan(value);
+      })
+      .catch((error) => {
+        if (live) task.setError(String(error.message ?? error));
+      });
+    return () => {
+      live = false;
+    };
+  }, [status.provider, route]);
+  const provider = status.provider;
+  return (
+    <article className="provider-card" aria-label={providerNames[provider]}>
+      <div className="provider-title">
+        <span className="provider-icon" aria-hidden="true">
+          {provider === "claude" ? "C" : provider === "codex" ? "O" : "A"}
+        </span>
+        <div>
+          <h3>{providerNames[provider]}</h3>
+          <span className="muted">
+            {status.installedVersion
+              ? `Version ${status.installedVersion}`
+              : "Not installed"}
+          </span>
+        </div>
+      </div>
+      <dl className="status-grid">
+        <div>
+          <dt>Sign-in</dt>
+          <dd>{status.authState.replaceAll("_", " ")}</dd>
+        </div>
+        <div>
+          <dt>Service</dt>
+          <dd>
+            <span
+              className={
+                status.healthState === "ready" ? "badge good" : "badge"
+              }
+            >
+              {status.healthState.replaceAll("_", " ")}
+            </span>
+          </dd>
+        </div>
+      </dl>
+      <p className="muted status-detail">
+        {status.detail ?? "Sign in, then test the connection."}
+      </p>
+      <p className="timestamp">
+        Last checked:{" "}
+        {status.lastChecked
+          ? new Date(status.lastChecked * 1000).toLocaleString()
+          : "Never"}
+      </p>
+      <div className="command">
+        <code>{status.authCommand}</code>
+        <CopyButton text={status.authCommand} label="Copy auth command" />
+      </div>
+      <div className="actions">
+        <button
+          className="secondary"
+          disabled={task.busy || !status.installedVersion}
+          onClick={() =>
+            void task.run(async (_, valid) => {
+              await api.call("open_auth_terminal", { provider });
+              if (valid())
+                task.setNotice(
+                  api.demo
+                    ? "Demo: no terminal was opened. Use this command in the desktop app."
+                    : "Sign in in the terminal, then test the connection.",
+                );
+            })
+          }
+        >
+          Open Terminal
+        </button>
+        <button
+          disabled={task.busy || !status.installedVersion}
+          onClick={() =>
+            void task.run(async (id, valid) => {
+              const next = await api.call("probe_provider", {
+                provider,
+                requestId: id,
+              });
+              if (valid()) {
+                onStatus(next);
+                task.setNotice(
+                  next.healthState === "ready"
+                    ? "Connection ready."
+                    : "Connection checked. Review the status above.",
+                );
+              }
+            })
+          }
+        >
+          {task.busy && !installId ? "Checking…" : "Test connection"}
+        </button>
+      </div>
+      <details className="install">
+        <summary>Install or update CLI</summary>
+        <p className="muted">
+          Windows installation. On managed computers, ask IT to approve the
+          route.
+        </p>
+        <label>
+          Install route
+          <select
+            aria-label={`${providerNames[provider]} install route`}
+            value={route}
+            disabled={task.busy}
+            onChange={(e) => setRoute(e.target.value as InstallRoute)}
+          >
+            <option value="native">Native installer</option>
+            <option value="script">Verified script</option>
+            {provider === "codex" && (
+              <option value="npm">Managed Node / npm</option>
+            )}
+          </select>
+        </label>
+        {plan && (
+          <>
+            <div className="command-plan">
+              <code>{plan.command.join(" ")}</code>
+              {plan.scriptUrl && <p>{plan.scriptUrl}</p>}
+              <CopyButton text={plan.command.join(" ")} />
+            </div>
+            {plan.requiresDigestApproval && (
+              <label>
+                IT-approved SHA-256 digest
+                <input
+                  value={digest}
+                  onChange={(e) => setDigest(e.target.value)}
+                  placeholder="Paste the approved digest"
+                  spellCheck={false}
+                />
+                <small>
+                  The script will run only when its digest matches. No
+                  execution-policy changes.
+                </small>
+              </label>
+            )}
+            <button
+              disabled={task.busy}
+              onClick={() =>
+                void task.run(async (id, valid) => {
+                  setInstallId(id);
+                  setProgress(undefined);
+                  try {
+                    const next = await api.install(
+                      provider,
+                      route,
+                      id,
+                      digest || null,
+                      (event) => {
+                        if (valid()) setProgress(event);
+                      },
+                    );
+                    if (valid()) {
+                      onStatus(next);
+                      task.setNotice(
+                        "Installation finished. Sign in, then test the connection.",
+                      );
+                    }
+                  } finally {
+                    if (valid()) setInstallId(undefined);
+                  }
+                })
+              }
+            >
+              Install CLI
+            </button>
+          </>
+        )}
+        {progress && (
+          <div role="status" className="install-progress">
+            <strong>{progress.stage}</strong>
+            <p>{progress.detail}</p>
+            {progress.digest && <code>{progress.digest}</code>}
+          </div>
+        )}
+      </details>
+      {task.busy && (
+        <button
+          className="secondary small"
+          onClick={() => {
+            task.cancel();
+            setInstallId(undefined);
+            task.setNotice(
+              "Cancellation requested. Refresh status before trying again.",
+            );
+          }}
+        >
+          Cancel {installId ? "installation" : "connection action"}
+        </button>
+      )}
+      <Feedback error={task.error} notice={task.notice} />
+    </article>
+  );
+}
+export function ProviderSelect({
+  provider,
+  onChange,
+  disabled = false,
+}: {
+  provider: Provider;
+  onChange: (provider: Provider) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <label className="provider-select">
+      AI provider
+      <select
+        aria-label="Active AI provider"
+        value={provider}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as Provider)}
+      >
+        {Object.entries(providerNames).map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}

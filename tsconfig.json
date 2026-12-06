@@ -8,19 +8,15 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "lib": [
-      "ES2024",
-      "DOM"
-    ],
+    "lib": ["ES2024", "DOM"],
     "noEmit": true,
-    "types": [
-      "node"
-    ]
+    "types": ["node"]
   },
   "include": [
     "protocol/src",
     "apps/desktop/src",
     "tests/e2e",
-    "apps/desktop/vite.config.ts"
+    "apps/desktop/vite.config.ts",
+    "tests/setup"
   ]
 }

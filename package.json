@@ -9,7 +9,10 @@
     "dev:editor": "vite --config apps/desktop/vite.config.ts",
     "test:editor": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin docx-validate && playwright test --config tests/e2e/playwright.config.ts",
     "check:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
-    "build:desktop": "vite build --config apps/desktop/vite.config.ts"
+    "build:desktop": "vite build --config apps/desktop/vite.config.ts",
+    "test:setup": "vitest run tests/setup && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test backend",
+    "test:e2e": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin docx-validate && playwright test --config tests/e2e/app.config.ts",
+    "check": "tsc --noEmit && npm run test:protocol && npm run test:setup && npm run build:desktop && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
@@ -23,6 +26,7 @@
   },
   "dependencies": {
     "@superdoc/react": "2.33.0",
+    "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "superdoc": "2.38.0"

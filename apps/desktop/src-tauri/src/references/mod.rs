@@ -36,6 +36,7 @@ pub struct Skipped {
 pub struct ScanReport {
     pub revision: String,
     pub indexed_files: usize,
+    pub indexed_paths: Vec<String>,
     pub chunks: usize,
     pub skipped: Vec<Skipped>,
     pub truncated: bool,
@@ -49,17 +50,16 @@ pub struct References {
     report: ScanReport,
 }
 fn blocked(metadata: &cap_std::fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
+    let symlink = metadata.file_type().is_symlink();
     #[cfg(windows)]
     {
         use cap_std::fs::MetadataExt;
-        if metadata.file_attributes() & (0x400 | 0x2) != 0 {
-            return true;
-        }
+        symlink || metadata.file_attributes() & (0x400 | 0x2) != 0
     }
-    false
+    #[cfg(not(windows))]
+    {
+        symlink
+    }
 }
 impl References {
     pub fn select(path: &Path) -> Result<Self> {
@@ -77,6 +77,7 @@ impl References {
             report: ScanReport {
                 revision,
                 indexed_files: 0,
+                indexed_paths: vec![],
                 chunks: 0,
                 skipped: vec![],
                 truncated: false,
@@ -90,6 +91,7 @@ impl References {
         let mut report = ScanReport {
             revision: self.revision.clone(),
             indexed_files: 0,
+            indexed_paths: vec![],
             chunks: 0,
             skipped: vec![],
             truncated: false,
@@ -192,6 +194,7 @@ impl References {
             match result {
                 Ok((text, digest)) => {
                     report.indexed_files += 1;
+                    report.indexed_paths.push(display.clone());
                     let count = text.chars().count();
                     let remaining = (16_000_000_usize - *chars).min(512_000);
                     let text: String = text.chars().take(remaining).collect();

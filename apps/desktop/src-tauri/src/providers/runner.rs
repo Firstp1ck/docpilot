@@ -179,11 +179,11 @@ pub async fn run(
     };
     // Always remove surviving descendants, including after the leader returned success.
     terminate(child.as_mut()).await;
-    if outcome.is_err() {
+    if let Err(error) = outcome {
         writer.abort();
         stdout_task.abort();
         stderr_task.abort();
-        return Err(outcome.unwrap_err());
+        return Err(error);
     }
     let status = outcome?;
     let join_limit = Duration::from_secs(2);

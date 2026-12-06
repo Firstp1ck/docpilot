@@ -15,7 +15,7 @@ function oracle(path: string) {
 }
 
 test('memo: final unsaved keystroke is present in exported DOCX bytes', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?mode=qualification');
   await page.getByLabel('Open DOCX', { exact: true }).setInputFiles(resolve(root, 'tests/fixtures/docx/memo.docx'));
   await expect(page.getByRole('status', { name: 'Document status' })).toContainText('Ready', { timeout: 30000 });
   const body = page.getByRole('textbox', { name: 'SuperDoc body (v2)', exact: true });
@@ -45,7 +45,7 @@ for (const fixture of fixtures) {
     const hash = createHash('sha256').update(await readFile(source)).digest('hex');
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(String(e)));
-    await page.goto('/');
+    await page.goto('/?mode=qualification');
     await page.getByLabel('Open DOCX', { exact: true }).setInputFiles(source);
     await expect(page.getByRole('status', { name: 'Document status' })).toContainText('Ready', { timeout: 30000 });
     await expect(page.getByRole('button', { name: 'Export current DOCX' })).toBeEnabled();
@@ -83,7 +83,7 @@ for (const fixture of fixtures) {
 }
 
 test('human-review: reject is mutation-free, accept changes only the targeted duplicate, undo restores it', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?mode=qualification');
   const source = resolve(root, 'tests/fixtures/docx/human-review.docx');
   await page.getByLabel('Open DOCX', {exact:true}).setInputFiles(source);
   await expect(page.getByRole('status', {name:'Document status'})).toContainText('Ready', {timeout:30000});
@@ -110,7 +110,7 @@ test('human-review: reject is mutation-free, accept changes only the targeted du
 });
 
 test('autocomplete: Enter and click insert once, Escape dismisses without mutation, stale delayed response is ignored', async ({page}) => {
-  await page.goto('/');
+  await page.goto('/?mode=qualification');
   await page.getByLabel('Open DOCX', {exact:true}).setInputFiles(resolve(root,'tests/fixtures/docx/memo.docx'));
   await expect(page.getByRole('status', {name:'Document status'})).toContainText('Ready', {timeout:30000});
   await page.getByRole('textbox',{name:'SuperDoc body (v2)',exact:true}).click();
@@ -150,7 +150,7 @@ test('autocomplete: Enter and click insert once, Escape dismisses without mutati
 
 for (const operation of ['setParagraphStyle','setList','insertParagraphAfter','replaceWithTable']) {
   test(`${operation}: native operation exports real Word structures and preserves human review`, async ({page}) => {
-    await page.goto('/');
+    await page.goto('/?mode=qualification');
     await page.getByLabel('Open DOCX',{exact:true}).setInputFiles(resolve(root,'tests/fixtures/docx/human-review.docx'));
     await expect(page.getByRole('status',{name:'Document status'})).toContainText('Ready',{timeout:30000});
     await page.getByLabel('Qualification operation').selectOption(operation);
@@ -172,7 +172,7 @@ for (const operation of ['setParagraphStyle','setList','insertParagraphAfter','r
 }
 
 test('tracked replacement preserves existing human changes and attributes the new suggestion',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?mode=qualification');
   await page.getByLabel('Open DOCX',{exact:true}).setInputFiles(resolve(root,'tests/fixtures/docx/human-review.docx'));
   await expect(page.getByRole('status',{name:'Document status'})).toContainText('Ready',{timeout:30000});
   await page.getByLabel('Track AI changes').check();
@@ -187,7 +187,7 @@ test('tracked replacement preserves existing human changes and attributes the ne
 });
 
 test('stale preview refuses a typed change in the target paragraph',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?mode=qualification');
   await page.getByLabel('Open DOCX',{exact:true}).setInputFiles(resolve(root,'tests/fixtures/docx/human-review.docx'));
   await expect(page.getByRole('status',{name:'Document status'})).toContainText('Ready',{timeout:30000});
   await page.getByRole('button',{name:'Preview targeted edit'}).click();

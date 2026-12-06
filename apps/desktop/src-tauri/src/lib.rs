@@ -148,6 +148,14 @@ async fn generate_skill_draft(
     state.request(request, None).await
 }
 #[tauri::command]
+fn validate_skill_draft(state: State<'_, AppState>, content: String) -> Result<ApprovedSkill> {
+    let samples = lock(&state.references)?
+        .as_ref()
+        .map(references::References::samples)
+        .unwrap_or_default();
+    skill::validate(&content, &samples)
+}
+#[tauri::command]
 fn save_and_activate_skill(
     state: State<'_, AppState>,
     content: String,
@@ -287,7 +295,7 @@ fn cancel_request(state: State<'_, AppState>, request_id: String) -> Result<()> 
 #[tauri::command]
 fn get_diagnostics(state: State<'_, AppState>) -> Result<Value> {
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":lock(&state.references)?.as_ref().map(|r|r.display_root.clone()),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
     )
 }
 pub fn run() {
@@ -307,6 +315,7 @@ pub fn run() {
             scan_references,
             get_skill_state,
             generate_skill_draft,
+            validate_skill_draft,
             save_and_activate_skill,
             rollback_skill,
             test_skill_scratch,

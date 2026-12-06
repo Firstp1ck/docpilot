@@ -46,13 +46,12 @@ pub(crate) struct JobGuard<'a> {
 impl Drop for JobGuard<'_> {
     fn drop(&mut self) {
         self.token.cancel();
-        if let Ok(mut jobs) = self.state.jobs.lock() {
-            if jobs
+        if let Ok(mut jobs) = self.state.jobs.lock()
+            && jobs
                 .get(&self.id)
                 .is_some_and(|j| j.generation == self.generation)
-            {
-                jobs.remove(&self.id);
-            }
+        {
+            jobs.remove(&self.id);
         }
     }
 }
@@ -198,10 +197,10 @@ impl AppState {
         if let Some(doc_id) = &request.doc_id {
             lock(&self.documents)?.get(doc_id)?;
         }
-        if let Some(model) = &request.model {
-            if model.len() > 128 || model.chars().any(char::is_control) {
-                return Err(Error::new("model", "Invalid model name"));
-            }
+        if let Some(model) = &request.model
+            && (model.len() > 128 || model.chars().any(char::is_control))
+        {
+            return Err(Error::new("model", "Invalid model name"));
         }
         let approved = match scratch {
             Some(skill) => Some(skill),
@@ -325,13 +324,13 @@ impl AppState {
             sources,
             warnings: vec![],
         };
-        if let Some(key) = &cache_key {
-            if let Some(suffix) = lock(&self.cache)?.get(key) {
-                return Ok(make_response(
-                    json!({"v":1,"snapshot":request.snapshot,"suffix":suffix}),
-                    vec![],
-                ));
-            }
+        if let Some(key) = &cache_key
+            && let Some(suffix) = lock(&self.cache)?.get(key)
+        {
+            return Ok(make_response(
+                json!({"v":1,"snapshot":request.snapshot,"suffix":suffix}),
+                vec![],
+            ));
         }
         let initial = prompt::build(
             request.action,
@@ -355,10 +354,10 @@ impl AppState {
             &initial["outputSchema"],
         )
         .await?;
-        if let Some(model) = &request.model {
-            if !model.is_empty() {
-                adapter.args.extend(["--model".into(), model.clone()]);
-            }
+        if let Some(model) = &request.model
+            && !model.is_empty()
+        {
+            adapter.args.extend(["--model".into(), model.clone()]);
         }
         let per_turn = match request.action {
             Action::Autocomplete => {
@@ -460,11 +459,10 @@ impl AppState {
                 if request.action == Action::Probe && output["text"] != "DOCPILOT_READY" {
                     return Err(Error::new("probe", "Connection challenge failed"));
                 }
-                if let Some(key) = &cache_key {
-                    if !token.is_cancelled() {
-                        lock(&self.cache)?
-                            .put(key.clone(), output["suffix"].as_str().unwrap().into());
-                    }
+                if let Some(key) = &cache_key
+                    && !token.is_cancelled()
+                {
+                    lock(&self.cache)?.put(key.clone(), output["suffix"].as_str().unwrap().into());
                 }
                 let mut response = make_response(output, sources);
                 response.warnings = warnings;
@@ -514,13 +512,12 @@ fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {
                 "Unsupported or duplicate operation for this target",
             ));
         }
-        if let Some(style) = op.get("style") {
-            if !context["styles"]
+        if let Some(style) = op.get("style")
+            && !context["styles"]
                 .as_array()
                 .is_some_and(|a| a.contains(style))
-            {
-                return Err(Error::new("targets", "Unknown document style handle"));
-            }
+        {
+            return Err(Error::new("targets", "Unknown document style handle"));
         }
     }
     Ok(())

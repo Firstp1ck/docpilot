@@ -1,0 +1,213 @@
+export type Provider = "claude" | "codex" | "agy";
+export const providerNames: Record<Provider, string> = {
+  claude: "Claude Code",
+  codex: "OpenAI Codex",
+  agy: "Antigravity",
+};
+export type InstallRoute = "native" | "script" | "npm";
+export interface ProviderStatus {
+  provider: Provider;
+  executable: string | null;
+  installedVersion: string | null;
+  authState: "unknown" | "signed_out" | "signed_in";
+  healthState:
+    | "untested"
+    | "ready"
+    | "offline"
+    | "quota"
+    | "policy_blocked"
+    | "incompatible";
+  lastChecked: number;
+  authCommand: string;
+  detail: string | null;
+}
+export interface InstallPlan {
+  provider: Provider;
+  route: InstallRoute;
+  command: string[];
+  scriptUrl: string | null;
+  requiresDigestApproval: boolean;
+}
+export interface InstallProgress {
+  stage: string;
+  detail: string;
+  digest: string | null;
+}
+export interface ApprovedSkill {
+  content: string;
+  skillHash: string;
+  metadata: Record<string, string>;
+  warnings: string[];
+}
+export interface SkillState {
+  active: ApprovedSkill | null;
+  canRollback: boolean;
+}
+export interface Chunk {
+  id: string;
+  file: string;
+  section: string;
+  text: string;
+  fileHash: string;
+  rootRevision: string;
+}
+export interface ScanReport {
+  revision: string;
+  indexedFiles: number;
+  indexedPaths?: string[];
+  chunks: number;
+  skipped: { file: string; reason: string }[];
+  truncated: boolean;
+  notice: string | null;
+}
+export type PublishState =
+  | { state: "draft" }
+  | { state: "pending" | "published"; destination: string; hash: string }
+  | { state: "conflict"; destination: string };
+export type RecoveryState =
+  | { state: "ready" | "recovered_checkpoint" }
+  | { state: "needs_recovery"; reason: string };
+export interface Manifest {
+  protected_parts: Record<string, string>;
+  revisions: string[];
+  comments: string[];
+  comment_anchors: Record<string, number>;
+  headers_footers: Record<string, string>;
+  relationships: string[];
+  numbering_definitions: string[];
+  section_count: number;
+}
+export interface Session {
+  id: string;
+  originalPath: string;
+  originalHash: string;
+  workingCopyPath: string;
+  checkpointHash: string;
+  manifest: Manifest;
+  publishState: PublishState;
+  recoveryState: RecoveryState;
+}
+export interface OpenedDocument {
+  session: Session;
+  bytes: number[];
+}
+export type Action =
+  | "chat"
+  | "edit"
+  | "formatting"
+  | "research"
+  | "autocomplete"
+  | "skill_draft"
+  | "scratch"
+  | "probe";
+export interface AiRequest {
+  requestId: string;
+  provider: Provider;
+  model?: string | null;
+  action: Action;
+  docId?: string | null;
+  snapshot: string;
+  context: Record<string, unknown>;
+  intent: string;
+  manual: boolean;
+  blockId?: string | null;
+  offset?: number | null;
+}
+export interface AiResponse {
+  requestId: string;
+  generation: number;
+  docId: string | null;
+  snapshot: string;
+  skillHash: string | null;
+  output: unknown;
+  sources: Chunk[];
+  warnings: string[];
+}
+export interface Commands {
+  inspect_providers: [undefined, ProviderStatus[]];
+  get_install_plan: [{ provider: Provider; route: InstallRoute }, InstallPlan];
+  probe_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
+  open_auth_terminal: [{ provider: Provider }, void];
+  select_reference_root: [undefined, string | null];
+  scan_references: [undefined, ScanReport];
+  get_skill_state: [undefined, SkillState];
+  generate_skill_draft: [{ request: AiRequest }, AiResponse];
+  validate_skill_draft: [{ content: string }, ApprovedSkill];
+  save_and_activate_skill: [
+    { content: string; approved: boolean },
+    ApprovedSkill,
+  ];
+  rollback_skill: [undefined, ApprovedSkill];
+  test_skill_scratch: [{ content: string; request: AiRequest }, AiResponse];
+  open_document: [undefined, OpenedDocument | null];
+  resume_document: [{ sessionId: string }, OpenedDocument];
+  save_working_copy_bytes: [{ sessionId: string; bytes: number[] }, Session];
+  publish_reviewed_copy: [
+    { sessionId: string; bytes: number[] },
+    Session | null,
+  ];
+  list_sessions: [undefined, Session[]];
+  request_completion: [{ request: AiRequest }, AiResponse];
+  request_proposal: [{ request: AiRequest }, AiResponse];
+  cancel_request: [{ requestId: string }, void];
+  get_diagnostics: [undefined, unknown];
+}
+export interface Bridge {
+  readonly demo: boolean;
+  call<K extends keyof Commands>(
+    command: K,
+    ...args: Commands[K][0] extends undefined ? [] : [Commands[K][0]]
+  ): Promise<Commands[K][1]>;
+  install(
+    provider: Provider,
+    route: InstallRoute,
+    requestId: string,
+    approvedDigest: string | null,
+    progress: (event: InstallProgress) => void,
+  ): Promise<ProviderStatus>;
+}
+export function requestId() {
+  return crypto.randomUUID();
+}
+export function newRequest(
+  provider: Provider,
+  action: Action,
+  intent: string,
+): AiRequest {
+  return {
+    requestId: requestId(),
+    provider,
+    action,
+    snapshot: requestId(),
+    context: {},
+    intent,
+    manual: true,
+  };
+}
+export function assertResponse(
+  response: AiResponse,
+  request: AiRequest,
+  skillHash: string | null,
+) {
+  if (
+    response.requestId !== request.requestId ||
+    response.snapshot !== request.snapshot ||
+    response.docId !== (request.docId ?? null) ||
+    response.skillHash !== skillHash ||
+    !Number.isSafeInteger(response.generation) ||
+    response.generation < 1
+  )
+    throw new Error(
+      "The document or writing skill changed. Request a fresh suggestion.",
+    );
+}
+export function message(error: unknown): string {
+  if (error && typeof error === "object" && "message" in error) {
+    const code = "code" in error ? `[${String(error.code)}] ` : "";
+    return code + String(error.message);
+  }
+  return String(error);
+}
+export function filename(path: string) {
+  return path.split(/[\\/]/).at(-1) ?? path;
+}

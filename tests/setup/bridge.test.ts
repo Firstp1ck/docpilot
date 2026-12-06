@@ -1,0 +1,233 @@
+import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import {
+  createDemoBridge,
+  demoInstallPlan,
+} from "../../apps/desktop/src/api/demo";
+import {
+  assertResponse,
+  newRequest,
+  type Provider,
+} from "../../apps/desktop/src/api/types";
+import {
+  starterSkill,
+  validateDemoSkill,
+} from "../../apps/desktop/src/api/skill";
+function setup() {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+  const load = async () => [
+    ...(await readFile(
+      new URL("../fixtures/docx/human-review.docx", import.meta.url),
+    )),
+  ];
+  return {
+    bridge: createDemoBridge(storage, load),
+    restart: () => createDemoBridge(storage, load),
+  };
+}
+describe("browser demo contracts, separately backed by the native backend suite", () => {
+  it("requires human approval, canonical structure, exact normalized SHA-256 and rollback across restart", async () => {
+    const { bridge, restart } = setup();
+    const original = starterSkill();
+    await expect(
+      bridge.call("save_and_activate_skill", {
+        content: original,
+        approved: false,
+      }),
+    ).rejects.toMatchObject({ code: "approval" });
+    await expect(
+      bridge.call("save_and_activate_skill", {
+        content: "bad",
+        approved: true,
+      }),
+    ).rejects.toMatchObject({ code: "skill_frontmatter" });
+    const first = await bridge.call("save_and_activate_skill", {
+      content: original.replaceAll("\n", "\r\n"),
+      approved: true,
+    });
+    expect(first.skillHash).toBe(
+      createHash("sha256").update(original).digest("hex"),
+    );
+    const next = await bridge.call("save_and_activate_skill", {
+      content: original + "\nUse concise sentences.\n",
+      approved: true,
+    });
+    expect(next.skillHash).not.toBe(first.skillHash);
+    expect((await restart().call("get_skill_state")).active).toEqual(next);
+    expect((await restart().call("rollback_skill")).skillHash).toBe(
+      first.skillHash,
+    );
+    expect((await restart().call("get_skill_state")).active?.content).toBe(
+      original,
+    );
+  });
+  it("warns rather than truncating a large skill, and flags personal information", async () => {
+    const content =
+      starterSkill() +
+      "\ncontact@example.invalid ID-1234\n" +
+      "x".repeat(13000);
+    const skill = await validateDemoSkill(content);
+    expect(skill.content).toBe(content);
+    expect(skill.warnings.join(" ")).toMatch(/12 KiB/);
+    expect(skill.warnings.join(" ")).toMatch(/email/);
+    expect(skill.warnings.join(" ")).toMatch(/identifier/);
+  });
+  for (const provider of ["claude", "codex", "agy"] as Provider[]) {
+    it(`${provider}: propagates approved hash, rejects bootstrap document AI and cancels on activation`, async () => {
+      const { bridge } = setup();
+      const opened = (await bridge.call("open_document"))!;
+      await expect(
+        bridge.call("request_completion", {
+          request: {
+            ...newRequest(provider, "autocomplete", "Continue"),
+            docId: opened.session.id,
+            blockId: "block",
+            offset: 0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: "skill_required" });
+      const skill = await bridge.call("save_and_activate_skill", {
+        content: starterSkill(),
+        approved: true,
+      });
+      const request = {
+        ...newRequest(provider, "autocomplete", "Continue"),
+        docId: opened.session.id,
+        blockId: "block",
+        offset: 0,
+        context: { preceding: "A", following: "" },
+      };
+      const response = await bridge.call("request_completion", { request });
+      assertResponse(response, request, skill.skillHash);
+      expect(response.output).toMatchObject({ suffix: " Continue carefully." });
+      expect(() =>
+        assertResponse(
+          { ...response, skillHash: "stale" },
+          request,
+          skill.skillHash,
+        ),
+      ).toThrow(/changed/);
+      const pending = bridge.call("request_completion", {
+        request: { ...request, requestId: crypto.randomUUID() },
+      });
+      const cancelled = expect(pending).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      await bridge.call("save_and_activate_skill", {
+        content: starterSkill() + "\nA different rule.\n",
+        approved: true,
+      });
+      await cancelled;
+    });
+  }
+  it("discards an explicitly cancelled generation and its late response", async () => {
+    const { bridge } = setup();
+    await bridge.call("save_and_activate_skill", {
+      content: starterSkill(),
+      approved: true,
+    });
+    const request = newRequest("claude", "chat", "Ask");
+    const pending = bridge.call("request_proposal", { request });
+    const rejection = expect(pending).rejects.toMatchObject({
+      code: "cancelled",
+    });
+    await bridge.call("cancel_request", { requestId: request.requestId });
+    await rejection;
+  });
+  it("indexes references explicitly, exposes skip reasons and returns A+B citations without C", async () => {
+    const { bridge } = setup();
+    await expect(bridge.call("scan_references")).rejects.toMatchObject({
+      code: "references",
+    });
+    await bridge.call("select_reference_root");
+    const report = await bridge.call("scan_references");
+    expect(report.skipped.map((s) => s.reason)).toContain("unextractable_pdf");
+    expect(report.indexedPaths).toEqual(["A.md", "B.txt", "C.md"]);
+    const checked = await bridge.call("validate_skill_draft", {
+      content:
+        starterSkill() +
+        "\n# Release approval\nRelease approval requires review by the quality lead before publication.\n",
+    });
+    expect(checked.warnings.join(" ")).toMatch(/verbatim/);
+    expect(report.skipped.map((s) => s.reason)).toContain(
+      "symlink_or_reparse_point",
+    );
+    await bridge.call("save_and_activate_skill", {
+      content: starterSkill(),
+      approved: true,
+    });
+    const response = await bridge.call("request_proposal", {
+      request: newRequest("codex", "research", "Release approval"),
+    });
+    expect(response.sources.map((s) => s.file)).toEqual(["A.md", "B.txt"]);
+    expect(response.sources.map((s) => s.file)).not.toContain("C.md");
+  });
+  it("keeps independent provider status fields and canonical install routes", async () => {
+    const { bridge } = setup();
+    const initial = await bridge.call("inspect_providers");
+    expect(initial[0]).toMatchObject({
+      installedVersion: "demo-1.0",
+      authState: "unknown",
+      healthState: "untested",
+    });
+    const checked = await bridge.call("probe_provider", {
+      provider: "agy",
+      requestId: crypto.randomUUID(),
+    });
+    expect(checked).toMatchObject({
+      authState: "signed_in",
+      healthState: "ready",
+    });
+    expect(demoInstallPlan("codex", "npm").command).toEqual([
+      "npm",
+      "install",
+      "-g",
+      "@openai/codex",
+    ]);
+    expect(() => demoInstallPlan("claude", "npm")).toThrow();
+    const progress = vi.fn();
+    await expect(
+      bridge.install("codex", "script", crypto.randomUUID(), null, progress),
+    ).rejects.toMatchObject({ code: "installer_integrity" });
+    expect(progress).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: "integrity" }),
+    );
+  });
+  it("retains exact opened bytes, checkpoints and recovered sessions across restart; reports collisions", async () => {
+    const { bridge, restart } = setup();
+    const opened = (await bridge.call("open_document"))!;
+    expect(opened.bytes.slice(0, 2)).toEqual([80, 75]);
+    const checkpoint = await bridge.call("save_working_copy_bytes", {
+      sessionId: opened.session.id,
+      bytes: opened.bytes,
+    });
+    expect(checkpoint.checkpointHash).toBe(opened.session.originalHash);
+    const recovered = (await restart().call("list_sessions"))[0];
+    expect(recovered.recoveryState.state).toBe("recovered_checkpoint");
+    expect(
+      (await restart().call("resume_document", { sessionId: recovered.id }))
+        .bytes,
+    ).toEqual(opened.bytes);
+    expect(
+      (
+        await bridge.call("publish_reviewed_copy", {
+          sessionId: opened.session.id,
+          bytes: opened.bytes,
+        })
+      )?.publishState.state,
+    ).toBe("published");
+    await expect(
+      bridge.call("publish_reviewed_copy", {
+        sessionId: opened.session.id,
+        bytes: opened.bytes,
+      }),
+    ).rejects.toMatchObject({ code: "collision" });
+  });
+});

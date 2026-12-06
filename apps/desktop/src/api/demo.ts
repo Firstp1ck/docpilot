@@ -1,0 +1,520 @@
+import humanReviewUrl from "../../../../tests/fixtures/docx/human-review.docx?url";
+import memoUrl from "../../../../tests/fixtures/docx/memo.docx?url";
+import { validate, type EditProposal } from "../../../../protocol/src/index";
+import { sha256, starterSkill, validateDemoSkill } from "./skill";
+import type {
+  AiRequest,
+  AiResponse,
+  ApprovedSkill,
+  Bridge,
+  Chunk,
+  Commands,
+  InstallPlan,
+  InstallRoute,
+  OpenedDocument,
+  Provider,
+  ProviderStatus,
+  Session,
+  SkillState,
+} from "./types";
+
+const key = "docpilot-browser-demo-v1";
+interface DemoData {
+  skill: SkillState;
+  previous: ApprovedSkill | null;
+  providers: ProviderStatus[];
+  documents: OpenedDocument[];
+  published: string[];
+}
+interface Storage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+const auth = { claude: "claude auth login", codex: "codex login", agy: "agy" };
+const samples = [
+  "# Release approval\nRelease approval requires review by the quality lead before publication.",
+  "Release approval exception: urgent safety corrections require two independent reviewers.",
+];
+const sources: Chunk[] = samples.map((text, i) => ({
+  id: `reference-${i}`,
+  file: i ? "B.txt" : "A.md",
+  section: i ? "Text" : "Release approval",
+  text,
+  fileHash: "a".repeat(64),
+  rootRevision: "demo-reference-root",
+}));
+const failure = (code: string, message: string): never => {
+  throw { code, message };
+};
+export function demoInstallPlan(
+  provider: Provider,
+  route: InstallRoute,
+): InstallPlan {
+  if (route === "npm" && provider !== "codex")
+    failure("installer_route", "This provider has no npm installer route");
+  const script =
+    route === "script" || (route === "native" && provider !== "claude");
+  return {
+    provider,
+    route,
+    command: script
+      ? [
+          "powershell.exe",
+          "-NoLogo",
+          "-NoProfile",
+          "-File",
+          "<private-staging>/installer.ps1",
+        ]
+      : route === "npm"
+        ? ["npm", "install", "-g", "@openai/codex"]
+        : [
+            "winget",
+            "install",
+            "--exact",
+            "--id",
+            "Anthropic.ClaudeCode",
+            "--source",
+            "winget",
+          ],
+    scriptUrl: script
+      ? {
+          claude: "https://claude.ai/install.ps1",
+          codex: "https://chatgpt.com/codex/install.ps1",
+          agy: "https://antigravity.google/cli/install.ps1",
+        }[provider]
+      : null,
+    requiresDigestApproval: script,
+  };
+}
+/** Deterministic browser-only demonstration. It never invokes a CLI or writes user files. */
+export function createDemoBridge(
+  storage: Storage = localStorage,
+  loadFixture: (name: string) => Promise<number[]> = async (name) => {
+    const response = await fetch(name === "memo" ? memoUrl : humanReviewUrl);
+    if (!response.ok) throw new Error("Cannot load the demo document");
+    return [...new Uint8Array(await response.arrayBuffer())];
+  },
+): Bridge {
+  const saved = storage.getItem(key);
+  const data: DemoData = saved
+    ? JSON.parse(saved)
+    : {
+        skill: { active: null, canRollback: false },
+        previous: null,
+        documents: [],
+        published: [],
+        providers: (["claude", "codex", "agy"] as Provider[]).map(
+          (provider) => ({
+            provider,
+            executable: `/demo/${provider}`,
+            installedVersion: "demo-1.0",
+            authState: "unknown",
+            healthState: "untested",
+            lastChecked: 0,
+            authCommand: auth[provider],
+            detail: "Browser demonstration. No CLI connection has been made.",
+          }),
+        ),
+      };
+  data.documents.forEach((d) => {
+    if (d.session.recoveryState.state === "ready")
+      d.session.recoveryState = { state: "recovered_checkpoint" };
+  });
+  let rootSelected = false,
+    scanned = false,
+    generation = 0;
+  const jobs = new Map<
+    string,
+    { generation: number; slot: string; cancelled: boolean }
+  >();
+  const persist = () => storage.setItem(key, JSON.stringify(data));
+  const invalidate = () => {
+    for (const job of jobs.values()) job.cancelled = true;
+    generation++;
+  };
+  const begin = (id: string, slot: string) => {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || jobs.has(id))
+      failure(
+        "request_id",
+        "Use a unique request ID with 1–64 ASCII letters, digits, hyphens or underscores",
+      );
+    for (const job of jobs.values())
+      if (
+        job.slot === slot ||
+        (!slot.endsWith("completion") && job.slot.endsWith("completion"))
+      )
+        job.cancelled = true;
+    const job = { generation: ++generation, slot, cancelled: false };
+    jobs.set(id, job);
+    return job;
+  };
+  const status = (provider: Provider) =>
+    data.providers.find((p) => p.provider === provider)!;
+  const document = (id: string) =>
+    data.documents.find((d) => d.session.id === id) ??
+    failure("session", "The document session is unavailable. Open it again.");
+  const wait = (ms = 180) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  async function ai(request: AiRequest, draft?: string): Promise<AiResponse> {
+    if (request.docId) document(request.docId);
+    const approved = draft
+      ? await validateDemoSkill(draft, scanned ? samples : [])
+      : data.skill.active;
+    if (!approved && !["skill_draft", "probe"].includes(request.action))
+      failure("skill_required", "Approve a writing skill before using AI.");
+    if (
+      request.action === "autocomplete" &&
+      (!request.docId || !request.blockId || request.offset == null)
+    )
+      failure(
+        "completion",
+        "Completion requires an open document, block ID and caret offset",
+      );
+    const job = begin(
+      request.requestId,
+      `${request.docId ?? "setup"}:${request.action === "autocomplete" ? "completion" : "proposal"}`,
+    );
+    try {
+      await wait();
+      if (
+        job.cancelled ||
+        (data.skill.active?.skillHash !== approved?.skillHash &&
+          request.action !== "scratch")
+      )
+        failure(
+          "cancelled",
+          "Request generation changed; late response discarded",
+        );
+      const evidence =
+        scanned && !["autocomplete", "probe"].includes(request.action)
+          ? sources
+          : [];
+      let output: unknown;
+      if (request.action === "skill_draft") {
+        const prefs = request.context as Record<string, string>;
+        output = {
+          v: 1,
+          kind: "skill-draft",
+          content: starterSkill(
+            prefs.language,
+            prefs.audience,
+            prefs.tone,
+            prefs.documentTypes,
+          ),
+        };
+      } else if (request.action === "autocomplete")
+        output = {
+          v: 1,
+          snapshot: request.snapshot,
+          suffix: " Continue carefully.",
+        };
+      else if (["edit", "formatting"].includes(request.action)) {
+        const targets = request.context.targets as {
+          handle: string;
+          text: string;
+          allowed: string[];
+        }[];
+        const target = targets
+          ?.filter((t) => t.allowed.includes("replaceText"))
+          .at(-1);
+        if (!target)
+          failure(
+            "targets",
+            "There is no ordinary paragraph available for AI editing.",
+          );
+        const selected = /all ordinary/i.test(request.intent)
+          ? targets.filter((t) => t.allowed.includes("replaceText"))
+          : [target!];
+        const proposal: EditProposal = {
+          v: 1,
+          snapshot: request.snapshot,
+          sources: evidence.map((s) => s.id),
+          ops: selected.map((t) => ({
+            op: "replaceText",
+            target: t.handle,
+            text: "Review the released value",
+          })),
+        };
+        if (request.action === "formatting")
+          proposal.ops = [
+            {
+              op: "setParagraphStyle",
+              target: target!.handle,
+              style: (request.context.styles as string[]).includes("Heading1")
+                ? "Heading1"
+                : "Normal",
+            },
+          ];
+        if (
+          /bullet list/i.test(request.intent) &&
+          target!.allowed.includes("setList")
+        )
+          proposal.ops = [
+            { op: "setList", target: target!.handle, kind: "bullet" },
+          ];
+        if (
+          /simple table/i.test(request.intent) &&
+          target!.allowed.includes("replaceWithTable")
+        )
+          proposal.ops = [
+            {
+              op: "replaceWithTable",
+              target: target!.handle,
+              rows: [
+                ["Step", "Owner"],
+                ["Review", "Quality lead"],
+              ],
+            },
+          ];
+        output = proposal;
+      } else
+        output = {
+          v: 1,
+          snapshot: request.snapshot,
+          text:
+            request.action === "scratch"
+              ? "Review the result before release."
+              : request.action === "probe"
+                ? "DOCPILOT_READY"
+                : "Release approval requires the quality lead. Urgent safety corrections require two independent reviewers.",
+          sources: evidence.map((s) => s.id),
+        };
+      validate(
+        request.action === "skill_draft"
+          ? "skill-draft"
+          : request.action === "autocomplete"
+            ? "completion"
+            : ["edit", "formatting"].includes(request.action)
+              ? "edit-proposal"
+              : "answer",
+        output,
+      );
+      return {
+        requestId: request.requestId,
+        generation: job.generation,
+        docId: request.docId ?? null,
+        snapshot: request.snapshot,
+        skillHash: approved?.skillHash ?? null,
+        output,
+        sources: evidence,
+        warnings: [],
+      };
+    } finally {
+      jobs.delete(request.requestId);
+    }
+  }
+  const handlers: {
+    [K in keyof Commands]: (
+      args: Commands[K][0],
+    ) => Commands[K][1] | Promise<Commands[K][1]>;
+  } = {
+    inspect_providers: () => structuredClone(data.providers),
+    get_install_plan: ({ provider, route }) => demoInstallPlan(provider, route),
+    probe_provider: async ({ provider, requestId }) => {
+      const job = begin(requestId, `probe:${provider}`);
+      try {
+        await wait();
+        if (job.cancelled) failure("cancelled", "Connection test cancelled");
+        Object.assign(status(provider), {
+          authState: "signed_in",
+          healthState: "ready",
+          lastChecked: Math.floor(Date.now() / 1000),
+          detail:
+            "Demo connection ready. Real CLI qualification is required in the desktop app.",
+        });
+        persist();
+        return structuredClone(status(provider));
+      } finally {
+        jobs.delete(requestId);
+      }
+    },
+    open_auth_terminal: () => undefined,
+    select_reference_root: () => {
+      invalidate();
+      rootSelected = true;
+      scanned = false;
+      return "Demo reference folder";
+    },
+    scan_references: () => {
+      if (!rootSelected) failure("references", "Choose a reference root first");
+      invalidate();
+      scanned = true;
+      return {
+        revision: "demo-reference-root",
+        indexedFiles: 3,
+        indexedPaths: ["A.md", "B.txt", "C.md"],
+        chunks: 3,
+        skipped: [
+          { file: "scanned.pdf", reason: "unextractable_pdf" },
+          { file: "linked-folder", reason: "symlink_or_reparse_point" },
+          { file: "~$draft.docx", reason: "lock_file" },
+        ],
+        truncated: false,
+        notice: null,
+      };
+    },
+    get_skill_state: () => structuredClone(data.skill),
+    generate_skill_draft: ({ request }) =>
+      ai({ ...request, action: "skill_draft", docId: null }),
+    validate_skill_draft: ({ content }) =>
+      validateDemoSkill(content, scanned ? samples : []),
+    save_and_activate_skill: async ({ content, approved }) => {
+      if (!approved)
+        failure(
+          "approval",
+          "Human approval is required before activating a writing skill",
+        );
+      const next = await validateDemoSkill(content, scanned ? samples : []);
+      if (next.skillHash !== data.skill.active?.skillHash) {
+        data.previous = data.skill.active;
+        data.skill = { active: next, canRollback: !!data.previous };
+        invalidate();
+        persist();
+      }
+      return next;
+    },
+    rollback_skill: () => {
+      const previous =
+        data.previous ?? failure("io", "No previous approved skill exists");
+      data.previous = data.skill.active;
+      data.skill = { active: previous, canRollback: !!data.previous };
+      invalidate();
+      persist();
+      return structuredClone(previous);
+    },
+    test_skill_scratch: ({ content, request }) =>
+      ai({ ...request, action: "scratch", docId: null }, content),
+    open_document: async () => {
+      const fixture =
+        typeof location !== "undefined" &&
+        new URLSearchParams(location.search).get("fixture") === "memo"
+          ? "memo"
+          : "human-review";
+      const bytes = await loadFixture(fixture);
+      const hash = await sha256(new Uint8Array(bytes));
+      const id = crypto.randomUUID();
+      const session: Session = {
+        id,
+        originalPath: `/demo/${fixture}.docx`,
+        workingCopyPath: `/demo/sessions/${id}/working.docx`,
+        originalHash: hash,
+        checkpointHash: hash,
+        manifest: {
+          protected_parts: {},
+          revisions: [],
+          comments: [],
+          comment_anchors: {},
+          headers_footers: {},
+          relationships: [],
+          numbering_definitions: [],
+          section_count: 1,
+        },
+        publishState: { state: "draft" },
+        recoveryState: { state: "ready" },
+      };
+      const opened = { session, bytes };
+      data.documents.push(opened);
+      persist();
+      return structuredClone(opened);
+    },
+    resume_document: ({ sessionId }) => structuredClone(document(sessionId)),
+    save_working_copy_bytes: async ({ sessionId, bytes }) => {
+      const d = document(sessionId);
+      d.bytes = bytes;
+      d.session.checkpointHash = await sha256(new Uint8Array(bytes));
+      d.session.publishState = { state: "draft" };
+      d.session.recoveryState = { state: "ready" };
+      persist();
+      return structuredClone(d.session);
+    },
+    publish_reviewed_copy: async ({ sessionId, bytes }) => {
+      const d = document(sessionId);
+      const destination = "/demo/reviewed-copy.docx";
+      if (data.published.includes(destination))
+        failure(
+          "collision",
+          "A file already exists at this destination. Choose a new name.",
+        );
+      d.session.publishState = {
+        state: "published",
+        destination,
+        hash: await sha256(new Uint8Array(bytes)),
+      };
+      data.published.push(destination);
+      persist();
+      if (typeof window !== "undefined") {
+        const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+        const link = window.document.createElement("a");
+        link.href = url;
+        link.download = "reviewed-copy.docx";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      return structuredClone(d.session);
+    },
+    list_sessions: () => structuredClone(data.documents.map((d) => d.session)),
+    request_completion: ({ request }) =>
+      ai({ ...request, action: "autocomplete" }),
+    request_proposal: ({ request }) => {
+      if (!["edit", "formatting", "research", "chat"].includes(request.action))
+        failure("action", "Use the dedicated command for this action");
+      return ai(request);
+    },
+    cancel_request: ({ requestId }) => {
+      const job = jobs.get(requestId);
+      if (job) job.cancelled = true;
+    },
+    get_diagnostics: () => ({
+      version: "0.1.0",
+      os: "browser-demo",
+      sessionCount: data.documents.length,
+      providers: data.providers,
+      hasApprovedSkill: !!data.skill.active,
+      referenceRoot: rootSelected ? "Demo reference folder" : null,
+      pdfExtraction: "unavailable",
+      windowsQualification: "not executed on Linux",
+    }),
+  };
+  return {
+    demo: true,
+    call: async (command, ...args) => {
+      // The map is exhaustive; indexing a correlated generic loses its argument relationship in TS.
+      const handler = handlers[command] as (
+        arg: (typeof args)[0],
+      ) => Promise<Commands[typeof command][1]>;
+      return handler(args[0]);
+    },
+    install: async (provider, route, requestId, approvedDigest, progress) => {
+      const plan = demoInstallPlan(provider, route);
+      const job = begin(requestId, `install:${provider}`);
+      try {
+        progress({
+          stage: "preparing",
+          detail: "Preparing the demo installer",
+          digest: null,
+        });
+        await wait(1000);
+        if (job.cancelled) failure("cancelled", "Installation cancelled");
+        if (plan.requiresDigestApproval && approvedDigest !== "a".repeat(64)) {
+          progress({
+            stage: "integrity",
+            detail: "Demo digest only; no script executed",
+            digest: "a".repeat(64),
+          });
+          failure(
+            "installer_integrity",
+            "No matching IT-approved digest; no script was executed",
+          );
+        }
+        progress({
+          stage: "complete",
+          detail: "Demo installation complete. No CLI was installed.",
+          digest: null,
+        });
+        return structuredClone(status(provider));
+      } finally {
+        jobs.delete(requestId);
+      }
+    },
+  };
+}
