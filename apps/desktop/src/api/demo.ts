@@ -331,6 +331,11 @@ export function createDemoBridge(
       scanned = false;
       return "Demo reference folder";
     },
+    clear_reference_root: () => {
+      invalidate();
+      rootSelected = false;
+      scanned = false;
+    },
     scan_references: () => {
       if (!rootSelected) failure("references", "Choose a reference root first");
       invalidate();

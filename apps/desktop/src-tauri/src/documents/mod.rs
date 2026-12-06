@@ -17,9 +17,19 @@ use uuid::Uuid;
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PublishState {
     Draft,
-    Pending { destination: PathBuf, hash: String },
-    Published { destination: PathBuf, hash: String },
-    Conflict { destination: PathBuf },
+    Pending {
+        destination: PathBuf,
+        hash: String,
+    },
+    Published {
+        destination: PathBuf,
+        hash: String,
+    },
+    Conflict {
+        destination: PathBuf,
+        #[serde(default)]
+        reason: Option<String>,
+    },
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -68,9 +78,11 @@ impl Documents {
             // Older journals omitted review structure and resolved relationship consumers.
             // Rebuild only from bytes proven to be the original, never from edited drafts.
             if session.manifest.needs_semantic_upgrade() {
-                let original = read_bounded(&session.original_path)
-                    .or_else(|_| read_bounded(&session.working_copy_path));
-                if let Ok(bytes) = original
+                let original = [&session.original_path, &session.working_copy_path]
+                    .into_iter()
+                    .filter_map(|path| read_bounded(path).ok())
+                    .find(|bytes| hash(bytes) == session.original_hash);
+                if let Some(bytes) = original
                     && hash(&bytes) == session.original_hash
                     && let Ok(package) = validate_docx_package(&bytes, None)
                 {
@@ -86,8 +98,11 @@ impl Documents {
                 hash: digest,
             } = &session.publish_state
             {
-                session.publish_state = if destination.exists() {
-                    if hash(&read_bounded(destination)?) == *digest {
+                let observed = read_bounded(destination);
+                session.publish_state = if destination.try_exists().unwrap_or(true)
+                    || observed.is_ok()
+                {
+                    if observed.as_ref().is_ok_and(|bytes| hash(bytes) == *digest) {
                         PublishState::Published {
                             destination: destination.clone(),
                             hash: digest.clone(),
@@ -95,6 +110,16 @@ impl Documents {
                     } else {
                         PublishState::Conflict {
                             destination: destination.clone(),
+                            reason: Some(match observed {
+                                Ok(_) => {
+                                    "Destination contains different bytes; choose a new filename"
+                                        .into()
+                                }
+                                Err(error) => format!(
+                                    "Cannot verify pending destination: {}. Working checkpoint retained; choose a new filename",
+                                    error.message
+                                ),
+                            }),
                         }
                     }
                 } else {

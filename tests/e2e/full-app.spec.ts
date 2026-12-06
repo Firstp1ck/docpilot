@@ -688,3 +688,65 @@ test("native serialized ready checkpoint is visibly resumable after process rest
   await saved.getByRole("button", {name: "Resume Draft"}).click();
   await expect(page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true})).toBeVisible();
 });
+
+
+test("reference consent CTA reveals sharing and Clear folder releases the provider gate", async ({page}) => {
+  await activate(page, true);
+  await page.getByRole("link", {name:"Writing skill", exact:true}).click();
+  await page.getByText("Reference folder & sharing", {exact:true}).click();
+  await page.getByRole("button", {name:"Select Reference Directory"}).click();
+  await expect(page.getByRole("checkbox", {name:/I allow Claude Code/})).toBeVisible();
+  await page.getByRole("checkbox", {name:/I allow Claude Code/}).check();
+  await page.getByRole("link", {name:"Documents", exact:true}).click();
+  await open(page);
+  await page.getByRole("combobox", {name:"Active AI provider"}).selectOption("codex");
+  const run = page.getByRole("button", {name:"Run", exact:true});
+  await expect(run).toBeDisabled();
+  await page.getByRole("button", {name:"Review sharing in Writing skill"}).click();
+  await expect(page.locator("details.reference-settings")).toHaveAttribute("open", "");
+  await expect(page.getByRole("checkbox", {name:/I allow OpenAI Codex/})).toBeVisible();
+  await shot(page, "reference-sharing-auto-open");
+  await page.getByRole("button", {name:"Clear folder", exact:true}).click();
+  await expect(page.getByRole("checkbox", {name:/I allow/})).toHaveCount(0);
+  await page.getByRole("link", {name:"Documents", exact:true}).click();
+  await expect(page.getByText("Reference sharing is not approved for this provider.")).toHaveCount(0);
+});
+
+test("switching resumed drafts retains prior sessions and damaged drafts direct users to Open .docx", async ({page}) => {
+  const opened = JSON.parse(await readFile(`${appEvidence}/native-ready-checkpoint.json`, "utf8"));
+  await page.addInitScript((nativeDocument) => {
+    const sessions = [
+      {...nativeDocument.session, id:"draft-a", originalPath:"/original/A.docx"},
+      {...nativeDocument.session, id:"draft-b", originalPath:"/original/B.docx"},
+      {...nativeDocument.session, id:"damaged", originalPath:"/original/Damaged.docx", recoveryState:{state:"needs_recovery", reason:"Working copy is missing"}},
+      {...nativeDocument.session, id:"conflict", originalPath:"/original/Conflict.docx", publishState:{state:"conflict", destination:"/existing.docx"}},
+      {...nativeDocument.session, id:"pending", originalPath:"/original/Pending.docx", publishState:{state:"pending", destination:"/pending.docx", hash:"hash"}},
+    ];
+    Object.assign(window, {isTauri:true, __TAURI_INTERNALS__:{invoke:async (command:string, args?:{sessionId:string}) => {
+      switch(command) {
+        case "get_skill_state": return {active:null, canRollback:false};
+        case "inspect_providers": return [];
+        case "get_diagnostics": return {referenceRoot:null};
+        case "list_sessions": return sessions;
+        case "resume_document": return {...nativeDocument, session:sessions.find(s => s.id === args?.sessionId)};
+        default: throw new Error(`Unexpected native test command ${command}`);
+      }
+    }}});
+  }, opened);
+  await page.goto("/");
+  await page.getByRole("button", {name:"Open a document without AI"}).click();
+  const saved = page.getByRole("region", {name:"Saved drafts"});
+  const warnings = page.getByRole("region", {name:"Draft recovery"});
+  const damaged = warnings.locator(".recovery-row").filter({hasText:"Damaged.docx"});
+  await expect(damaged.getByRole("button", {name:"Resume Draft"})).toHaveCount(0);
+  await expect(damaged).toContainText("Use Open .docx to reopen the untouched original.");
+  for (const name of ["Conflict.docx", "Pending.docx"]) {
+    await expect(warnings.locator(".recovery-row").filter({hasText:name}).getByRole("button", {name:"Resume Draft"})).toBeEnabled();
+  }
+  await shot(page, "draft-recovery-guidance");
+  await saved.locator(".recovery-row").filter({hasText:"A.docx"}).getByRole("button", {name:"Resume Draft"}).click();
+  await expect(page.getByRole("textbox", {name:"SuperDoc body (v2)", exact:true})).toBeVisible();
+  await saved.locator(".recovery-row").filter({hasText:"B.docx"}).getByRole("button", {name:"Resume Draft"}).click();
+  await expect(saved.locator(".recovery-row").filter({hasText:"A.docx"}).getByRole("button", {name:"Resume Draft"})).toBeVisible();
+  await shot(page, "resumed-drafts-retained");
+});

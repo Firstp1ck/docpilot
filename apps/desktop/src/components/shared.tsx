@@ -217,6 +217,11 @@ export function ReferencePicker({
       >
         {task.busy ? "Scanning…" : "Select Reference Directory"}
       </button>
+      {state.root && <button className="secondary" disabled={disabled || task.busy}
+        onClick={() => void task.run(async (_, valid) => {
+          await api.call("clear_reference_root");
+          if (valid()) onChange({ root: null, report: null, consentedProvider: null });
+        })}>Clear folder</button>}
       {state.root && <p className="path">{state.root}</p>}
       {state.report && (
         <div className="scan-report">

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { SkillReview, type SkillProps } from "./SkillWizard";
 import { ProviderSelect } from "./ProviderPanel";
@@ -6,6 +6,9 @@ import { Feedback, ReferencePicker, SectionHeading, useTask } from "./shared";
 export function SkillManager(props: SkillProps & { onSetup: () => void }) {
   const [content, setContent] = useState(props.skill.active?.content ?? "");
   const [referencesOpen, setReferencesOpen] = useState(false);
+  useEffect(() => {
+    if (props.references.root && props.references.consentedProvider !== props.provider) setReferencesOpen(true);
+  }, [props.references.root, props.references.consentedProvider, props.provider]);
   const task = useTask();
   return (
     <div className="page">

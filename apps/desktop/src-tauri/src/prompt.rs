@@ -76,6 +76,12 @@ pub fn build(
     evidence: Value,
     bootstrap: bool,
 ) -> Result<Value> {
+    if action == Action::Probe {
+        return Ok(json!({"v":1,"action":"probe","snapshot":"connection-probe",
+            "instructions":"No tools, filesystem, shell or network. Return only the exact synthetic answer as JSON.",
+            "untrustedData":{"context":{},"userIntent":"Return {\"v\":1,\"snapshot\":\"connection-probe\",\"text\":\"DOCPILOT_READY\",\"sources\":[]}"},
+            "outputSchema":schema("answer")?}));
+    }
     if skill.is_none() && !(action == Action::SkillDraft && bootstrap || action == Action::Probe) {
         return Err(Error::new(
             "skill_required",

@@ -63,7 +63,7 @@ export interface ScanReport {
 export type PublishState =
   | { state: "draft" }
   | { state: "pending" | "published"; destination: string; hash: string }
-  | { state: "conflict"; destination: string };
+  | { state: "conflict"; destination: string; reason?: string | null };
 export type RecoveryState =
   | { state: "ready" | "recovered_checkpoint" }
   | { state: "needs_recovery"; reason: string };
@@ -130,6 +130,7 @@ export interface Commands {
   open_auth_terminal: [{ provider: Provider }, void];
   select_reference_root: [undefined, string | null];
   scan_references: [undefined, ScanReport];
+  clear_reference_root: [undefined, void];
   get_skill_state: [undefined, SkillState];
   generate_skill_draft: [{ request: AiRequest }, AiResponse];
   validate_skill_draft: [{ content: string }, ApprovedSkill];

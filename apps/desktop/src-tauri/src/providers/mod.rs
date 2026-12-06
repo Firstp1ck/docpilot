@@ -292,6 +292,23 @@ pub struct Adapter {
     controls: tempfile::TempDir,
 }
 impl Adapter {
+    pub fn policy_fingerprint(&self) -> Result<String> {
+        let root = self
+            .controls
+            .path()
+            .to_str()
+            .ok_or_else(|| Error::new("path", "Non-UTF-8 controls path"))?;
+        let args: Vec<_> = self
+            .args
+            .iter()
+            .map(|arg| arg.replace(root, "<controls>"))
+            .collect();
+        Ok(crate::storage::hash(&serde_json::to_vec(&(
+            args,
+            std::fs::read(self.controls.path().join("deny-policy.json"))?,
+        ))?))
+    }
+
     pub async fn qualify(
         provider: Provider,
         executable: PathBuf,

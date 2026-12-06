@@ -38,6 +38,8 @@ it("passes exact native command names, camelCase fields and a Channel for instal
   expect(invoke).toHaveBeenLastCalledWith("validate_skill_draft", {
     content: "draft",
   });
+  await nativeBridge.call("clear_reference_root");
+  expect(invoke).toHaveBeenLastCalledWith("clear_reference_root", undefined);
   await nativeBridge.call("get_skill_state");
   expect(invoke).toHaveBeenLastCalledWith("get_skill_state", undefined);
   await nativeBridge.call("save_and_activate_skill", {

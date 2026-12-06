@@ -232,3 +232,13 @@ describe("browser demo contracts, separately backed by the native backend suite"
     ).rejects.toMatchObject({ code: "collision" });
   });
 });
+
+it("clearing the reference root removes diagnostics and blocks further scans", async () => {
+  const { bridge } = setup();
+  await bridge.call("select_reference_root");
+  await bridge.call("scan_references");
+  expect(await bridge.call("get_diagnostics")).toMatchObject({ referenceRoot: "Demo reference folder" });
+  await bridge.call("clear_reference_root");
+  expect(await bridge.call("get_diagnostics")).toMatchObject({ referenceRoot: null });
+  await expect(bridge.call("scan_references")).rejects.toMatchObject({ code: "references" });
+});

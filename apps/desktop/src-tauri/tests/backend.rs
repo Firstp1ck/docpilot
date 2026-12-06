@@ -1014,3 +1014,453 @@ fn semantic_signatures_grow_with_xml_size_instead_of_reescaping_nested_strings()
     );
     assert!(validate_docx_package(&candidate, Some(&package.manifest)).is_ok());
 }
+
+fn repackage(parts: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    zip(&parts
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect::<Vec<_>>())
+}
+fn body_fixture(base: &str, body: &str) -> Vec<u8> {
+    let mut parts = validate_docx_package(&fixture(base), None).unwrap().parts;
+    let document = String::from_utf8(parts["word/document.xml"].clone()).unwrap();
+    let start = document.find("<w:body>").unwrap() + "<w:body>".len();
+    let end = document.find("</w:body>").unwrap();
+    parts.insert(
+        "word/document.xml".into(),
+        format!("{}{body}{}", &document[..start], &document[end..]).into_bytes(),
+    );
+    repackage(&parts)
+}
+#[test]
+fn comment_duplicate_occurrence_and_exact_span_are_preserved_but_post_range_edits_pass() {
+    let plain = "<w:p><w:r><w:t>Same paragraph</w:t></w:r></w:p>";
+    let marked = "<w:p><w:commentRangeStart w:id=\"0\"/><w:r><w:t>Same paragraph</w:t></w:r><w:commentRangeEnd w:id=\"0\"/><w:r><w:commentReference w:id=\"0\"/></w:r></w:p>";
+    let source = validate_docx_package(
+        &body_fixture("human-review", &format!("{marked}{plain}<w:sectPr/>")),
+        None,
+    )
+    .unwrap();
+    let moved = body_fixture("human-review", &format!("{plain}{marked}<w:sectPr/>"));
+    assert_eq!(
+        validate_docx_package(&moved, Some(&source.manifest))
+            .err()
+            .unwrap()
+            .code,
+        "fidelity"
+    );
+    let appended = marked.replace(
+        "</w:p>",
+        "<w:r><w:t> Appended after reference.</w:t></w:r></w:p>",
+    );
+    assert!(
+        validate_docx_package(
+            &body_fixture("human-review", &format!("{appended}{plain}<w:sectPr/>")),
+            Some(&source.manifest)
+        )
+        .is_ok()
+    );
+    let changed_span = marked.replace("Same paragraph", "Changed paragraph");
+    assert!(
+        validate_docx_package(
+            &body_fixture("human-review", &format!("{changed_span}{plain}<w:sectPr/>")),
+            Some(&source.manifest)
+        )
+        .is_err()
+    );
+}
+#[test]
+fn deletion_cannot_move_from_before_to_after_title_but_ids_and_unrelated_text_can_change() {
+    let deletion =
+        "<w:del w:id=\"1\" w:author=\"Reviewer\"><w:r><w:delText>draft </w:delText></w:r></w:del>";
+    let title = "<w:r><w:t>DocPilot qualification memo</w:t></w:r>";
+    let body = format!(
+        "<w:p>{deletion}{title}</w:p><w:p><w:r><w:t>Unrelated</w:t></w:r></w:p><w:sectPr/>"
+    );
+    let source = validate_docx_package(&body_fixture("memo", &body), None).unwrap();
+    let moved = body.replace(&format!("{deletion}{title}"), &format!("{title}{deletion}"));
+    assert!(validate_docx_package(&body_fixture("memo", &moved), Some(&source.manifest)).is_err());
+    for control in [
+        body.replace("w:id=\"1\"", "w:id=\"99\""),
+        body.replace("Unrelated", "Edited unrelated paragraph"),
+    ] {
+        assert!(
+            validate_docx_package(&body_fixture("memo", &control), Some(&source.manifest)).is_ok()
+        );
+    }
+}
+#[test]
+fn revision_bookmark_pairs_are_not_erased_by_revision_id_normalization() {
+    let body = "<w:p><w:ins w:id=\"2\" w:author=\"Reviewer\"><w:bookmarkStart w:id=\"41\" w:name=\"paired\"/><w:r><w:t>Inserted</w:t></w:r><w:bookmarkEnd w:id=\"41\"/></w:ins></w:p><w:sectPr/>";
+    let bytes = body_fixture("memo", body);
+    let source = validate_docx_package(&bytes, None).unwrap();
+    assert!(validate_docx_package(&bytes, Some(&source.manifest)).is_ok());
+    let bad = body_fixture(
+        "memo",
+        &body.replace("bookmarkEnd w:id=\"41\"", "bookmarkEnd w:id=\"42\""),
+    );
+    assert!(validate_docx_package(&bad, None).is_err());
+    assert!(validate_docx_package(&bad, Some(&source.manifest)).is_err());
+    let renumbered = body_fixture("memo", &body.replace("ins w:id=\"2\"", "ins w:id=\"99\""));
+    assert!(validate_docx_package(&renumbered, Some(&source.manifest)).is_ok());
+}
+#[test]
+fn section_header_owners_and_relationship_target_roles_are_checked() {
+    let mut parts = validate_docx_package(&fixture("header-footer"), None)
+        .unwrap()
+        .parts;
+    let doc = String::from_utf8(parts["word/document.xml"].clone()).unwrap().replace("<w:type w:val=\"nextPage\"/>", "<w:headerReference w:type=\"default\" r:id=\"secondHeader\"/><w:type w:val=\"nextPage\"/>");
+    parts.insert("word/document.xml".into(), doc.as_bytes().to_vec());
+    parts.insert(
+        "word/header2.xml".into(),
+        String::from_utf8(parts["word/header1.xml"].clone())
+            .unwrap()
+            .replace("Protected header", "Distinct second header")
+            .into_bytes(),
+    );
+    let types = String::from_utf8(parts["[Content_Types].xml"].clone()).unwrap().replace("</Types>", "<Override PartName=\"/word/header2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/></Types>");
+    parts.insert("[Content_Types].xml".into(), types.into_bytes());
+    let rels = String::from_utf8(parts["word/_rels/document.xml.rels"].clone()).unwrap().replace("</Relationships>", "<Relationship Id=\"secondHeader\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header2.xml\"/></Relationships>");
+    parts.insert(
+        "word/_rels/document.xml.rels".into(),
+        rels.as_bytes().to_vec(),
+    );
+    let source = validate_docx_package(&repackage(&parts), None).unwrap();
+    let mut swapped = parts.clone();
+    swapped.insert(
+        "word/document.xml".into(),
+        doc.replace("secondHeader", "temporary")
+            .replace("rheader", "secondHeader")
+            .replace("temporary", "rheader")
+            .into_bytes(),
+    );
+    assert!(validate_docx_package(&repackage(&swapped), Some(&source.manifest)).is_err());
+    let mut renumbered = parts.clone();
+    for part in ["word/document.xml", "word/_rels/document.xml.rels"] {
+        renumbered.insert(
+            part.into(),
+            String::from_utf8(parts[part].clone())
+                .unwrap()
+                .replace("rheader", "renumbered")
+                .into_bytes(),
+        );
+    }
+    assert!(validate_docx_package(&repackage(&renumbered), Some(&source.manifest)).is_ok());
+    let mut wrong_role = parts.clone();
+    wrong_role.insert(
+        "word/_rels/document.xml.rels".into(),
+        rels.replace("Target=\"header1.xml\"", "Target=\"footer1.xml\"")
+            .into_bytes(),
+    );
+    assert!(validate_docx_package(&repackage(&wrong_role), None).is_err());
+    assert!(
+        std::process::Command::new("python3")
+            .arg(root().join("tests/e2e/test_docx_oracle.py"))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+#[test]
+fn first_comment_requires_connected_document_comments_relationship() {
+    let source = validate_docx_package(&fixture("memo"), None).unwrap();
+    let mut parts = source.parts.clone();
+    let review = validate_docx_package(&fixture("human-review"), None).unwrap();
+    parts.insert(
+        "word/comments.xml".into(),
+        review.parts["word/comments.xml"].clone(),
+    );
+    let doc = String::from_utf8(parts["word/document.xml"].clone()).unwrap().replace("<w:body>", "<w:body><w:p><w:commentRangeStart w:id=\"0\"/><w:r><w:t>New comment</w:t></w:r><w:commentRangeEnd w:id=\"0\"/><w:r><w:commentReference w:id=\"0\"/></w:r></w:p>");
+    parts.insert("word/document.xml".into(), doc.into_bytes());
+    let types = String::from_utf8(parts["[Content_Types].xml"].clone()).unwrap().replace("</Types>", "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/></Types>");
+    parts.insert("[Content_Types].xml".into(), types.into_bytes());
+    assert!(validate_docx_package(&repackage(&parts), Some(&source.manifest)).is_err());
+    parts.insert(
+        "word/_rels/document.xml.rels".into(),
+        review.parts["word/_rels/document.xml.rels"].clone(),
+    );
+    assert!(validate_docx_package(&repackage(&parts), Some(&source.manifest)).is_ok());
+}
+#[test]
+fn known_editable_word_parts_require_their_exact_root_on_open_and_comparison() {
+    let source = validate_docx_package(&fixture("memo"), None).unwrap();
+    for (part, root_name) in [
+        ("word/styles.xml", "styles"),
+        ("word/settings.xml", "settings"),
+        ("word/fontTable.xml", "fonts"),
+        ("word/footnotes.xml", "footnotes"),
+        ("word/endnotes.xml", "endnotes"),
+    ] {
+        let mut parts = source.parts.clone();
+        parts.insert(
+            part.into(),
+            format!(
+                "<w:{root_name} xmlns:w=\"{}\"/>",
+                docpilot_lib::documents::package::W_NS
+            )
+            .into_bytes(),
+        );
+        assert!(validate_docx_package(&repackage(&parts), None).is_ok());
+        let wrong = if root_name == "settings" {
+            "styles"
+        } else {
+            "settings"
+        };
+        parts.insert(
+            part.into(),
+            format!(
+                "<w:{wrong} xmlns:w=\"{}\"/>",
+                docpilot_lib::documents::package::W_NS
+            )
+            .into_bytes(),
+        );
+        let candidate = repackage(&parts);
+        assert!(validate_docx_package(&candidate, None).is_err(), "{part}");
+        assert!(
+            validate_docx_package(&candidate, Some(&source.manifest)).is_err(),
+            "{part}"
+        );
+    }
+}
+#[test]
+fn legacy_manifest_uses_matching_working_copy_when_external_original_was_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.docx");
+    fs::write(&source, fixture("human-review")).unwrap();
+    let dir = temp.path().join("sessions");
+    let mut docs = Documents::load(dir.clone()).unwrap();
+    let opened = docs.open(&source).unwrap();
+    let journal = dir.join("sessions.json");
+    let mut sessions: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    sessions[&opened.session.id]["manifest"]["revisions"] = json!(["legacy signature"]);
+    sessions[&opened.session.id]["manifest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("semantic_version");
+    fs::write(&journal, serde_json::to_vec(&sessions).unwrap()).unwrap();
+    fs::write(&source, fixture("memo")).unwrap();
+    drop(docs);
+    let restarted = Documents::load(dir).unwrap();
+    assert_eq!(
+        restarted.get(&opened.session.id).unwrap().manifest,
+        opened.session.manifest
+    );
+    assert_eq!(
+        restarted.resume(&opened.session.id).unwrap().bytes,
+        opened.bytes
+    );
+}
+#[test]
+fn oversized_pending_destination_does_not_block_other_sessions_on_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.docx");
+    fs::write(&source, fixture("memo")).unwrap();
+    let dir = temp.path().join("sessions");
+    let mut docs = Documents::load(dir.clone()).unwrap();
+    let first = docs.open(&source).unwrap();
+    let second = docs.open(&source).unwrap();
+    let destination = temp.path().join("pending.docx");
+    fs::File::create(&destination)
+        .unwrap()
+        .set_len(26 * 1024 * 1024)
+        .unwrap();
+    let journal = dir.join("sessions.json");
+    let mut sessions: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    sessions[&first.session.id]["publishState"] =
+        json!({"state":"pending", "destination":destination, "hash":first.session.checkpoint_hash});
+    fs::write(&journal, serde_json::to_vec(&sessions).unwrap()).unwrap();
+    drop(docs);
+    let restarted = Documents::load(dir).unwrap();
+    assert_eq!(restarted.list().len(), 2);
+    let failed = serde_json::to_value(restarted.get(&first.session.id).unwrap()).unwrap();
+    assert_eq!(failed["publishState"]["state"], "conflict");
+    assert!(
+        failed["publishState"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("25 MiB")
+    );
+    assert_eq!(
+        restarted.resume(&first.session.id).unwrap().bytes,
+        first.bytes
+    );
+    assert_eq!(
+        restarted.resume(&second.session.id).unwrap().bytes,
+        second.bytes
+    );
+    assert_eq!(
+        serde_json::to_value(restarted.get(&second.session.id).unwrap()).unwrap()["recoveryState"]
+            ["state"],
+        "ready"
+    );
+}
+
+// Run PATH/HOME changes in a separate process; parallel tests retain their environment.
+#[cfg(unix)]
+#[test]
+fn provider_state_qualification_and_status_scenarios() {
+    use docpilot_lib::{
+        providers::HealthState,
+        state::{AiRequest, AppState, lock},
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let Some(directory) = std::env::var_os("DOCPILOT_PROVIDER_SCENARIO") else {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("bin")).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "provider_state_qualification_and_status_scenarios",
+                "--nocapture",
+            ])
+            .env("DOCPILOT_PROVIDER_SCENARIO", temp.path())
+            .env("HOME", temp.path())
+            .env("PATH", temp.path().join("bin"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+    let directory = PathBuf::from(directory);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let state = AppState::new(directory.join("data")).unwrap();
+        let approved = lock(&state.skills).unwrap().activate(&skill_text("CONFIDENTIAL COMPANY GUIDANCE"), &[]).unwrap();
+        let reference = directory.join("reference");
+        fs::create_dir(&reference).unwrap();
+        fs::write(reference.join("sample.txt"), "CONFIDENTIAL REFERENCE EVIDENCE").unwrap();
+        *lock(&state.references).unwrap() = Some(References::select(&reference).unwrap());
+        let make_request = |provider, action| AiRequest { request_id: uuid::Uuid::new_v4().to_string(), provider, model: None, action, doc_id: None, snapshot: "writing-snapshot".into(), context: json!({"company":"CONFIDENTIAL DOCUMENT"}), intent: "Write company content".into(), manual: true, block_id: None, offset: None };
+        for provider in Provider::ALL {
+            let control = directory.join(format!("{}-control.json", provider.name()));
+            let capture = directory.join(format!("{}-capture.json", provider.name()));
+            let write_mode = |mode: &str, version: &str| fs::write(&control, serde_json::to_vec(&json!({"mode":mode,"version":version})).unwrap()).unwrap();
+            write_mode("ready", "1");
+            let program = directory.join("bin").join(provider.name());
+            let script = format!(r#"#!/usr/bin/python3
+import json, sys, time
+from pathlib import Path
+sys.path.insert(0, {fixture_dir:?})
+from fake_cli import FLAGS, emit
+provider = {provider:?}
+control = json.loads(Path({control:?}).read_text())
+args = sys.argv[1:]
+if '--version' in args:
+    if control['mode'] == 'bad-version': sys.exit(1)
+    print(control['version']); sys.exit()
+if '--help' in args:
+    print(FLAGS if control['mode'] != 'profile' else FLAGS.replace('--restricted', '').replace('--safe-mode', '')); sys.exit()
+if args[:2] in [['auth', 'status'], ['login', 'status']]:
+    print('{{"loggedIn":true}}' if provider == 'claude' else 'Logged in using fixture account'); sys.exit()
+raw = json.loads(sys.stdin.read())
+envelope = json.loads(raw['message']['content']) if provider == 'agy' else raw
+Path({capture:?}).write_text(json.dumps(envelope))
+if provider == 'claude':
+    assert args[args.index('--tools')+1] == ''
+    assert '--strict-mcp-config' in args and '--no-session-persistence' in args
+elif provider == 'codex':
+    assert '--ignore-user-config' in args and '--ignore-rules' in args
+    assert args[args.index('--sandbox')+1] == 'read-only'
+else:
+    policy = json.loads(Path(args[args.index('--settings')+1]).read_text())
+    assert policy['toolPermission'] == 'strict' and len(policy['permissions']['deny']) == 6
+    assert all(flag in args for flag in ['--disable-hooks','--disable-plugins','--disable-mcp'])
+mode = control['mode']
+if mode == 'signed_out': print('authentication required', file=sys.stderr); sys.exit(1)
+if mode == 'malformed': print('{{"type":"result","subtype":"success"}}' if provider == 'claude' else '{{"unexpected":true}}'); sys.exit()
+if mode == 'model-output': emit(provider, {{'v':1}}); sys.exit()
+if mode == 'timeout': time.sleep(60); sys.exit()
+text = 'DOCPILOT_READY' if envelope['action'] == 'probe' else 'Company answer'
+if mode == 'wrong-challenge': text = 'WRONG'
+emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}})
+"#, fixture_dir = root().join("tests/fixtures/fake-clis").to_str().unwrap(), provider = provider.name(), control = control.to_str().unwrap(), capture = capture.to_str().unwrap());
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            state.inspect_providers().await.unwrap();
+            let document = directory.join("company.docx");
+            fs::write(&document, fixture("memo")).unwrap();
+            let session = lock(&state.documents).unwrap().open(&document).unwrap().session;
+            for action in [Action::Chat, Action::Edit, Action::Formatting, Action::Research, Action::Autocomplete, Action::SkillDraft, Action::Scratch] {
+                let mut request = make_request(provider, action);
+                if action == Action::Autocomplete {
+                    request.doc_id = Some(session.id.clone());
+                    request.block_id = Some("block".into());
+                    request.offset = Some(0);
+                    request.context = json!({"preceding":"CONFIDENTIAL DOCUMENT","following":""});
+                }
+                let error = state.request(request, None).await.unwrap_err();
+                assert_eq!(error.code, "incompatible", "Unqualified {action:?}");
+                assert!(error.message.contains("Test connection"));
+                assert!(!capture.exists(), "Unqualified company request reached stdin");
+            }
+            assert_eq!(state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap().health_state, HealthState::Ready);
+            let probe = fs::read_to_string(&capture).unwrap();
+            assert!(!probe.contains("CONFIDENTIAL"));
+            assert!(!probe.contains(&approved.skill_hash));
+            assert!(!probe.contains("approvedSkill") && !probe.contains("skillHash") && !probe.contains("evidence"));
+            assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap().output["text"], "Company answer");
+            let company: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
+            assert_eq!(company["approvedSkill"], approved.content);
+            assert_eq!(company["skillHash"], approved.skill_hash);
+            write_mode("ready", "2");
+            assert_eq!(state.request(make_request(provider, Action::Research), None).await.unwrap_err().code, "incompatible");
+            assert_ne!(state.inspect_providers().await.unwrap().into_iter().find(|s| s.provider == provider).unwrap().health_state, HealthState::Ready);
+            assert_eq!(state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap().health_state, HealthState::Ready);
+            if provider == Provider::Claude {
+                write_mode("profile", "2");
+                assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible");
+                write_mode("ready", "2");
+            }
+            for (mode, expected) in [("signed_out", HealthState::Offline), ("malformed", HealthState::Incompatible), ("model-output", HealthState::Incompatible), ("wrong-challenge", HealthState::Incompatible)] {
+                write_mode(mode, "2");
+                let status = state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+                assert_eq!(status.health_state, expected, "{} {mode}", provider.name());
+                if mode == "signed_out" { assert_eq!(status.auth_state, AuthState::SignedOut); }
+                assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible");
+            }
+            write_mode("ready", "2");
+            state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+            let previous = lock(&state.statuses).unwrap()[&provider].clone();
+            write_mode("timeout", "2");
+            fs::remove_file(&capture).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let probe = state.probe_provider(provider, id.clone());
+            let cancel = async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !capture.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+                }).await.unwrap();
+                state.cancel(&id).unwrap();
+            };
+            let (result, ()) = tokio::join!(probe, cancel);
+            assert_eq!(result.unwrap_err().code, "cancelled");
+            assert_eq!(lock(&state.statuses).unwrap()[&provider].health_state, previous.health_state);
+            write_mode("ready", "2");
+            state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+            let replacement = directory.join(format!("{}-replacement", provider.name()));
+            fs::rename(&program, &replacement).unwrap();
+            std::os::unix::fs::symlink(&replacement, &program).unwrap();
+            state.inspect_providers().await.unwrap();
+            assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible");
+            state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+            write_mode("bad-version", "2");
+            let broken = state.inspect_providers().await.unwrap().into_iter().find(|s| s.provider == provider).unwrap();
+            assert_eq!(broken.health_state, HealthState::Incompatible);
+            write_mode("ready", "2");
+            state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+            fs::remove_file(&program).unwrap();
+            assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible");
+            std::os::unix::fs::symlink(&replacement, &program).unwrap();
+            assert_eq!(state.request(make_request(provider, Action::Chat), None).await.unwrap_err().code, "incompatible", "Restored executable must be qualified again after observed uninstall");
+            state.probe_provider(provider, uuid::Uuid::new_v4().to_string()).await.unwrap();
+            fs::remove_file(&program).unwrap();
+            let missing = state.inspect_providers().await.unwrap().into_iter().find(|s| s.provider == provider).unwrap();
+            assert!(missing.executable.is_none());
+            assert_ne!(missing.health_state, HealthState::Ready);
+            assert!(state.request(make_request(provider, Action::Chat), None).await.is_err());
+        }
+    });
+}

@@ -55,6 +55,12 @@ impl Drop for JobGuard<'_> {
         }
     }
 }
+#[derive(Clone, PartialEq, Eq)]
+struct Qualification {
+    executable: PathBuf,
+    version: String,
+    policy: String,
+}
 pub struct AppState {
     pub root: PathBuf,
     pub documents: Mutex<Documents>,
@@ -62,6 +68,7 @@ pub struct AppState {
     pub skills: Mutex<Skills>,
     pub statuses: Mutex<BTreeMap<Provider, ProviderStatus>>,
     pub cache: Mutex<CompletionCache>,
+    qualifications: Mutex<BTreeMap<Provider, Qualification>>,
     jobs: Mutex<BTreeMap<String, Job>>,
     generation: AtomicU64,
 }
@@ -102,9 +109,98 @@ impl AppState {
             statuses: Mutex::new(BTreeMap::new()),
             root,
             cache: Mutex::new(CompletionCache::default()),
+            qualifications: Mutex::new(BTreeMap::new()),
             jobs: Mutex::new(BTreeMap::new()),
             generation: AtomicU64::new(0),
         })
+    }
+    pub fn reconcile_status(&self, mut status: ProviderStatus) -> Result<ProviderStatus> {
+        use crate::providers::{AuthState, HealthState};
+        let mut statuses = lock(&self.statuses)?;
+        if let Some(previous) = statuses.get(&status.provider)
+            && status.executable.is_some()
+            && status.installed_version.is_some()
+            && status.health_state == HealthState::Untested
+            && status.executable == previous.executable
+            && status.installed_version == previous.installed_version
+            && status.auth_state != AuthState::SignedOut
+        {
+            status.health_state = previous.health_state;
+        }
+        if lock(&self.qualifications)?
+            .get(&status.provider)
+            .is_some_and(|q| {
+                status.executable.as_ref() != Some(&q.executable)
+                    || status.installed_version.as_ref() != Some(&q.version)
+            })
+        {
+            lock(&self.qualifications)?.remove(&status.provider);
+        }
+        statuses.insert(status.provider, status.clone());
+        Ok(status)
+    }
+    pub async fn inspect_providers(&self) -> Result<Vec<ProviderStatus>> {
+        let mut statuses = vec![];
+        for provider in Provider::ALL {
+            let status = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+            statuses.push(self.reconcile_status(status)?);
+        }
+        Ok(statuses)
+    }
+    pub async fn probe_provider(
+        &self,
+        provider: Provider,
+        request_id: String,
+    ) -> Result<ProviderStatus> {
+        use crate::providers::{AuthState, HealthState};
+        let previous = lock(&self.statuses)?.get(&provider).cloned();
+        let request = AiRequest {
+            request_id,
+            provider,
+            model: None,
+            action: Action::Probe,
+            doc_id: None,
+            snapshot: "connection-probe".into(),
+            context: json!({}),
+            intent: "Synthetic connection challenge".into(),
+            manual: true,
+            block_id: None,
+            offset: None,
+        };
+        let result = self.request(request, None).await;
+        if let Err(e) = &result {
+            lock(&self.qualifications)?.remove(&provider);
+            if e.code == "cancelled" {
+                if let Some(status) = previous {
+                    lock(&self.statuses)?.insert(provider, status);
+                }
+                return Err(Error::new(&e.code, e.message.clone()));
+            }
+        }
+        let mut status = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+        match result {
+            Ok(_) => {
+                status.auth_state = AuthState::SignedIn;
+                status.health_state = HealthState::Ready;
+                status.detail = None;
+            }
+            Err(e) => {
+                if e.code == "signed_out" {
+                    status.auth_state = AuthState::SignedOut;
+                }
+                status.health_state = match e.code.as_str() {
+                    "policy_blocked" => HealthState::PolicyBlocked,
+                    "quota" => HealthState::Quota,
+                    "incompatible" | "provider_output" | "model_output" => {
+                        HealthState::Incompatible
+                    }
+                    _ => HealthState::Offline,
+                };
+                status.detail = Some(e.message);
+            }
+        }
+        lock(&self.statuses)?.insert(provider, status.clone());
+        Ok(status)
     }
     pub fn cancel(&self, request_id: &str) -> Result<()> {
         if let Some(job) = lock(&self.jobs)?.remove(request_id) {
@@ -170,9 +266,16 @@ impl AppState {
     }
     pub async fn request(
         &self,
-        request: AiRequest,
+        mut request: AiRequest,
         scratch: Option<ApprovedSkill>,
     ) -> Result<AiResponse> {
+        if request.action == Action::Probe {
+            request.doc_id = None;
+            request.snapshot = "connection-probe".into();
+            request.context = json!({});
+            request.intent = "Synthetic connection challenge".into();
+            request.model = None;
+        }
         if request.action == Action::Autocomplete {
             if request
                 .block_id
@@ -202,9 +305,13 @@ impl AppState {
         {
             return Err(Error::new("model", "Invalid model name"));
         }
-        let approved = match scratch {
-            Some(skill) => Some(skill),
-            None => lock(&self.skills)?.active()?,
+        let approved = if request.action == Action::Probe {
+            None
+        } else {
+            match scratch {
+                Some(skill) => Some(skill),
+                None => lock(&self.skills)?.active()?,
+            }
         };
         let slot = format!(
             "{}:{}",
@@ -324,14 +431,6 @@ impl AppState {
             sources,
             warnings: vec![],
         };
-        if let Some(key) = &cache_key
-            && let Some(suffix) = lock(&self.cache)?.get(key)
-        {
-            return Ok(make_response(
-                json!({"v":1,"snapshot":request.snapshot,"suffix":suffix}),
-                vec![],
-            ));
-        }
         let initial = prompt::build(
             request.action,
             approved,
@@ -341,12 +440,17 @@ impl AppState {
             evidence.clone(),
             request.action == Action::SkillDraft && approved.is_none(),
         )?;
-        let executable = crate::providers::detect(request.provider).ok_or_else(|| {
-            Error::new(
-                "missing_provider",
-                "Install the selected CLI and inspect its status",
-            )
-        })?;
+        let Some(executable) = crate::providers::detect(request.provider) else {
+            lock(&self.qualifications)?.remove(&request.provider);
+            return Err(Error::new(
+                if request.action == Action::Probe {
+                    "missing_provider"
+                } else {
+                    "incompatible"
+                },
+                "Install the selected CLI, then run Test connection before sending company data",
+            ));
+        };
         let mut adapter = Adapter::qualify(
             request.provider,
             executable,
@@ -354,6 +458,40 @@ impl AppState {
             &initial["outputSchema"],
         )
         .await?;
+        let status = crate::providers::inspect(request.provider, &self.root.join("jobs")).await;
+        self.reconcile_status(status.clone())?;
+        let qualification = Qualification {
+            executable: adapter.executable.clone(),
+            version: status.installed_version.clone().ok_or_else(|| {
+                Error::new(
+                    "incompatible",
+                    "Cannot verify CLI version. Run Test connection.",
+                )
+            })?,
+            policy: adapter.policy_fingerprint()?,
+        };
+        if status.executable.as_ref() != Some(&qualification.executable) {
+            return Err(Error::new(
+                "incompatible",
+                "CLI executable changed. Run Test connection.",
+            ));
+        }
+        if request.action == Action::Probe {
+            lock(&self.qualifications)?.remove(&request.provider);
+        } else if lock(&self.qualifications)?.get(&request.provider) != Some(&qualification) {
+            return Err(Error::new(
+                "incompatible",
+                "This CLI version and restriction policy have not been qualified. Run Test connection before sending company data.",
+            ));
+        }
+        if let Some(key) = &cache_key
+            && let Some(suffix) = lock(&self.cache)?.get(key)
+        {
+            return Ok(make_response(
+                json!({"v":1,"snapshot":request.snapshot,"suffix":suffix}),
+                vec![],
+            ));
+        }
         if let Some(model) = &request.model
             && !model.is_empty()
         {
@@ -456,13 +594,24 @@ impl AppState {
                         ));
                     }
                 }
-                if request.action == Action::Probe && output["text"] != "DOCPILOT_READY" {
-                    return Err(Error::new("probe", "Connection challenge failed"));
+                if request.action == Action::Probe
+                    && (output["text"] != "DOCPILOT_READY" || output["sources"] != json!([]))
+                {
+                    return Err(Error::new(
+                        "incompatible",
+                        "Synthetic connection challenge failed; run Test connection with a compatible restricted CLI",
+                    ));
                 }
                 if let Some(key) = &cache_key
                     && !token.is_cancelled()
                 {
                     lock(&self.cache)?.put(key.clone(), output["suffix"].as_str().unwrap().into());
+                }
+                if request.action == Action::Probe {
+                    if token.is_cancelled() {
+                        return Err(Error::new("cancelled", "Connection test cancelled"));
+                    }
+                    lock(&self.qualifications)?.insert(request.provider, qualification.clone());
                 }
                 let mut response = make_response(output, sources);
                 response.warnings = warnings;

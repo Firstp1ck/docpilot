@@ -47,7 +47,7 @@ Selected document text, the full writing skill and your instruction are sent thr
 - **Undo DocPilot edit** is available immediately after an accepted edit. Human edits invalidate that shortcut so it cannot undo someone else's work.
 - **Save Working Checkpoint** stores validated bytes for recovery. **Save Reviewed Copy** asks for a new `.docx` filename. An unchanged document uses its retained bytes; edits trigger a fresh export, including the last keystroke. A successful export alone is never reported as a successful save.
 
-If a destination already exists, choose **Save Reviewed Copy** again and provide another name. DocPilot never overwrites it. A failed save leaves your edits open. A partially applied AI edit that cannot be safely restored blocks saving and offers recovery from the last verified checkpoint. On restart, the recovery banner offers **Resume Draft** for interrupted sessions. Edits after the most recent successful checkpoint are not recoverable from that checkpoint.
+If a destination already exists, choose **Save Reviewed Copy** again and provide another name. DocPilot never overwrites it. A failed save leaves your edits open. A partially applied AI edit that cannot be safely restored blocks saving and offers recovery from the last verified checkpoint. On restart, **Saved drafts** offers **Resume Draft** for verified checkpoints. **Draft recovery** shows drafts that need attention; a damaged working copy directs you to **Open .docx** to reopen the untouched original. Edits after the most recent successful checkpoint are not recoverable from that checkpoint.
 
 The supported DOCX profile is conservative. Macros, encrypted or signed files, corrupt packages and unsupported package changes are rejected. The validator checks original review content, headers/footers, used numbering, sections and opaque package parts. This is not a claim of general compatibility with every Word document or full ECMA-376 XSD validation.
 
@@ -62,14 +62,14 @@ npm run dev:editor
 
 Open the local development URL shown by Vite. Outside Tauri, the app clearly identifies itself as a **browser demo**: synthetic reference files, simulated provider responses and an actual synthetic DOCX in the real SuperDoc editor. Demo state lives in browser local storage. Clear that site's storage to reset first-run setup. Demo publication downloads a file and simulates destination collisions. It does not exercise native pickers, native filesystem security, installation, authentication, process isolation or crash-safe disk publication. The Tauri window always uses the typed native IPC adapter; no URL or demo setting selects an alternative adapter there.
 
-The diagnostic editor harness remains available at `/?mode=qualification`. The default `/` route renders the full app.
+The diagnostic editor harness at `/?mode=qualification` is available only in browser development (`npm run dev:editor`) or browser builds explicitly opted in with `VITE_ENABLE_QUALIFICATION=1`. It is disabled in Tauri and ordinary production builds. The default `/` route renders the full app.
 
 ```bash
 npm run test:protocol  # JSON schemas and proposal validation
 npm run test:setup     # bridge/skill tests plus native fake-CLI, reference and recovery tests
 npm run build:desktop  # production frontend bundle
 npm run check         # typecheck, protocol, setup, build, Cargo tests, strict Clippy
-npm run test:editor   # 15 real-editor DOCX qualification tests and independent OOXML checks
+npm run test:editor   # 16 real-editor DOCX qualification tests and independent OOXML checks
 npm run test:e2e      # full app workflows, responsive checks and screenshots
 ```
 

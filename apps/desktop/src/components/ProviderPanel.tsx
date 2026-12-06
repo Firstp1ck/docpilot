@@ -116,7 +116,7 @@ function ProviderCard({
         </div>
       </dl>
       <p className="muted status-detail">
-        {status.detail ?? "Sign in, then test the connection."}
+        {status.detail ?? (status.healthState === "ready" ? "This CLI passed the synthetic connection test." : "Sign in, then run Test connection to qualify this CLI before sending company data.")}
       </p>
       <p className="timestamp">
         Last checked:{" "}
@@ -230,7 +230,7 @@ function ProviderCard({
                     if (valid()) {
                       onStatus(next);
                       task.setNotice(
-                        "Installation finished. Sign in, then test the connection.",
+                        "Installation finished. Sign in, then run Test connection to qualify this CLI before sending company data.",
                       );
                     }
                   } finally {

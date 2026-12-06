@@ -18,10 +18,12 @@ export function RecoveryBanner({ sessions, onResume, disabled }: {
       <p>Your original files are untouched.</p>
       {warnings.map(session => <div className="recovery-row" key={session.id}>
         <span>{filename(session.originalPath)} · {session.recoveryState.state.replaceAll("_", " ")}
-          {session.publishState.state === "conflict" ? " · destination conflict" : ""}
+          {session.publishState.state === "conflict" ? ` · destination conflict${session.publishState.reason ? `: ${session.publishState.reason}` : ""}` : ""}
           {session.recoveryState.state === "needs_recovery" ? `: ${session.recoveryState.reason}` : ""}
         </span>
-        <button className="secondary" disabled={disabled} onClick={() => onResume(session.id)}>Resume Draft</button>
+        {session.recoveryState.state === "needs_recovery"
+          ? <span>Use Open .docx to reopen the untouched original.</span>
+          : <button className="secondary" disabled={disabled} onClick={() => onResume(session.id)}>Resume Draft</button>}
       </div>)}
     </section>}
   </>;

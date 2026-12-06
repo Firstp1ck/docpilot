@@ -19,17 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 async fn inspect_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatus>> {
-    let mut statuses = vec![];
-    for provider in Provider::ALL {
-        statuses.push(providers::inspect(provider, &state.root.join("jobs")).await);
-    }
-    for status in &mut statuses {
-        if let Some(previous) = lock(&state.statuses)?.get(&status.provider) {
-            status.health_state = previous.health_state;
-        }
-        lock(&state.statuses)?.insert(status.provider, status.clone());
-    }
-    Ok(statuses)
+    state.inspect_providers().await
 }
 #[tauri::command]
 async fn install_provider(
@@ -75,26 +65,7 @@ async fn probe_provider(
     provider: Provider,
     request_id: String,
 ) -> Result<ProviderStatus> {
-    let request = AiRequest { request_id, provider, model: None, action: prompt::Action::Probe, doc_id: None, snapshot: "connection-probe".into(), context: json!({}), intent: "Return {\"v\":1,\"snapshot\":\"connection-probe\",\"text\":\"DOCPILOT_READY\",\"sources\":[]}".into(), manual: true, block_id: None, offset: None };
-    let result = state.request(request, None).await;
-    let mut status = providers::inspect(provider, &state.root.join("jobs")).await;
-    match result {
-        Ok(_) => {
-            status.auth_state = providers::AuthState::SignedIn;
-            status.health_state = providers::HealthState::Ready;
-        }
-        Err(e) => {
-            status.health_state = match e.code.as_str() {
-                "policy_blocked" => providers::HealthState::PolicyBlocked,
-                "quota" => providers::HealthState::Quota,
-                "incompatible" => providers::HealthState::Incompatible,
-                _ => providers::HealthState::Offline,
-            };
-            status.detail = Some(e.message);
-        }
-    }
-    lock(&state.statuses)?.insert(provider, status.clone());
-    Ok(status)
+    state.probe_provider(provider, request_id).await
 }
 #[tauri::command]
 fn open_auth_terminal(state: State<'_, AppState>, provider: Provider) -> Result<()> {
@@ -125,6 +96,12 @@ async fn select_reference_root(
     let display = refs.display_root.clone();
     *lock(&state.references)? = Some(refs);
     Ok(Some(display))
+}
+#[tauri::command]
+fn clear_reference_root(state: State<'_, AppState>) -> Result<()> {
+    state.invalidate()?;
+    *lock(&state.references)? = None;
+    Ok(())
 }
 #[tauri::command]
 fn scan_references(state: State<'_, AppState>) -> Result<references::ScanReport> {
@@ -313,6 +290,7 @@ pub fn run() {
             open_auth_terminal,
             select_reference_root,
             scan_references,
+            clear_reference_root,
             get_skill_state,
             generate_skill_draft,
             validate_skill_draft,

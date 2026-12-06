@@ -83,7 +83,7 @@ impl XmlNode {
             .attrs
             .iter()
             .filter(|(k, _)| {
-                if revision {
+                if revision && self.namespace == W_NS && revision_kind(&self.name) {
                     **k != format!("{{{W_NS}}}id")
                 } else {
                     let local = k.rsplit('}').next().unwrap_or(k);
@@ -202,6 +202,8 @@ pub fn xml(data: &[u8]) -> Result<XmlNode> {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
+    #[serde(default)]
+    pub semantic_version: u8,
     pub protected_parts: BTreeMap<String, String>,
     pub revisions: Vec<String>,
     pub comments: Vec<String>,
@@ -213,13 +215,15 @@ pub struct Manifest {
 }
 impl Manifest {
     pub fn needs_semantic_upgrade(&self) -> bool {
-        self.revisions
-            .iter()
-            .chain(&self.comments)
-            .chain(&self.relationships)
-            .chain(self.headers_footers.values())
-            .chain(&self.numbering_definitions)
-            .any(|value| !value.starts_with('['))
+        self.semantic_version < 2
+            || self
+                .revisions
+                .iter()
+                .chain(&self.comments)
+                .chain(&self.relationships)
+                .chain(self.headers_footers.values())
+                .chain(&self.numbering_definitions)
+                .any(|value| !value.starts_with('['))
     }
 }
 pub struct Package {
@@ -317,7 +321,13 @@ fn resolve_consumers(
     node: &XmlNode,
     tables: &RelationshipTables,
     graph: &mut Vec<String>,
+    section_index: &mut usize,
+    mut section_owner: Option<usize>,
 ) -> Result<()> {
+    if node.is(W_NS, "sectPr") {
+        section_owner = Some(*section_index);
+        *section_index += 1;
+    }
     let expected = match (node.namespace.as_str(), node.name.as_str()) {
         (W_NS, "headerReference") => Some("header"),
         (W_NS, "footerReference") => Some("footer"),
@@ -349,6 +359,11 @@ fn resolve_consumers(
             graph.push(
                 serde_json::to_string(&(
                     part,
+                    if matches!(expected, Some("header" | "footer")) {
+                        section_owner
+                    } else {
+                        None
+                    },
                     &node.namespace,
                     &node.name,
                     node.attr_ns(W_NS, "type"),
@@ -376,7 +391,7 @@ fn resolve_consumers(
         ));
     }
     for child in &node.children {
-        resolve_consumers(part, child, tables, graph)?;
+        resolve_consumers(part, child, tables, graph, section_index, section_owner)?;
     }
     Ok(())
 }
@@ -449,7 +464,9 @@ fn collect_revisions(
     ancestors: &str,
     paragraph: &str,
     revisions: &mut Vec<String>,
+    offset: usize,
 ) -> Result<()> {
+    let offset = if node.is(W_NS, "p") { 0 } else { offset };
     let paragraph = if node.is(W_NS, "p") {
         node.visible_text()
     } else {
@@ -457,13 +474,30 @@ fn collect_revisions(
     };
     if node.namespace == W_NS && revision_kind(&node.name) {
         validate_revision(node, None, "")?;
+        let mut starts = BTreeMap::new();
+        let mut ends = BTreeMap::new();
+        for bookmark in node.nodes("bookmarkStart") {
+            *starts.entry(bookmark.attr_ns(W_NS, "id")).or_insert(0usize) += 1;
+        }
+        for bookmark in node.nodes("bookmarkEnd") {
+            *ends.entry(bookmark.attr_ns(W_NS, "id")).or_insert(0usize) += 1;
+        }
+        if starts != ends || starts.contains_key(&None) || starts.values().any(|n| *n != 1) {
+            return Err(Error::new(
+                "revisions",
+                "Unpaired bookmark inside a preserved revision",
+            ));
+        }
         revisions.push(
-            serde_json::to_string(&(part, ancestors, &paragraph, node.canonical(true))).unwrap(),
+            serde_json::to_string(&(part, ancestors, &paragraph, offset, node.canonical(true)))
+                .unwrap(),
         );
     }
     let path = format!("{ancestors}/{{{}}}{}", node.namespace, node.name);
+    let mut child_offset = offset;
     for child in &node.children {
-        collect_revisions(child, part, &path, &paragraph, revisions)?;
+        collect_revisions(child, part, &path, &paragraph, revisions, child_offset)?;
+        child_offset += child.visible_text().chars().count();
     }
     Ok(())
 }
@@ -629,6 +663,15 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     for (name, tree) in &trees {
         let expected = if name == "word/comments.xml" {
             Some("comments")
+        } else if let Some(root) = match name.as_str() {
+            "word/styles.xml" => Some("styles"),
+            "word/settings.xml" => Some("settings"),
+            "word/fontTable.xml" => Some("fonts"),
+            "word/footnotes.xml" => Some("footnotes"),
+            "word/endnotes.xml" => Some("endnotes"),
+            _ => None,
+        } {
+            Some(root)
         } else if name == "word/numbering.xml" {
             Some("numbering")
         } else if name.starts_with("word/header") && name.ends_with(".xml") {
@@ -728,6 +771,31 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
                         format!("{name} points to missing part {target}"),
                     ));
                 }
+                if let Some((root, content)) = match rel_type.strip_prefix(&format!("{R_NS}/")) {
+                    Some("header") => Some(("hdr", "header")),
+                    Some("footer") => Some(("ftr", "footer")),
+                    Some("comments") => Some(("comments", "comments")),
+                    Some("styles") => Some(("styles", "styles")),
+                    Some("numbering") => Some(("numbering", "numbering")),
+                    _ => None,
+                } {
+                    let expected_type = format!(
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.{content}+xml"
+                    );
+                    if !trees.get(&target).is_some_and(|n| n.is(W_NS, root))
+                        || !types.nodes("Override").iter().any(|n| {
+                            n.attr("PartName") == Some(format!("/{target}").as_str())
+                                && n.attr("ContentType") == Some(expected_type.as_str())
+                        })
+                    {
+                        return Err(Error::new(
+                            "relationships",
+                            format!(
+                                "{name}: target {target} does not match relationship role {content}"
+                            ),
+                        ));
+                    }
+                }
                 table.insert(id.to_string(), (rel_type.to_string(), target.clone()));
                 relationships.push(serde_json::to_string(&(name, rel_type, &target)).unwrap());
             }
@@ -736,7 +804,7 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     }
     for (part, tree) in &trees {
         if !part.ends_with(".rels") {
-            resolve_consumers(part, tree, &rel_tables, &mut relationships)?;
+            resolve_consumers(part, tree, &rel_tables, &mut relationships, &mut 0, None)?;
         }
     }
     let document = &trees["word/document.xml"];
@@ -752,7 +820,7 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     let mut revisions = vec![];
     for (part, tree) in &trees {
         if part.starts_with("word/") && !part.ends_with(".rels") {
-            collect_revisions(tree, part, "", "", &mut revisions)?;
+            collect_revisions(tree, part, "", "", &mut revisions, 0)?;
         }
     }
     let mut comments = vec![];
@@ -774,11 +842,16 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     }
     let mut comment_anchors = BTreeMap::new();
     let mut anchor_ids: BTreeMap<String, [usize; 3]> = BTreeMap::new();
+    // Paragraph ordinals distinguish duplicate text. Store only the annotated span,
+    // so ordinary text appended after the reference does not change the anchor.
+    let mut markers: BTreeMap<String, Vec<(usize, usize, usize, String)>> = BTreeMap::new();
+    let mut full_text = String::new();
     fn collect_anchors(
         node: &XmlNode,
-        paragraph: &str,
-        offset: &mut usize,
-        anchors: &mut BTreeMap<String, usize>,
+        paragraph: usize,
+        local: &mut usize,
+        text: &mut String,
+        markers: &mut BTreeMap<String, Vec<(usize, usize, usize, String)>>,
         ids: &mut BTreeMap<String, [usize; 3]>,
     ) -> Result<()> {
         if let Some(index) = ["commentRangeStart", "commentRangeEnd", "commentReference"]
@@ -789,23 +862,55 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
                 .attr_ns(W_NS, "id")
                 .ok_or_else(|| Error::new("comments", "Comment anchor has no ID"))?;
             ids.entry(id.to_string()).or_default()[index] += 1;
-            let key = serde_json::to_string(&(paragraph, *offset, node.semantic())).unwrap();
-            *anchors.entry(key).or_insert(0) += 1;
+            markers.entry(id.to_string()).or_default().push((
+                paragraph,
+                *local,
+                text.chars().count(),
+                node.semantic(),
+            ));
         }
-        *offset += node.text.chars().count();
+        *local += node.text.chars().count();
+        text.push_str(&node.text);
         for child in &node.children {
-            collect_anchors(child, paragraph, offset, anchors, ids)?;
+            collect_anchors(child, paragraph, local, text, markers, ids)?;
         }
         Ok(())
     }
-    for p in document.nodes("p") {
+    for (index, p) in document.nodes("p").iter().enumerate() {
         collect_anchors(
             p,
-            &p.text_content(),
+            index,
             &mut 0,
-            &mut comment_anchors,
+            &mut full_text,
+            &mut markers,
             &mut anchor_ids,
         )?;
+    }
+    for (id, records) in &markers {
+        if records.len() == 3 {
+            let span: String = full_text
+                .chars()
+                .skip(records[0].2)
+                .take(records[1].2.saturating_sub(records[0].2))
+                .collect();
+            let positions: Vec<_> = records
+                .iter()
+                .map(|(p, offset, _, semantic)| (p, offset, semantic))
+                .collect();
+            comment_anchors.insert(serde_json::to_string(&(id, positions, span)).unwrap(), 1);
+        }
+    }
+    if (trees.contains_key("word/comments.xml") || !anchor_ids.is_empty())
+        && !rel_tables.get("word/document.xml").is_some_and(|table| {
+            table.values().any(|(kind, target)| {
+                kind == &format!("{R_NS}/comments") && target == "word/comments.xml"
+            })
+        })
+    {
+        return Err(Error::new(
+            "comments",
+            "Comments require a document relationship to the comments part",
+        ));
     }
     if anchor_ids.keys().collect::<BTreeSet<_>>() != comment_ids.iter().collect::<BTreeSet<_>>()
         || anchor_ids.values().any(|counts| *counts != [1, 1, 1])
@@ -878,6 +983,7 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
         }
     }
     let manifest = Manifest {
+        semantic_version: 2,
         protected_parts,
         revisions,
         comments,

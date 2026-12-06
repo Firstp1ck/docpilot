@@ -256,7 +256,7 @@ export function EditorWorkspace({
     setDiskStatus("Working copy opened. Original untouched.");
     setOpened(next);
     setLoadKey((n) => n + 1);
-    setSessions((old) => old.filter((s) => s.id !== next.session.id));
+    setSessions((old) => [...old.filter((s) => s.id !== next.session.id), next.session]);
   }
   async function open(sessionId?: string) {
     if (savingRef.current || mutating.current) return;
@@ -317,6 +317,7 @@ export function EditorWorkspace({
         return;
       }
       setOpened({ ...opened, session });
+      setSessions((old) => [...old.filter((s) => s.id !== session.id), session]);
       setDiskStatus(
         publish
           ? "Reviewed copy saved. Original untouched."
@@ -808,7 +809,7 @@ export function EditorWorkspace({
                     <div className="feedback warning">
                       Reference sharing is not approved for this provider.{" "}
                       <button className="text-button" onClick={onSetup}>
-                        Review sharing in Skill Setup
+                        Review sharing in Writing skill
                       </button>
                     </div>
                   )}
