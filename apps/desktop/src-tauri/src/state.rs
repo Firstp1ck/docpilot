@@ -468,6 +468,7 @@ impl AppState {
             None
         };
         let mut sources = vec![];
+        let mut allow_followup = false;
         let mut broker = {
             let refs = lock(&self.references)?;
             refs.as_ref()
@@ -478,11 +479,19 @@ impl AppState {
                     let mut b = Broker::new(&r.revision);
                     if request.action == Action::SkillDraft {
                         sources = b.seed(r, 6, 8000);
+                        allow_followup = sources.len() < r.chunk_count();
+                    } else {
+                        allow_followup = r.chunk_count() > 0;
                     }
                     b
                 })
         };
-        let mut evidence = json!({"brokerEnabled":broker.is_some(),"excerpts":sources});
+        let initial_evidence = json!({
+            "brokerEnabled": allow_followup,
+            "round": 0,
+            "remainingRounds": if allow_followup { 2 } else { 0 },
+            "excerpts": sources,
+        });
         let make_response = |output, sources| AiResponse {
             request_id: request.request_id.clone(),
             generation,
@@ -499,7 +508,7 @@ impl AppState {
             &request.snapshot,
             request.context.clone(),
             &request.intent,
-            evidence.clone(),
+            initial_evidence,
             request.action == Action::SkillDraft && approved.is_none(),
         )?;
         let Some(executable) = crate::providers::detect(request.provider) else {
@@ -572,15 +581,23 @@ impl AppState {
         };
         let work = async {
             for round in 0..=2 {
+                let can_search = allow_followup && round < 2;
+                let evidence = json!({
+                    "brokerEnabled": can_search,
+                    "round": round,
+                    "remainingRounds": if can_search { 2 - round } else { 0 },
+                    "excerpts": sources,
+                });
                 let envelope = prompt::build(
                     request.action,
                     approved,
                     &request.snapshot,
                     request.context.clone(),
                     &request.intent,
-                    evidence.clone(),
+                    evidence,
                     request.action == Action::SkillDraft && approved.is_none(),
                 )?;
+                adapter.set_schema(&envelope["outputSchema"])?;
                 let output = adapter
                     .execute(
                         &envelope,
@@ -610,7 +627,6 @@ impl AppState {
                             sources.push(chunk);
                         }
                     }
-                    evidence = json!({"brokerEnabled":true,"round":round+1,"excerpts":sources});
                     continue;
                 }
                 prompt::validate_output(request.action.schema(), &output)?;

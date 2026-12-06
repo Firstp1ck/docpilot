@@ -310,6 +310,9 @@ impl References {
         }
         Ok((text, digest))
     }
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
     pub fn samples(&self) -> Vec<String> {
         self.chunks
             .iter()
@@ -449,19 +452,32 @@ impl Broker {
                 ));
             }
         };
-        let chars: usize = chunks.iter().map(|c| c.text.chars().count()).sum();
-        if self.excerpt_chars + chars > 12000 {
-            return Err(Error::new(
-                "broker_limit",
-                "Research exceeds 12,000 excerpt characters",
-            ));
+        let mut accepted = vec![];
+        let mut added_chars = 0usize;
+        for chunk in chunks {
+            let chunk_chars = if self.issued.contains_key(&chunk.id) {
+                0
+            } else {
+                chunk.text.chars().count()
+            };
+            if self.excerpt_chars + added_chars + chunk_chars > 12000 {
+                if kind == "search" {
+                    continue;
+                }
+                return Err(Error::new(
+                    "broker_limit",
+                    "Research exceeds 12,000 excerpt characters",
+                ));
+            }
+            added_chars += chunk_chars;
+            accepted.push(chunk);
         }
         self.rounds += 1;
-        self.excerpt_chars += chars;
-        for chunk in &chunks {
+        self.excerpt_chars += added_chars;
+        for chunk in &accepted {
             self.issued.insert(chunk.id.clone(), chunk.clone());
         }
-        Ok(chunks)
+        Ok(accepted)
     }
     pub fn issued_ids(&self) -> BTreeSet<String> {
         self.issued.keys().cloned().collect()

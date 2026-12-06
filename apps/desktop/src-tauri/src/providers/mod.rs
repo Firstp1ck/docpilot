@@ -597,6 +597,19 @@ impl Adapter {
             unwrap_response,
         })
     }
+    pub fn set_schema(&mut self, schema: &Value) -> Result<()> {
+        let schema_path = self.controls.path().join("output-schema.json");
+        let (wire_schema, unwrap_response) = if self.provider == Provider::Codex {
+            codex_compatible_schema(schema)
+        } else {
+            (schema.clone(), false)
+        };
+        atomic_write(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
+        self.codex_wire_schema = (self.provider == Provider::Codex).then_some(wire_schema);
+        self.unwrap_response = unwrap_response;
+        Ok(())
+    }
+
     pub async fn execute(
         &self,
         envelope: &Value,
