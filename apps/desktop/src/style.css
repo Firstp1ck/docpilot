@@ -1649,6 +1649,10 @@ body {
   overflow: auto;
 }
 .production-suggestion {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-100%);
+  transition: opacity 120ms ease;
   background: white;
   padding: .3rem;
   border: 1px solid #b8d0c8;
@@ -1657,6 +1661,14 @@ body {
   width: auto;
   max-width: calc(100vw - 16px);
   box-shadow: 0 8px 30px #21343e30;
+}
+.production-suggestion.is-hovered,
+.production-suggestion:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .production-suggestion { transition: none; }
 }
 .production-suggestion .actions { margin: 0; gap: .25rem; }
 .production-suggestion button {

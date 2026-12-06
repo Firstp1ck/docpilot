@@ -148,8 +148,8 @@ export class AutocompleteController {
     this.suggestion = {
       ...this.suggestion,
       anchor: {
-        left: Math.max(8, Math.min(window.innerWidth - 280, rect.left)),
-        top: Math.min(window.innerHeight - 55, rect.bottom + 8),
+        left: Math.max(8, Math.min(window.innerWidth - 100, rect.left)),
+        top: Math.max(52, Math.min(window.innerHeight - 8, rect.top - 6)),
       },
     };
     this.changed(this.suggestion);
@@ -342,8 +342,8 @@ export class AutocompleteController {
           key,
           anchor: rect
             ? {
-                left: Math.max(8, Math.min(window.innerWidth - 280, rect.left)),
-                top: Math.min(window.innerHeight - 55, rect.bottom + 8),
+                left: Math.max(8, Math.min(window.innerWidth - 100, rect.left)),
+                top: Math.max(52, Math.min(window.innerHeight - 8, rect.top - 6)),
               }
             : undefined,
         };

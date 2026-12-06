@@ -114,6 +114,7 @@ export function EditorWorkspace({
     [saving, setSaving] = useState(false),
     [changing, setChanging] = useState(false);
   const [suggestion, setSuggestion] = useState<Suggestion>(),
+    [suggestionHovered, setSuggestionHovered] = useState(false),
     [completionPending, setCompletionPending] = useState(false),
     [completionNotice, setCompletionNotice] = useState("");
   const [mode, setMode] = useState<"edit" | "formatting" | "research" | "chat">(
@@ -141,7 +142,8 @@ export function EditorWorkspace({
       docked: boolean;
     }>({ left: 12, bottom: 12, docked: true }),
     [pillPosition, setPillPosition] = useState<{ left: number; top: number }>();
-  const scrollportRef = useRef<HTMLElement>(null),
+  const workspaceRef = useRef<HTMLDivElement>(null),
+    scrollportRef = useRef<HTMLElement>(null),
     savedScroll = useRef({ top: 0, left: 0 });
   const popupRef = useRef<HTMLDivElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
@@ -293,6 +295,33 @@ export function EditorWorkspace({
         ),
       );
   }, [visible]);
+  useEffect(() => {
+    setSuggestionHovered(false);
+    const workspace = workspaceRef.current;
+    if (!workspace || !visible || !suggestion || popup) return;
+    let hideTimer: ReturnType<typeof setTimeout> | undefined;
+    const isSuggestion = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !!target.closest(".docpilot-continuation-ghost, .production-suggestion");
+    const enter = (event: PointerEvent) => {
+      if (!isSuggestion(event.target)) return;
+      clearTimeout(hideTimer);
+      setSuggestionHovered(true);
+    };
+    const leave = (event: PointerEvent) => {
+      if (!isSuggestion(event.target) || isSuggestion(event.relatedTarget)) return;
+      clearTimeout(hideTimer);
+      // Keep the controls reachable across the gap above the suggestion.
+      hideTimer = setTimeout(() => setSuggestionHovered(false), 180);
+    };
+    workspace.addEventListener("pointerover", enter);
+    workspace.addEventListener("pointerout", leave);
+    return () => {
+      clearTimeout(hideTimer);
+      workspace.removeEventListener("pointerover", enter);
+      workspace.removeEventListener("pointerout", leave);
+    };
+  }, [suggestion?.key, visible, popup]);
   useEffect(() => {
     const clear = () => completion.current?.invalidate(),
       position = () => completion.current?.reposition();
@@ -1418,7 +1447,7 @@ export function EditorWorkspace({
     requestAnimationFrame(() => promptRef.current?.focus());
   }
   return (
-    <div className="workspace">
+    <div ref={workspaceRef} className="workspace">
       <header className="document-bar" aria-label="Document bar">
         <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
           <IconDocBrand />
@@ -2482,7 +2511,7 @@ export function EditorWorkspace({
         <div
           role="status"
           aria-label={t("editor.continuationAria")}
-          className="suggestion production-suggestion"
+          className={`suggestion production-suggestion${suggestionHovered ? " is-hovered" : ""}`}
           style={{
             position: "fixed",
             left: suggestion.anchor?.left ?? 16,
