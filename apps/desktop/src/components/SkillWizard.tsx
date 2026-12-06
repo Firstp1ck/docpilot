@@ -60,6 +60,12 @@ export function SkillWizard(
     "Your preferences",
     "Review & approve",
   ];
+  function goToStep(next: number) {
+    if (next === 3 && !content.trim()) {
+      setContent(starterSkill(language, audience, tone, types));
+    }
+    setStep(next);
+  }
   return (
     <div className="page wizard">
       <SectionHeading
@@ -72,9 +78,17 @@ export function SkillWizard(
       </SectionHeading>
       <ol className="wizard-steps" aria-label="Skill setup steps">
         {steps.map((label, i) => (
-          <li key={label} aria-current={i === step ? "step" : undefined}>
-            <span>{i + 1}</span>
-            {label}
+          <li key={label}>
+            <button
+              type="button"
+              className="wizard-step-button"
+              aria-current={i === step ? "step" : undefined}
+              disabled={task.busy}
+              onClick={() => goToStep(i)}
+            >
+              <span>{i + 1}</span>
+              {label}
+            </button>
           </li>
         ))}
       </ol>

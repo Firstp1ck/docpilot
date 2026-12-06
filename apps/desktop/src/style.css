@@ -374,14 +374,31 @@ td {
 }
 .wizard-steps li {
   display: flex;
+}
+.wizard-step-button {
+  display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  background: transparent;
+  border: 0;
   border-bottom: 2px solid var(--line);
-  padding: 0 8px 14px 0;
+  border-radius: 6px 6px 0 0;
+  padding: 6px 8px 14px 4px;
   color: var(--muted);
   font-weight: 500;
+  text-align: left;
+  cursor: pointer;
 }
-.wizard-steps li[aria-current] {
+.wizard-step-button:hover:not(:disabled) {
+  background: #edf3f5;
+  color: var(--ink);
+}
+.wizard-step-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.wizard-step-button[aria-current="step"] {
   border-color: var(--accent);
   color: var(--accent);
   font-weight: 650;
@@ -397,7 +414,10 @@ td {
   font-size: 12px;
   flex-shrink: 0;
 }
-.wizard-steps [aria-current] span {
+.wizard-step-button:hover:not(:disabled) span {
+  background: #d3e0e4;
+}
+.wizard-steps [aria-current="step"] span {
   background: var(--accent);
   color: white;
 }
