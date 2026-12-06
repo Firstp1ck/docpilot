@@ -291,6 +291,74 @@ pub struct Adapter {
     pub args: Vec<String>,
     controls: tempfile::TempDir,
 }
+fn codex_compatible_schema(schema: &Value) -> Value {
+    fn resolve(node: &Value, defs: Option<&serde_json::Map<String, Value>>) -> Value {
+        if let Some(obj) = node.as_object() {
+            if let Some(reference) = obj.get("$ref").and_then(Value::as_str)
+                && let Some(name) = reference.strip_prefix("#/$defs/")
+                && let Some(target) = defs.and_then(|d| d.get(name))
+            {
+                return resolve(target, defs);
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in obj {
+                match k.as_str() {
+                    "$schema" | "$defs" | "minLength" | "maxLength" | "pattern" | "minItems"
+                    | "maxItems" | "uniqueItems" => continue,
+                    "const" => {
+                        let inferred = match v {
+                            Value::String(_) => "string",
+                            Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+                            Value::Number(_) => "number",
+                            Value::Bool(_) => "boolean",
+                            _ => "string",
+                        };
+                        out.entry("type".to_string())
+                            .or_insert_with(|| Value::String(inferred.into()));
+                        out.insert("enum".into(), Value::Array(vec![v.clone()]));
+                    }
+                    "oneOf" => {
+                        if let Some(arr) = v.as_array() {
+                            out.insert(
+                                "anyOf".into(),
+                                Value::Array(arr.iter().map(|i| resolve(i, defs)).collect()),
+                            );
+                        }
+                    }
+                    "properties" => {
+                        if let Some(props) = v.as_object() {
+                            let mut mapped = serde_json::Map::new();
+                            for (pk, pv) in props {
+                                mapped.insert(pk.clone(), resolve(pv, defs));
+                            }
+                            out.insert("properties".into(), Value::Object(mapped));
+                        }
+                    }
+                    "items" => {
+                        out.insert("items".into(), resolve(v, defs));
+                    }
+                    "anyOf" => {
+                        if let Some(arr) = v.as_array() {
+                            out.insert(
+                                "anyOf".into(),
+                                Value::Array(arr.iter().map(|i| resolve(i, defs)).collect()),
+                            );
+                        }
+                    }
+                    _ => {
+                        out.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            Value::Object(out)
+        } else {
+            node.clone()
+        }
+    }
+    let defs = schema.get("$defs").and_then(Value::as_object);
+    resolve(schema, defs)
+}
+
 impl Adapter {
     pub fn policy_fingerprint(&self) -> Result<String> {
         let root = self
@@ -316,39 +384,34 @@ impl Adapter {
         schema: &Value,
     ) -> Result<Self> {
         let jobs = runner::neutral_root(app_data);
-        let result = runner::run(
+        let (ok, mut help) = runner::run_help(
             &executable,
             &["--help".into()],
-            vec![],
             &jobs,
             Duration::from_secs(5),
-            CancellationToken::new(),
         )
         .await?;
-        if !result.success {
+        if !ok {
             return Err(Error::new(
                 "incompatible",
                 "Cannot inspect provider restriction flags",
             ));
         }
-        let mut help = result.stdout;
         if provider == Provider::Codex {
-            let exec_help = runner::run(
+            let (exec_ok, exec_help) = runner::run_help(
                 &executable,
                 &["exec".into(), "--help".into()],
-                vec![],
                 &jobs,
                 Duration::from_secs(5),
-                CancellationToken::new(),
             )
             .await?;
-            if !exec_help.success {
+            if !exec_ok {
                 return Err(Error::new(
                     "incompatible",
                     "Cannot inspect Codex exec isolation flags",
                 ));
             }
-            help.push_str(&exec_help.stdout);
+            help.push_str(&exec_help);
         }
         let required: &[&str] = match provider {
             Provider::Claude => &[
@@ -375,9 +438,6 @@ impl Adapter {
                 "--sandbox",
                 "--settings",
                 "--print-timeout",
-                "--disable-hooks",
-                "--disable-plugins",
-                "--disable-mcp",
             ],
         };
         for flag in required {
@@ -397,7 +457,12 @@ impl Adapter {
             .prefix("controls-")
             .tempdir_in(&controls_root)?;
         let schema_path = controls.path().join("output-schema.json");
-        atomic_write(&schema_path, &serde_json::to_vec(schema)?)?;
+        let wire_schema = if provider == Provider::Codex {
+            codex_compatible_schema(schema)
+        } else {
+            schema.clone()
+        };
+        atomic_write(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
         let policy = controls.path().join("deny-policy.json");
         atomic_write(
             &policy,
@@ -426,8 +491,6 @@ impl Adapter {
             Provider::Codex => s(&[
                 "-a",
                 "never",
-                "--ignore-user-config",
-                "--ignore-rules",
                 "--disable",
                 "hooks",
                 "--disable",
@@ -439,6 +502,8 @@ impl Adapter {
                 "-c",
                 "web_search=\"disabled\"",
                 "exec",
+                "--ignore-user-config",
+                "--ignore-rules",
                 "--ephemeral",
                 "--skip-git-repo-check",
                 "--sandbox",
@@ -458,9 +523,6 @@ impl Adapter {
                 "--disable-slash-commands",
                 "--mode=plan",
                 "--sandbox",
-                "--disable-hooks",
-                "--disable-plugins",
-                "--disable-mcp",
                 "--settings",
                 policy
                     .to_str()
@@ -471,6 +533,13 @@ impl Adapter {
         };
         if provider == Provider::Claude {
             for flag in ["--restricted", "--safe-mode"] {
+                if help.contains(flag) {
+                    args.push(flag.into());
+                }
+            }
+        }
+        if provider == Provider::Agy {
+            for flag in ["--disable-hooks", "--disable-plugins", "--disable-mcp"] {
                 if help.contains(flag) {
                     args.push(flag.into());
                 }
@@ -501,6 +570,40 @@ impl Adapter {
         stdin.push(b'\n');
         let out = runner::run(&self.executable, &self.args, stdin, jobs, deadline, cancel).await?;
         if !out.success {
+            if self.provider == Provider::Claude
+                && let Ok(data) = serde_json::from_str::<Value>(&out.stdout)
+            {
+                let status_code = data.get("api_error_status").and_then(Value::as_u64);
+                let err_type = data
+                    .get("api_error_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let err_kind = data.get("api_error").and_then(Value::as_str).unwrap_or("");
+                if status_code == Some(429)
+                    || err_type == "rate_limit_error"
+                    || err_kind.contains("limit")
+                {
+                    return Err(Error::new(
+                        "quota",
+                        "Claude usage or rate limit reached; retry after your limit resets",
+                    ));
+                }
+                if status_code == Some(401) || err_type == "authentication_error" {
+                    return Err(Error::new(
+                        "signed_out",
+                        "Claude authentication required; run `claude auth login` in a terminal",
+                    ));
+                }
+            }
+            let lower_out = out.stdout.to_ascii_lowercase();
+            if lower_out.contains("authentication required")
+                || lower_out.contains("please visit the url to log in")
+            {
+                return Err(Error::new(
+                    "signed_out",
+                    "Provider requires interactive sign-in. Run its auth command in a terminal and retry Test connection.",
+                ));
+            }
             let code = ["policy_blocked", "quota", "signed_out", "offline"]
                 .into_iter()
                 .find(|code| out.stderr.contains(code))
@@ -563,7 +666,8 @@ pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
                     }
                     Some("item.started" | "item.completed")
                         if event["item"]["type"] != "agent_message"
-                            && event["item"]["type"] != "reasoning" =>
+                            && event["item"]["type"] != "reasoning"
+                            && event["item"]["type"] != "error" =>
                     {
                         return Err(Error::new(
                             "incompatible",

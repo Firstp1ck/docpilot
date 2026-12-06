@@ -83,6 +83,83 @@ async fn terminate(child: &mut dyn ChildWrapper) {
     let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
 }
 
+pub async fn run_help(
+    executable: &Path,
+    args: &[String],
+    jobs: &Path,
+    deadline: Duration,
+) -> Result<(bool, String)> {
+    private_dir(jobs)?;
+    let job = tempfile::Builder::new().prefix("job-").tempdir_in(jobs)?;
+    let mut command = CommandWrap::with_new(executable, |cmd| {
+        cmd.args(args)
+            .current_dir(job.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env_clear();
+        for key in [
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "SystemRoot",
+            "WINDIR",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.env("LANG", "C.UTF-8").env("NO_COLOR", "1");
+    });
+    #[cfg(unix)]
+    command.wrap(ProcessGroup::leader());
+    #[cfg(windows)]
+    command.wrap(JobObject);
+    command.wrap(KillOnDrop);
+    let mut child = command
+        .spawn()
+        .map_err(|e| Error::new("spawn", format!("Cannot start provider executable: {e}")))?;
+    let output = child
+        .stdout()
+        .take()
+        .ok_or_else(|| Error::new("spawn", "Provider stdout is unavailable"))?;
+    let stderr = child
+        .stderr()
+        .take()
+        .ok_or_else(|| Error::new("spawn", "Provider stderr is unavailable"))?;
+    let (overflow, mut exceeded) = mpsc::channel(2);
+    let stdout_task = tokio::spawn(bounded_read(output, 256 * 1024, overflow.clone()));
+    let stderr_task = tokio::spawn(bounded_read(stderr, 256 * 1024, overflow.clone()));
+    let outcome = tokio::select! {
+        status = child.wait() => status.map_err(Error::from),
+        _ = tokio::time::sleep(deadline) => Err(Error::new("timeout", "Provider --help exceeded deadline")),
+        Some(()) = exceeded.recv() => Err(Error::new("output_limit", "Provider --help output exceeded limit")),
+    };
+    terminate(child.as_mut()).await;
+    let status = match outcome {
+        Ok(s) => s,
+        Err(e) => {
+            stdout_task.abort();
+            stderr_task.abort();
+            return Err(e);
+        }
+    };
+    let out = stdout_task
+        .await
+        .map_err(|_| Error::new("stdout", "Help stdout failed"))??;
+    let err = stderr_task
+        .await
+        .map_err(|_| Error::new("stderr", "Help stderr failed"))??;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    Ok((status.success(), combined))
+}
+
 pub async fn run(
     executable: &Path,
     args: &[String],
@@ -181,8 +258,38 @@ pub async fn run(
     terminate(child.as_mut()).await;
     if let Err(error) = outcome {
         writer.abort();
-        stdout_task.abort();
-        stderr_task.abort();
+        let auth_prompted = if error.code == "timeout" {
+            let out = tokio::time::timeout(Duration::from_millis(200), stdout_task)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
+            let err = tokio::time::timeout(Duration::from_millis(200), stderr_task)
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&err)
+            )
+            .to_ascii_lowercase();
+            combined.contains("authentication required")
+                || combined.contains("please visit the url to log in")
+        } else {
+            stdout_task.abort();
+            stderr_task.abort();
+            false
+        };
+        if auth_prompted {
+            return Err(Error::new(
+                "signed_out",
+                "Provider requires interactive sign-in. Run its auth command in a terminal and retry Test connection.",
+            ));
+        }
         return Err(error);
     }
     let status = outcome?;
