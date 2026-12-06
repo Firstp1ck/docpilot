@@ -540,5 +540,28 @@ export function createDemoBridge(
         jobs.delete(requestId);
       }
     },
+    generateSkillDraft: async (request, progress) => {
+      progress({
+        stage: "references",
+        detail: scanned
+          ? "Loaded 2 representative excerpts from 2 reference files."
+          : "No reference excerpts selected; preparing style instructions…",
+      });
+      progress({
+        stage: "generating",
+        detail: "Waiting for demo provider to draft your writing skill…",
+      });
+      const response = await ai({
+        ...request,
+        action: "skill_draft",
+        docId: null,
+      });
+      progress({
+        stage: "validating",
+        detail:
+          "Validating YAML front matter, required sections, and 12 generalized examples…",
+      });
+      return response;
+    },
   };
 }

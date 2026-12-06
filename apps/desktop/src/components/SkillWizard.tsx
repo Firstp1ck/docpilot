@@ -4,6 +4,7 @@ import {
   assertResponse,
   newRequest,
   providerNames,
+  type AiProgress,
   type ApprovedSkill,
   type Provider,
   type ProviderStatus,
@@ -40,12 +41,25 @@ export function SkillWizard(
     [language, setLanguage] = useState<string>(skillLanguageOptions[0]),
     [notes, setNotes] = useState("");
   const [content, setContent] = useState(""),
-    [warnings, setWarnings] = useState<string[]>([]);
+    [warnings, setWarnings] = useState<string[]>([]),
+    [progress, setProgress] = useState<AiProgress[]>([]),
+    [elapsed, setElapsed] = useState(0);
   const task = useTask([
     props.provider,
     props.references.root,
     props.references.consentedProvider,
   ]);
+  useEffect(() => {
+    if (!task.busy) return;
+    setElapsed(0);
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [task.busy]);
+  const formatElapsed = (seconds: number) =>
+    `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const consent =
     !props.references.root ||
     props.references.consentedProvider === props.provider;
@@ -180,6 +194,49 @@ export function SkillWizard(
               </p>
             )}
             <Feedback error={task.error} />
+            {task.busy && (
+              <div
+                className="generation-progress"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="generation-progress-header">
+                  <span className="progress-dot" aria-hidden="true" />
+                  <strong>
+                    {progress.at(-1)?.detail ??
+                      `Starting ${providerNames[props.provider]}…`}
+                  </strong>
+                  <span className="muted generation-elapsed">
+                    {formatElapsed(elapsed)}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={task.cancel}
+                  >
+                    Cancel generation
+                  </button>
+                </div>
+                {progress.length > 0 && (
+                  <ol className="generation-steps">
+                    {progress.map((item, i) => {
+                      const active = i === progress.length - 1;
+                      return (
+                        <li
+                          key={`${i}-${item.stage}`}
+                          className={active ? "active" : "done"}
+                        >
+                          <span aria-hidden="true">
+                            {active ? "•" : "✓"}
+                          </span>
+                          <span>{item.detail}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </div>
+            )}
             <div className="wizard-footer">
               <button
                 className="secondary"
@@ -204,6 +261,12 @@ export function SkillWizard(
                   disabled={task.busy || !connected || !consent}
                   onClick={() =>
                     void task.run(async (id, valid) => {
+                      setProgress([
+                        {
+                          stage: "starting",
+                          detail: `Starting ${providerNames[props.provider]}…`,
+                        },
+                      ]);
                       const trimmedNotes = notes.trim();
                       const request = {
                         ...newRequest(
@@ -217,9 +280,22 @@ export function SkillWizard(
                           ...(trimmedNotes ? { notes: trimmedNotes } : {}),
                         },
                       };
-                      const response = await api.call("generate_skill_draft", {
+                      const response = await api.generateSkillDraft(
                         request,
-                      });
+                        (event) => {
+                          if (!valid()) return;
+                          setProgress((old) => {
+                            const last = old.at(-1);
+                            if (
+                              last &&
+                              last.stage === event.stage &&
+                              last.detail === event.detail
+                            )
+                              return old;
+                            return [...old, event];
+                          });
+                        },
+                      );
                       assertResponse(
                         response,
                         request,
@@ -242,11 +318,6 @@ export function SkillWizard(
                 </button>
               </div>
             </div>
-            {task.busy && (
-              <button className="secondary" onClick={task.cancel}>
-                Cancel generation
-              </button>
-            )}
           </>
         )}
         {step === 2 && (

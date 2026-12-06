@@ -463,6 +463,69 @@ td {
   margin: 20px 0 12px;
   max-width: 780px;
 }
+.generation-progress {
+  margin: 16px 0 0;
+  padding: 14px 16px;
+  border: 1px solid #c7dad5;
+  border-radius: 7px;
+  background: #f4f9f7;
+}
+.generation-progress-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.generation-progress-header strong {
+  flex: 1;
+  min-width: 220px;
+  font-size: 13px;
+}
+.generation-elapsed {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.progress-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: progress-pulse 1.2s ease-in-out infinite;
+}
+@keyframes progress-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+.generation-steps {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid #dce8e4;
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.generation-steps li {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+}
+.generation-steps li.active {
+  color: var(--ink);
+  font-weight: 500;
+}
+.generation-steps li.done span:first-child {
+  color: var(--accent);
+  font-weight: 700;
+}
 .provider-select {
   max-width: 240px;
   font-size: 12px;

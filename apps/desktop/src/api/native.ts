@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  AiProgress,
+  AiResponse,
   Bridge,
   Commands,
   InstallProgress,
@@ -24,6 +26,14 @@ export const nativeBridge: Bridge = {
       route,
       requestId,
       approvedDigest,
+      progress,
+    });
+  },
+  generateSkillDraft(request, onProgress) {
+    const progress = new Channel<AiProgress>();
+    progress.onmessage = onProgress;
+    return invoke<AiResponse>("generate_skill_draft", {
+      request,
       progress,
     });
   },

@@ -17,7 +17,7 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{
-        Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -87,6 +87,14 @@ pub struct AiRequest {
     pub block_id: Option<String>,
     pub offset: Option<usize>,
 }
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProgress {
+    pub stage: String,
+    pub detail: String,
+}
+pub type ProgressSink = Arc<dyn Fn(AiProgress) + Send + Sync>;
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiResponse {
@@ -317,8 +325,16 @@ impl AppState {
     }
     pub async fn request(
         &self,
+        request: AiRequest,
+        scratch: Option<ApprovedSkill>,
+    ) -> Result<AiResponse> {
+        self.request_with_progress(request, scratch, None).await
+    }
+    pub async fn request_with_progress(
+        &self,
         mut request: AiRequest,
         scratch: Option<ApprovedSkill>,
+        on_progress: Option<ProgressSink>,
     ) -> Result<AiResponse> {
         if request.action == Action::Probe {
             request.doc_id = None;
@@ -393,7 +409,13 @@ impl AppState {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(seconds),
-            self.request_inner(&request, approved.as_ref(), generation, token.clone()),
+            self.request_inner(
+                &request,
+                approved.as_ref(),
+                generation,
+                token.clone(),
+                on_progress,
+            ),
         )
         .await
         .map_err(|_| Error::new("timeout", "Overall AI request deadline exceeded"))?;
@@ -439,7 +461,21 @@ impl AppState {
         approved: Option<&ApprovedSkill>,
         generation: u64,
         token: CancellationToken,
+        on_progress: Option<ProgressSink>,
     ) -> Result<AiResponse> {
+        let emit = |stage: &str, detail: String| {
+            if let Some(cb) = &on_progress {
+                cb(AiProgress {
+                    stage: stage.into(),
+                    detail,
+                });
+            }
+        };
+        let provider_label = match request.provider {
+            Provider::Claude => "Claude Code",
+            Provider::Codex => "OpenAI Codex",
+            Provider::Agy => "Antigravity",
+        };
         if !matches!(request.action, Action::Scratch | Action::Probe)
             && lock(&self.skills)?
                 .active()?
@@ -469,6 +505,7 @@ impl AppState {
         };
         let mut sources = vec![];
         let mut allow_followup = false;
+        let mut total_chunks = 0usize;
         let mut broker = {
             let refs = lock(&self.references)?;
             refs.as_ref()
@@ -477,15 +514,42 @@ impl AppState {
                 })
                 .map(|r| {
                     let mut b = Broker::new(&r.revision);
+                    total_chunks = r.chunk_count();
                     if request.action == Action::SkillDraft {
                         sources = b.seed(r, 6, 8000);
-                        allow_followup = sources.len() < r.chunk_count();
+                        allow_followup = sources.len() < total_chunks;
                     } else {
-                        allow_followup = r.chunk_count() > 0;
+                        allow_followup = total_chunks > 0;
                     }
                     b
                 })
         };
+        if request.action == Action::SkillDraft {
+            if sources.is_empty() {
+                emit(
+                    "references",
+                    "No reference excerpts selected; preparing style instructions…".into(),
+                );
+            } else {
+                let files: std::collections::BTreeSet<_> =
+                    sources.iter().map(|c| c.file.as_str()).collect();
+                emit(
+                    "references",
+                    format!(
+                        "Loaded {} representative {} from {} reference {} ({} total indexed).",
+                        sources.len(),
+                        if sources.len() == 1 {
+                            "excerpt"
+                        } else {
+                            "excerpts"
+                        },
+                        files.len(),
+                        if files.len() == 1 { "file" } else { "files" },
+                        total_chunks
+                    ),
+                );
+            }
+        }
         let initial_evidence = json!({
             "brokerEnabled": allow_followup,
             "round": 0,
@@ -522,6 +586,10 @@ impl AppState {
                 "Install the selected CLI, then run Test connection before sending company data",
             ));
         };
+        emit(
+            "qualify",
+            format!("Verifying {provider_label} CLI isolation settings…"),
+        );
         let mut adapter = Adapter::qualify(
             request.provider,
             executable,
@@ -598,6 +666,30 @@ impl AppState {
                     request.action == Action::SkillDraft && approved.is_none(),
                 )?;
                 adapter.set_schema(&envelope["outputSchema"])?;
+                emit(
+                    "generating",
+                    if !allow_followup {
+                        format!(
+                            "Waiting for {provider_label} to draft your writing skill…"
+                        )
+                    } else if round < 2 {
+                        format!(
+                            "Round {}/3: Waiting for {provider_label} ({} reference {} attached)…",
+                            round + 1,
+                            sources.len(),
+                            if sources.len() == 1 {
+                                "excerpt"
+                            } else {
+                                "excerpts"
+                            }
+                        )
+                    } else {
+                        format!(
+                            "Final round: Waiting for {provider_label} to write the complete skill draft ({} excerpts)…",
+                            sources.len()
+                        )
+                    },
+                );
                 let output = adapter
                     .execute(
                         &envelope,
@@ -607,6 +699,8 @@ impl AppState {
                     )
                     .await?;
                 if matches!(output["kind"].as_str(), Some("search" | "read")) {
+                    let kind = output["kind"].as_str().unwrap_or("");
+                    let query_preview = output["query"].as_str().map(str::to_string);
                     let mut_ref = broker.as_mut().ok_or_else(|| {
                         Error::new("broker_scope", "Research is disabled for this request")
                     })?;
@@ -619,15 +713,42 @@ impl AppState {
                             &output,
                         )?
                     };
+                    let mut added = 0usize;
                     for chunk in chunks {
                         if !sources
                             .iter()
                             .any(|c: &crate::references::Chunk| c.id == chunk.id)
                         {
                             sources.push(chunk);
+                            added += 1;
                         }
                     }
+                    if kind == "search" {
+                        let q = query_preview.unwrap_or_default();
+                        emit(
+                            "research",
+                            format!(
+                                "{provider_label} searched references for \"{q}\" — added {added} new {} ({} total).",
+                                if added == 1 { "excerpt" } else { "excerpts" },
+                                sources.len()
+                            ),
+                        );
+                    } else {
+                        emit(
+                            "research",
+                            format!(
+                                "{provider_label} reviewed referenced excerpts ({} total).",
+                                sources.len()
+                            ),
+                        );
+                    }
                     continue;
+                }
+                if request.action == Action::SkillDraft {
+                    emit(
+                        "validating",
+                        "Validating YAML front matter, required sections, and 12 generalized examples…".into(),
+                    );
                 }
                 prompt::validate_output(request.action.schema(), &output)?;
                 if request.action != Action::SkillDraft && output["snapshot"] != request.snapshot {

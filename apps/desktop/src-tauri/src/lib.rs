@@ -164,10 +164,14 @@ fn get_skill_state(state: State<'_, AppState>) -> Result<SkillState> {
 async fn generate_skill_draft(
     state: State<'_, AppState>,
     mut request: AiRequest,
+    progress: Channel<state::AiProgress>,
 ) -> Result<AiResponse> {
     request.action = prompt::Action::SkillDraft;
     request.doc_id = None;
-    state.request(request, None).await
+    let sink: state::ProgressSink = std::sync::Arc::new(move |event| {
+        let _ = progress.send(event);
+    });
+    state.request_with_progress(request, None, Some(sink)).await
 }
 #[tauri::command]
 fn validate_skill_draft(state: State<'_, AppState>, content: String) -> Result<ApprovedSkill> {

@@ -34,6 +34,10 @@ export interface InstallProgress {
   detail: string;
   digest: string | null;
 }
+export interface AiProgress {
+  stage: string;
+  detail: string;
+}
 export interface ApprovedSkill {
   content: string;
   skillHash: string;
@@ -170,6 +174,10 @@ export interface Bridge {
     approvedDigest: string | null,
     progress: (event: InstallProgress) => void,
   ): Promise<ProviderStatus>;
+  generateSkillDraft(
+    request: AiRequest,
+    progress: (event: AiProgress) => void,
+  ): Promise<AiResponse>;
 }
 export function requestId() {
   return crypto.randomUUID();
