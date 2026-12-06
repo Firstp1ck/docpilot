@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docpilot.local/protocol/v1/edit-proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "snapshot": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      }
+    },
+    "ops": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "replaceText"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000-\\u0008\\u000A-\\u001F\\u0085\\u2028\\u2029\\uFFFE\\uFFFF]*$"
+              }
+            },
+            "required": [
+              "op",
+              "target",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "setParagraphStyle"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "style": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            },
+            "required": [
+              "op",
+              "target",
+              "style"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "setList"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "kind": {
+                "enum": [
+                  "bullet",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "target",
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "insertParagraphAfter"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000-\\u0008\\u000A-\\u001F\\u0085\\u2028\\u2029\\uFFFE\\uFFFF]*$"
+              },
+              "style": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            },
+            "required": [
+              "op",
+              "target",
+              "text",
+              "style"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "replaceWithTable"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 12,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 4096,
+                    "pattern": "^[^\\u0000-\\u0008\\u000A-\\u001F\\u0085\\u2028\\u2029\\uFFFE\\uFFFF]*$"
+                  }
+                }
+              }
+            },
+            "required": [
+              "op",
+              "target",
+              "rows"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "v",
+    "snapshot",
+    "sources",
+    "ops"
+  ]
+}

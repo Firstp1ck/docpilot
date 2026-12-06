@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "snapshot": "s1",
+  "sources": [],
+  "ops": [
+    {
+      "op": "replaceText",
+      "target": "p2",
+      "text": "Review the record."
+    },
+    {
+      "op": "setList",
+      "target": "p2",
+      "kind": "number"
+    }
+  ]
+}

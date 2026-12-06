@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docpilot.local/protocol/v1/completion",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "snapshot": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "suffix": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u0008\\u000A-\\u001F\\u0085\\u2028\\u2029\\uFFFE\\uFFFF]*$"
+    }
+  },
+  "required": [
+    "v",
+    "snapshot",
+    "suffix"
+  ]
+}

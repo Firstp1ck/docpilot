@@ -1,0 +1,20 @@
+{
+  "name": "docpilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:protocol": "vitest run protocol",
+    "build:plugin": "node plugins/docpilot/build.mjs",
+    "test:host": "node tests/host/qualification.mjs",
+    "fixtures": "python3 tests/fixtures/generate.py"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "ajv": "8.20.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  }
+}
