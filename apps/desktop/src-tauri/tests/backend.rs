@@ -530,7 +530,13 @@ async fn providers_all_three_broker_multi_file_research_a_plus_b_not_c() {
 async fn providers_reject_denial_malformed_flood_timeout_and_redact_stderr() {
     let temp = tempfile::tempdir().unwrap();
     let approved = skill::validate(&skill_text("Use concise prose."), &[]).unwrap();
-    for case in ["denied", "malformed", "flood", "timeout", "stderr"] {
+    for (case, expected_code) in [
+        ("denied", "provider_denied"),
+        ("malformed", "provider_output"),
+        ("flood", "output_limit"),
+        ("timeout", "timeout"),
+        ("stderr", "provider_failure"),
+    ] {
         let envelope = prompt::build(
             Action::Chat,
             Some(&approved),
@@ -553,13 +559,22 @@ async fn providers_reject_denial_malformed_flood_timeout_and_redact_stderr() {
             .execute(
                 &envelope,
                 &temp.path().join("jobs"),
-                Duration::from_millis(150),
+                if case == "timeout" {
+                    Duration::from_millis(150)
+                } else {
+                    Duration::from_secs(3)
+                },
                 CancellationToken::new(),
             )
             .await
             .unwrap_err();
+        assert_eq!(e.code, expected_code, "{case}: {e}");
         assert!(!e.message.contains("secret-fixture-token"));
         assert!(!e.message.contains("someone@"));
+        if case == "stderr" {
+            assert!(e.message.contains("stderr suppressed"));
+        }
+        assert_eq!(fs::read_dir(temp.path().join("jobs")).unwrap().count(), 0);
     }
 }
 #[cfg(unix)]
@@ -665,7 +680,14 @@ fn providers_cache_is_document_scoped_bounded_and_invalidated() {
             .is_none()
     );
     assert!(cache.get(&key).is_some());
-    assert!(cache.get(&CacheKey { thinking_effort: Some(providers::ThinkingEffort::Low), ..key.clone() }).is_none());
+    assert!(
+        cache
+            .get(&CacheKey {
+                thinking_effort: Some(providers::ThinkingEffort::Low),
+                ..key.clone()
+            })
+            .is_none()
+    );
     assert!(
         cache
             .get(&CacheKey {
@@ -1160,13 +1182,6 @@ fn section_header_owners_and_relationship_target_roles_are_checked() {
             .into_bytes(),
     );
     assert!(validate_docx_package(&repackage(&wrong_role), None).is_err());
-    assert!(
-        std::process::Command::new("python3")
-            .arg(root().join("tests/e2e/test_docx_oracle.py"))
-            .status()
-            .unwrap()
-            .success()
-    );
 }
 #[test]
 fn first_comment_requires_connected_document_comments_relationship() {
@@ -1693,12 +1708,22 @@ fn codex_schema_wraps_root_union_and_infers_enum_types() {
     assert!(should_unwrap);
     assert_eq!(wrapped["type"], "object");
     assert_eq!(wrapped["required"], json!(["response"]));
-    assert_eq!(wrapped["properties"]["response"]["anyOf"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        wrapped["properties"]["response"]["anyOf"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(
         wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"]["enum"],
         json!([1, 2, 3, 4, 5, 6])
     );
-    assert!(wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"].get("minimum").is_none());
+    assert!(
+        wrapped["properties"]["response"]["anyOf"][1]["properties"]["limit"]
+            .get("minimum")
+            .is_none()
+    );
 
     let (edit, edit_unwrap) =
         docpilot_lib::providers::codex_compatible_schema(&prompt::schema("edit-proposal").unwrap());

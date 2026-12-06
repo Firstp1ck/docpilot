@@ -70,10 +70,11 @@ The diagnostic editor harness at `/?mode=qualification` is available only in bro
 
 ```bash
 npm run test:protocol  # JSON schemas and proposal validation
+npm run test:oracle    # independent Python OOXML oracle counterexamples
 npm run test:setup     # bridge/skill tests plus native fake-CLI, reference and recovery tests
 npm run build:desktop  # production frontend bundle
 npm run check         # typecheck, protocol, setup, build, Cargo tests, strict Clippy
-npm run test:editor   # 16 real-editor DOCX qualification tests and independent OOXML checks
+npm run test:editor   # real-editor DOCX qualification and independent OOXML checks
 npm run test:e2e      # full app workflows, responsive checks and screenshots
 ```
 
@@ -81,7 +82,7 @@ On FirstpickEOS, prefix all npm, Cargo and Playwright commands with `t3-build`, 
 
 For native development without a global CLI installation, install a Tauri v2 CLI in an approved external toolchain location and invoke its `dev` command from `apps/desktop/src-tauri/` while the Vite server runs. The root package currently pins only the frontend API package, not a Tauri CLI. A production frontend build alone does not create a desktop executable or an installer.
 
-Full-app evidence is written to `/mnt/SSD_NVME_4TB/Development/Build/tmp/docpilot-e2e/`. Editor qualification evidence is written to `/mnt/SSD_NVME_4TB/Development/Build/tmp/docpilot-superdoc-qual/`. Both suites use one Chromium worker and no retries. Full-app tests assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
+The browser suites start their own server on port 1421, leaving the development server on port 1420 available. Evidence is written under the system temporary directory, in `docpilot-e2e/` for full-app tests and `docpilot-superdoc-qual/` for editor qualification. On FirstpickEOS, `t3-build` places these under `/mnt/SSD_NVME_4TB/Development/Build/tmp/`. Both suites use one Chromium worker and no retries. Full-app tests assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
 
 ## Dependencies and licensing
 

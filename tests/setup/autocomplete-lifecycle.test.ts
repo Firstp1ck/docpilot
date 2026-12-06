@@ -5,7 +5,10 @@ import { AutocompleteController } from "../../apps/desktop/src/editor/Autocomple
 function fixture(failRollback = false) {
   let text = "BASE";
   let release!: () => void;
-  let rollbackStarted = false;
+  let startRollback!: () => void;
+  const rollbackStarted = new Promise<void>((resolve) => {
+    startRollback = resolve;
+  });
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -31,7 +34,7 @@ function fixture(failRollback = false) {
             };
           },
           rollbackTemporary: async () => {
-            rollbackStarted = true;
+            startRollback();
             await gate;
             if (failRollback) throw new Error("rollback failed");
             text = "BASE";
@@ -62,7 +65,7 @@ function fixture(failRollback = false) {
     instance,
     release,
     text: () => text,
-    rollbackStarted: () => rollbackStarted,
+    rollbackStarted,
   };
 }
 
@@ -77,13 +80,13 @@ it("a replacement controller waits for the retiring controller's asynchronous pr
   const waiting = replacement.settled().then(() => {
     ready = true;
   });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(f.rollbackStarted()).toBe(true);
+  await f.rollbackStarted;
   expect(ready).toBe(false);
   f.release();
   await waiting;
   expect(f.text()).toBe("BASE");
+  replacement.dispose();
+  await replacement.settled();
 });
 
 it("a replacement controller preserves a failed preview cleanup barrier", async () => {
@@ -105,8 +108,7 @@ it("cleanup stays awaitable after inference is disabled and no replacement contr
   const waiting = AutocompleteController.settledFor(f.instance).then(() => {
     ready = true;
   });
-  await Promise.resolve();
-  await Promise.resolve();
+  await f.rollbackStarted;
   expect(ready).toBe(false);
   f.release();
   await waiting;

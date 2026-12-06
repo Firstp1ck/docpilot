@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:protocol": "vitest run protocol",
+    "test:oracle": "python3 tests/e2e/test_docx_oracle.py",
     "fixtures": "python3 tests/fixtures/generate.py",
     "dev:editor": "vite --config apps/desktop/vite.config.ts",
     "test:editor": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin docx-validate && playwright test --config tests/e2e/playwright.config.ts",
@@ -12,7 +13,7 @@
     "build:desktop": "vite build --config apps/desktop/vite.config.ts",
     "test:setup": "vitest run tests/setup && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test backend",
     "test:e2e": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin docx-validate && playwright test --config tests/e2e/app.config.ts",
-    "check": "tsc --noEmit && npm run test:protocol && npm run test:setup && npm run build:desktop && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings"
+    "check": "tsc --noEmit && vitest run && npm run test:oracle && npm run build:desktop && npm run check:rust && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

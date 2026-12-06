@@ -172,6 +172,7 @@ function oracle(path: string) {
   return JSON.parse(
     execFileSync("python3", [resolve(root, "tests/e2e/docx-oracle.py"), path], {
       encoding: "utf8",
+      timeout: 10000,
     }),
   );
 }
@@ -188,7 +189,7 @@ async function save(page: Page, name: string) {
   const validation = execFileSync(
     resolve(root, "apps/desktop/src-tauri/target/debug/docx-validate"),
     [path, resolve(root, "tests/fixtures/docx/human-review.docx")],
-    { encoding: "utf8" },
+    { encoding: "utf8", timeout: 10000 },
   );
   await writeFile(path + ".rust-validation.json", validation);
   const result = oracle(path);
@@ -432,6 +433,8 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   await page.getByRole("checkbox", { name: /I allow Claude Code/ }).check();
   await back(page);
   await open(page);
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  const originalText = await body.innerText();
   await compose(page);
   const instruction = page.getByRole("textbox", { name: "AI instruction" });
   await instruction.fill(
@@ -471,6 +474,7 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   }
   await shot(page, "07-review-proposal");
   await page.getByRole("button", { name: /^Reject all/ }).click();
+  await expect(body).toHaveText(originalText, { useInnerText: true });
   await page
     .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
     .last()
@@ -504,6 +508,9 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
     .click();
   await checkpoint(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("button", { name: "Resume Draft", exact: true }).click();
+  await expect(body).toHaveText(originalText, { useInnerText: true });
 });
 test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provider switch invalidates", async ({
   page,
@@ -514,6 +521,7 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
     name: "SuperDoc body (v2)",
     exact: true,
   });
+  const originalText = await body.innerText();
   await body.click();
   await page.keyboard.press("Control+End");
   await continuation(page);
@@ -525,6 +533,7 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
+  await expect(body).toHaveText(originalText, { useInnerText: true });
   await continuation(page);
   await expect(
     page.getByRole("status", { name: "Continuation suggestion" }),
@@ -534,6 +543,8 @@ test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provi
     page.getByRole("status", { name: "Continuation suggestion" }),
   ).toHaveCount(0);
   await expect(body).toContainText("Continue carefully.");
+  const accepted = await save(page, "autocomplete-accepted-once");
+  expect(accepted.result.finalParagraphs.join("\n").match(/Continue carefully\./g)).toHaveLength(1);
   await continuation(page);
   await provider(page, "OpenAI Codex");
   await compose(page);
@@ -1510,6 +1521,8 @@ test("Settings preserves dirty editor, checkpoint freshness and provider prefere
   await expect(
     page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
   ).not.toBeChecked();
+  await page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }).check();
+  await expect(page.getByRole("checkbox", { name: /I allow OpenAI Codex/ })).toBeChecked();
   await back(page);
   await checkpoint(page);
   await body.getByText("obsolete value", { exact: true }).click();
@@ -2354,7 +2367,7 @@ test("grey continuation is inline, dismisses on typing, stays out of saves and a
     });
     const path = `${appEvidence}/${name}.docx`;
     await writeFile(path, Buffer.from(bytes));
-    execFileSync(resolve(root, "apps/desktop/src-tauri/target/debug/docx-validate"), [path, resolve(root, "tests/fixtures/docx/human-review.docx")]);
+    execFileSync(resolve(root, "apps/desktop/src-tauri/target/debug/docx-validate"), [path, resolve(root, "tests/fixtures/docx/human-review.docx")], { timeout: 10000 });
     return { result: oracle(path) };
   };
   const accepted = await storedCheckpoint("inline-accepted");

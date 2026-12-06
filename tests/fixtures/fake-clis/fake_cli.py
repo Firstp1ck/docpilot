@@ -59,7 +59,7 @@ def main(provider):
     if case == 'flood':
         print('x' * (3*1024*1024)); return
     if case == 'stderr':
-        print('Authorization: Bearer secret-fixture-token contact someone@example.invalid', file=sys.stderr)
+        print('Private diagnostic: secret-fixture-token contact someone@example.invalid', file=sys.stderr)
         sys.exit(1)
     if case == 'broker':
         evidence = data['evidence']

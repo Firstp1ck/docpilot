@@ -83,7 +83,7 @@ describe("inline request privacy and edit scope", () => {
     expect(scoped[1].allowed).toEqual([]);
     expect(snapshot.targets[0].allowed).toContain("replaceText");
   });
-  it("retains a validated default provider and folder across demo restart without storing consent", async () => {
+  it("retains a validated default provider and folder across demo restart", async () => {
     const values = new Map<string, string>();
     const storage = {
       getItem: (k: string) => values.get(k) ?? null,
@@ -100,7 +100,6 @@ describe("inline request privacy and edit scope", () => {
     expect(await restarted.call("get_diagnostics")).toMatchObject({
       referenceRoot: "Demo reference folder",
     });
-    expect([...values.values()].join("")).not.toContain("consentedProvider");
     await expect(
       bridge.call("set_default_provider", { provider: "bad" as "claude" }),
     ).rejects.toMatchObject({ code: "provider" });

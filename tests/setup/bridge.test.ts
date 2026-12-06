@@ -203,7 +203,9 @@ describe("browser demo contracts, separately backed by the native backend suite"
   it("retains exact opened bytes, checkpoints and recovered sessions across restart; reports collisions", async () => {
     const { bridge, restart } = setup();
     const opened = (await bridge.call("open_document"))!;
-    expect(opened.bytes.slice(0, 2)).toEqual([80, 75]);
+    const original = [...await readFile(new URL("../fixtures/docx/human-review.docx", import.meta.url))];
+    expect(opened.bytes).toEqual(original);
+    expect(opened.session.originalHash).toBe(createHash("sha256").update(new Uint8Array(original)).digest("hex"));
     const checkpoint = await bridge.call("save_working_copy_bytes", {
       sessionId: opened.session.id,
       bytes: opened.bytes,

@@ -24,7 +24,17 @@ describe("inference preferences", () => {
       model: undefined,
       thinkingEffort: undefined,
     });
-    expect(inferenceProfiles()).toEqual(inferenceProfiles(null));
+    for (const saved of [undefined, null, {}]) {
+      const defaults = inferenceProfiles(saved);
+      for (const provider of ["claude", "codex", "agy"] as const) {
+        for (const purpose of ["ai", "continuation"] as const) {
+          expect(inferenceParams(defaults[provider][purpose])).toEqual({
+            model: undefined,
+            thinkingEffort: undefined,
+          });
+        }
+      }
+    }
   });
   it("rejects invalid persisted model and effort values before constructing a request", () => {
     const profiles = inferenceProfiles({

@@ -22,7 +22,7 @@ function editor() {
     },
   };
   return {core: new EditorCore({activeEditor: {doc}} as unknown as SuperDoc, "session", "skill"),
-    typeElsewhere: () => {texts[1] += " human edit"; revision++;}, mutations: () => mutations};
+    typeElsewhere: () => {texts[1] += " human edit"; revision++;}, mutations: () => mutations, texts: () => [...texts]};
 }
 describe("proposal snapshot lifecycle", () => {
   it("refuses an unchanged target after typing in another paragraph, without mutation", async () => {
@@ -31,20 +31,24 @@ describe("proposal snapshot lifecycle", () => {
     e.typeElsewhere();
     await expect(e.core.apply({v: 1, snapshot: snapshot.id, sources: [], ops: [{op: "replaceText", target: "b0", text: "AI text"}]})).rejects.toThrow(/Stale snapshot.*changed/);
     expect(e.mutations()).toBe(0);
+    expect(e.texts()).toEqual(["First paragraph", "Unrelated paragraph human edit"]);
   });
   it("invalidates outstanding snapshots on a human update", async () => {
     const e = editor(), snapshot = await e.core.snapshot();
     e.core.invalidateSnapshots();
     await expect(e.core.apply({v: 1, snapshot: snapshot.id, sources: [], ops: [{op: "replaceText", target: "b0", text: "AI text"}]})).rejects.toThrow(/Snapshot expired/);
     expect(e.mutations()).toBe(0);
+    expect(e.texts()).toEqual(["First paragraph", "Unrelated paragraph"]);
   });
   it("accepts remaining cards only after binding them to the new owned-transaction snapshot", async () => {
     const e = editor(), first = await e.core.snapshot();
     await e.core.apply({v: 1, snapshot: first.id, sources: [], ops: [{op: "replaceText", target: "b0", text: "First accepted"}]});
+    await expect(e.core.apply({v: 1, snapshot: first.id, sources: [], ops: [{op: "replaceText", target: "b1", text: "Second accepted"}]})).rejects.toThrow(/Snapshot expired|Stale snapshot/);
     const rebound = await e.core.snapshot();
     expect(rebound.revision).not.toBe(first.revision);
     await e.core.apply({v: 1, snapshot: rebound.id, sources: [], ops: [{op: "replaceText", target: "b1", text: "Second accepted"}]});
     expect(e.mutations()).toBe(2);
+    expect(e.texts()).toEqual(["First accepted", "Second accepted"]);
   });
 });
 it("always selects App in a Tauri runtime even with the qualification query and test opt-in", () => {

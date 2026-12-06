@@ -1,6 +1,8 @@
 import { defineConfig } from "@playwright/test";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 export const appEvidence =
-  "/mnt/SSD_NVME_4TB/Development/Build/tmp/docpilot-e2e";
+  join(tmpdir(), "docpilot-e2e");
 export default defineConfig({
   testDir: ".",
   globalSetup: "./native-checkpoint.setup.ts",
@@ -11,7 +13,7 @@ export default defineConfig({
   retries: 0,
   timeout: 45000,
   use: {
-    baseURL: "http://127.0.0.1:1420",
+    baseURL: "http://127.0.0.1:1421",
     headless: true,
     viewport: { width: 1440, height: 900 },
     permissions: ["clipboard-read", "clipboard-write"],
@@ -20,8 +22,9 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "npm run dev:editor",
-    url: "http://127.0.0.1:1420",
+    cwd: resolve(import.meta.dirname, "../.."),
+    command: "node node_modules/vite/bin/vite.js --config tests/e2e/vite.config.ts --bypass-lock",
+    url: "http://127.0.0.1:1421",
     reuseExistingServer: false,
     timeout: 30000,
   },

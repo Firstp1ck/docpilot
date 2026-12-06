@@ -10,19 +10,31 @@ describe('golden protocol v1',()=>{
 const base={v:1,snapshot:'s1',sources:[],ops:[{op:'replaceText',target:'p2',text:'Review the record.'}]};
 const context:ProposalContext={snapshot:'s1',targets:{p2:{allowed:['replaceText','setList','replaceWithTable'],start:4,end:9,story:'body'},p3:{allowed:['replaceText'],start:8,end:12,story:'body'}},styles:new Set(['Heading1']),issuedSources:new Set(['c1'])};
 it('rejects stale snapshots, unknown targets and unissued citations',()=>{
- for(const change of [{snapshot:'stale'},{sources:['c2']},{ops:[{op:'replaceText',target:'missing',text:'x'}]}])expect(()=>validateProposal({...base,...change},context)).toThrow();
+ expect(()=>validateProposal(base,context)).not.toThrow();
+ for(const [change,error] of [
+  [{snapshot:'stale'},'Stale snapshot'],
+  [{sources:['c2']},'Unissued source'],
+  [{ops:[{op:'replaceText',target:'missing',text:'x'}]},'Unsupported target or operation'],
+ ] as const)expect(()=>validateProposal({...base,...change},context)).toThrow(error);
 });
 it('rejects duplicate operations and overlapping handles',()=>{
- expect(()=>validateProposal({...base,ops:[...base.ops,...base.ops]},context)).toThrow();
- expect(()=>validateProposal({...base,ops:[...base.ops,{op:'replaceText',target:'p3',text:'x'}]},context)).toThrow();
+ expect(()=>validateProposal({...base,ops:[...base.ops,...base.ops]},context)).toThrow('Duplicate operation');
+ expect(()=>validateProposal({...base,ops:[...base.ops,{op:'replaceText',target:'p3',text:'x'}]},context)).toThrow('Overlapping targets');
 });
 it('coalesces text and native list on one target',()=>{
- const p=validateProposal({...base,ops:[...base.ops,{op:'setList',target:'p2',kind:'number'}]},context);expect(coalesceCards(p)).toHaveLength(1);
+ const p=validateProposal({...base,sources:['c1'],ops:[...base.ops,{op:'setList',target:'p2',kind:'number'}]},context);
+ expect(coalesceCards(p)).toEqual([{
+  id:expect.any(String),target:'p2',sources:['c1'],ops:[
+   {op:'replaceText',target:'p2',text:'Review the record.'},
+   {op:'setList',target:'p2',kind:'number'},
+  ],
+ }]);
 });
 it('rejects nonrectangular tables, huge payloads and lone surrogates',()=>{
- expect(()=>validate('edit-proposal',{...base,ops:[{op:'replaceWithTable',target:'p2',rows:[['a'],['b','c']]}]})).toThrow();
- expect(()=>validate('completion',{v:1,snapshot:'s1',suffix:'x'.repeat(300000)})).toThrow();
- expect(()=>validate('completion',{v:1,snapshot:'s1',suffix:'\ud800'})).toThrow();
+ expect(()=>validate('edit-proposal',{...base,ops:[{op:'replaceWithTable',target:'p2',rows:[['a'],['b','c']]}]})).toThrow('Table rows must have equal widths');
+ // Each operation meets the schema limits; only the combined wire size exceeds 256 KiB.
+ expect(()=>validate('edit-proposal',{...base,ops:Array.from({length:64},(_,i)=>({op:'replaceText',target:`p${i}`,text:'x'.repeat(4096)}))})).toThrow('Payload exceeds 256 KiB');
+ expect(()=>validate('completion',{v:1,snapshot:'s1',suffix:'\ud800'})).toThrow('Unpaired Unicode surrogate');
 });
 it('enforces Unicode scalar completion length and rejects paragraph breaks',()=>{
  expect(()=>validate('completion',{v:1,snapshot:'s1',suffix:'😀'.repeat(160)})).not.toThrow();
