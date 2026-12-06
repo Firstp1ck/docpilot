@@ -52,8 +52,8 @@ export function demoInstallPlan(
   provider: Provider,
   route: InstallRoute,
 ): InstallPlan {
-  if (route === "npm" && provider !== "codex")
-    failure("installer_route", "This provider has no npm installer route");
+  if (route !== "native" && route !== "script")
+    failure("installer_route", "Unsupported installer route");
   const script =
     route === "script" || (route === "native" && provider !== "claude");
   return {
@@ -67,9 +67,7 @@ export function demoInstallPlan(
           "-File",
           "<private-staging>/installer.ps1",
         ]
-      : route === "npm"
-        ? ["npm", "install", "-g", "@openai/codex"]
-        : [
+      : [
             "winget",
             "install",
             "--exact",

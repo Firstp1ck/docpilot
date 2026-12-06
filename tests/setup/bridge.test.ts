@@ -185,13 +185,8 @@ describe("browser demo contracts, separately backed by the native backend suite"
       authState: "signed_in",
       healthState: "ready",
     });
-    expect(demoInstallPlan("codex", "npm").command).toEqual([
-      "npm",
-      "install",
-      "-g",
-      "@openai/codex",
-    ]);
-    expect(() => demoInstallPlan("claude", "npm")).toThrow();
+    expect(demoInstallPlan("codex", "native").scriptUrl).toBe("https://chatgpt.com/codex/install.ps1");
+    expect(() => demoInstallPlan("codex", "npm" as never)).toThrow();
     const progress = vi.fn();
     await expect(
       bridge.install("codex", "script", crypto.randomUUID(), null, progress),

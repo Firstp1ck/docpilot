@@ -4,7 +4,7 @@ export const providerNames: Record<Provider, string> = {
   codex: "OpenAI Codex",
   agy: "Antigravity",
 };
-export type InstallRoute = "native" | "script" | "npm";
+export type InstallRoute = "native" | "script";
 export interface ProviderStatus {
   provider: Provider;
   executable: string | null;

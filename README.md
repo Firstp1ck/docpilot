@@ -4,26 +4,41 @@ DocPilot is a desktop Word-document editor for company users. Open a `.docx`, ed
 
 Your original file stays untouched. DocPilot keeps a separate working copy, saves checkpoints for recovery, and saves a reviewed copy under a new name. You can edit and save without connecting AI.
 
-**Current status:** development build, verified with synthetic documents on Linux Chromium. No Windows installer or release package is available yet. Windows, native WebView and Microsoft Word qualification must pass before company deployment.
+**Current status:** development build, verified with synthetic documents on Linux Chromium. NSIS installer source is available; no qualified Windows release package is available yet. Windows, native WebView and Microsoft Word qualification must pass before company deployment.
 
 ## Windows setup
 
-When a qualified desktop package is available, install the DocPilot application supplied by your IT team. DocPilot embeds its editor; it does not require Word, an Office add-in, a plugin folder or another desktop editor. AI features require one of the supported command-line tools and an account that can use it.
+Run the DocPilot NSIS setup executable. It installs DocPilot for the current user, checks WebView2 and installs the bundled runtime if missing. The embedded editor needs no Word, Office add-in, Python, Node.js or npm on the user's computer.
 
-1. Open DocPilot. The first screen is **Create your writing and formatting skill**.
-2. Connect Claude Code, OpenAI Codex or Antigravity. Expand **Install or update CLI** to see the exact installation command. Choose the route your IT team approves.
-3. Copy the authentication command, or choose **Open Terminal** and sign in there. Return to DocPilot and choose **Test connection**. Installation, sign-in and service readiness have separate status fields.
-4. Continue through the writing-skill setup below. To start editing immediately, choose **Open a document without AI**.
+The **Choose components** page offers **Codex CLI**, **Claude Code** and **Antigravity CLI** as optional, initially unchecked selections. Choose any tools you want to connect. Setup checks existing installations, installs missing selections without terminal windows, shows progress and output in its details view, and verifies each executable afterward. Claude Code uses WinGet; setup installs Microsoft's App Installer and its dependencies if WinGet is missing. Codex and Antigravity use their vendors' standalone Windows installers. Optional downloads require internet access; the core app and bundled WebView2 can be installed offline.
 
-| Tool                   | Windows installation route                           | Authentication command |
-| ---------------------- | ---------------------------------------------------- | ---------------------- |
-| Claude Code (`claude`) | Native `winget` installer, or verified vendor script | `claude auth login`    |
-| OpenAI Codex (`codex`) | Verified vendor script; managed Node/npm fallback    | `codex login`          |
-| Antigravity (`agy`)    | Verified vendor script                               | `agy`                  |
+A required runtime failure stops setup. For an optional tool failure, **Retry** tries again, **Ignore** skips that tool, and **Abort** stops setup. Skipped tools are reported before setup closes. Run setup again to add them later. Existing CLIs and shared runtimes remain installed when you uninstall DocPilot; application data is preserved by default. Managed Windows policies can prevent dependency installation; setup reports the failure rather than silently marking the component installed.
 
-The native Claude plan is `winget install --exact --id Anthropic.ClaudeCode --source winget`. The Codex npm fallback is `npm install -g @openai/codex`. Script plans use a private staged file and `powershell.exe -NoLogo -NoProfile -File <private-staging>/installer.ps1`; that placeholder is a preview, not a path to paste into a terminal. The app shows the fixed vendor download URL and requires a matching IT-approved SHA-256 digest before executing a script. Obtain that digest from IT. DocPilot never pipes a download into `iex` or changes execution policy.
+After setup, open DocPilot, sign in to your selected providers from **AI provider** settings and choose **Test connection**. Authentication remains a separate user action and may open the provider's sign-in terminal or browser. The installer never starts authentication. To use DocPilot without AI, choose **Open a document without AI**.
 
-On a managed computer, use **Copy command** for IT review or ask IT to install the tool. In-app installation is Windows-only. Authentication opens a neutral app-owned directory, not your document or reference folder. If a connection reports **incompatible**, the installed CLI could not meet DocPilot's isolation requirements. Do not disable those restrictions to make the test pass. Real provider versions and accounts still require qualification; the automated tests use deterministic fake CLIs.
+| Optional tool | Installation source | Authentication command |
+| --- | --- | --- |
+| Claude Code (`claude`) | WinGet package `Anthropic.ClaudeCode` | `claude auth login` |
+| OpenAI Codex (`codex`) | `https://chatgpt.com/codex/install.ps1` | `codex login` |
+| Antigravity (`agy`) | `https://antigravity.google/cli/install.ps1` | `agy` |
+
+Setup stages vendor scripts locally and runs them with a process-only execution-policy bypass. It does not change the machine's persistent execution policy or ask users to supply hashes. Microsoft App Installer packages are registered through Windows package-signature validation. Provider compatibility and isolation requirements are still checked by the app; an installed CLI is not automatically a qualified connection.
+
+### Build the Windows installer
+
+On **x64 Windows**, install the project's pinned Node/npm versions, a compatible Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. These are build-machine tools. From the repository root:
+
+```powershell
+npm ci
+npm run check:installer
+npm run build:windows
+```
+
+The pinned Tauri CLI builds the frontend and native executable and bundles NSIS. The installer is written under `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The build downloads WebView2's offline installer. The NSIS template comes from `TEMPLATE-TauriDjangoReactTailwind`, matches Tauri CLI 2.12.4, and retains its in-place upgrade default. Its Django backend hooks are not used. Refresh the upstream template and reapply the marked DocPilot changes whenever updating the CLI.
+
+For unattended deployment, `/S` installs only the required app/runtime components. Add `/CODEX`, `/CLAUDE` or `/ANTIGRAVITY` to request optional tools, for example `DocPilot_0.1.0_x64-setup.exe /S /CODEX /CLAUDE`. Requested component failures return a nonzero exit code without prompting. A failed optional component can leave DocPilot installed; rerunning setup verifies installed tools before retrying missing ones.
+
+Installer helper tests use the shipped PowerShell and C# process runner. On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/installer/dependencies.Tests.ps1 -Scratch <disposable-directory>`. On Linux, PowerShell 7 can run the portable tests; AppX registration, Windows Job Object cleanup, absence of visible consoles and native installer screens require Windows qualification. `NSIS_BIN=<makensis> npm run test:installer-template -- <disposable-directory>` compiles the actual template with inert fixture payloads and pinned upstream support files; it downloads those support files and requires NSIS to be installed. Set `NSISDIR` if using a portable NSIS installation. The generated fixture is not a DocPilot installer and must not be distributed. `NSIS_BIN=<makensis> npm run test:installer-results -- <disposable-directory>` executes the real required-runtime result gate against success, numeric failure, launch error and timeout. It runs on Windows, or under Wine with a disposable prefix and headless display on Linux.
 
 ## Create and maintain your writing skill
 
@@ -80,7 +95,7 @@ npm run test:e2e      # full app workflows, responsive checks and screenshots
 
 On FirstpickEOS, prefix all npm, Cargo and Playwright commands with `t3-build`, including installation and the development server. Keep that host launcher out of project scripts. Run only one heavy Rust invocation at a time, with at most four Cargo workers. Both browser suites build the Rust `docx-validate` oracle before running their downloaded DOCX checks.
 
-For native development without a global CLI installation, install a Tauri v2 CLI in an approved external toolchain location and invoke its `dev` command from `apps/desktop/src-tauri/` while the Vite server runs. The root package currently pins only the frontend API package, not a Tauri CLI. A production frontend build alone does not create a desktop executable or an installer.
+For native development, run the pinned local Tauri CLI with `npx tauri dev` from `apps/desktop/` while the Vite server runs. A production frontend build alone does not create a desktop executable or an installer; use `npm run build:windows` on x64 Windows for NSIS packaging.
 
 The browser suites start their own server on port 1421, leaving the development server on port 1420 available. Evidence is written under the system temporary directory, in `docpilot-e2e/` for full-app tests and `docpilot-superdoc-qual/` for editor qualification. On FirstpickEOS, `t3-build` places these under `/mnt/SSD_NVME_4TB/Development/Build/tmp/`. Both suites use one Chromium worker and no retries. Full-app tests assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
 
@@ -96,8 +111,8 @@ Linux verification covers the TypeScript bridge and UI, native backend tests and
 
 Before a Windows release, complete and record each of these gates:
 
-- [ ] Build and package on supported Windows 10/11 versions; test WebView2, application-data permissions, CSP, native open/save dialogs and paths containing spaces or non-ASCII characters.
-- [ ] Qualify the native, verified-script and managed-Node install routes with IT-approved script digests, cancellation, policy denial and neutral-directory authentication.
+- [ ] Build and package on supported Windows 10/11 x64 versions; test WebView2, application-data permissions, CSP, native open/save dialogs and paths containing spaces or non-ASCII characters.
+- [ ] Qualify NSIS fresh install/upgrade/uninstall, missing WebView2 and WinGet, each optional CLI, background progress with no consoles, retry/skip/abort, silent exit codes, policy denial, and neutral-directory authentication.
 - [ ] Qualify actual supported Claude, Codex and Antigravity versions: required restriction flags, no tools/hooks/plugins/MCP access, independent auth/health errors, Unicode wire formats, timeouts and Windows Job Object process-tree cleanup.
 - [ ] Exercise no-replace publication, collisions, interruption at every publication stage, checkpoint recovery, external file changes and blocked-publication recovery on Windows filesystems.
 - [ ] Open original and exported copies in Microsoft Word. Compare layout, styles, numbering, tables/merges, headers/footers, sections, fields, images, human revisions and comments, including tracked AI edits. Check final unsaved keystrokes and unchanged source hashes independently.

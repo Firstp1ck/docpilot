@@ -1,10 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   api,
   providerNames,
-  type InstallPlan,
-  type InstallProgress,
-  type InstallRoute,
   type Provider,
   type ProviderStatus,
 } from "../api";
@@ -111,36 +108,12 @@ function ProviderCard({
   checking?: boolean;
 }) {
   const { t, locale } = usePreferences();
-  const [route, setRoute] = useState<InstallRoute>("native"),
-    [plan, setPlan] = useState<InstallPlan>(),
-    [digest, setDigest] = useState(""),
-    [progress, setProgress] = useState<InstallProgress>();
-  const [installId, setInstallId] = useState<string>();
-  const task = useTask([status.provider, route]);
+  const task = useTask([status.provider]);
   const absent = !status.installedVersion;
   const needsUpdate =
     !absent &&
     (!!status.updateAvailable || status.healthState === "incompatible");
   const showInstallUi = absent || needsUpdate;
-  useEffect(() => {
-    if (!showInstallUi) {
-      setPlan(undefined);
-      return;
-    }
-    let live = true;
-    setPlan(undefined);
-    api
-      .call("get_install_plan", { provider: status.provider, route })
-      .then((value) => {
-        if (live) setPlan(value);
-      })
-      .catch((error) => {
-        if (live) task.setError(String(error.message ?? error));
-      });
-    return () => {
-      live = false;
-    };
-  }, [status.provider, route, showInstallUi]);
   const provider = status.provider;
   const authKey = `providers.auth.${status.authState}` as TranslationKey;
   const healthKey = `providers.health.${status.healthState}` as TranslationKey;
@@ -249,105 +222,22 @@ function ProviderCard({
               })
             }
           >
-            {task.busy && !installId
+            {task.busy
               ? t("providers.updating")
               : t("providers.updateCli")}
           </button>
         </div>
       )}
-      {showInstallUi && (
-        <details className="install" open={absent}>
-          <summary>
-            {absent ? t("providers.installCli") : t("providers.manualInstall")}
-          </summary>
-          <p className="muted">{t("providers.windowsInstallNote")}</p>
-          <label>
-            {t("providers.installRoute")}
-            <select
-              aria-label={t("providers.installRouteAria", {
-                provider: providerNames[provider],
-              })}
-              value={route}
-              disabled={task.busy}
-              onChange={(e) => setRoute(e.target.value as InstallRoute)}
-            >
-              <option value="native">{t("providers.route.native")}</option>
-              <option value="script">{t("providers.route.script")}</option>
-              {provider === "codex" && (
-                <option value="npm">{t("providers.route.npm")}</option>
-              )}
-            </select>
-          </label>
-          {plan && (
-            <>
-              <div className="command-plan">
-                <div className="command-plan-row">
-                  <code>{plan.command.join(" ")}</code>
-                  <CopyButton text={plan.command.join(" ")} />
-                </div>
-                {plan.scriptUrl && <p>{plan.scriptUrl}</p>}
-              </div>
-              {plan.requiresDigestApproval && (
-                <label>
-                  {t("providers.digestLabel")}
-                  <input
-                    value={digest}
-                    onChange={(e) => setDigest(e.target.value)}
-                    placeholder={t("providers.digestPlaceholder")}
-                    spellCheck={false}
-                  />
-                  <small>{t("providers.digestHelp")}</small>
-                </label>
-              )}
-              <button
-                disabled={task.busy}
-                onClick={() =>
-                  void task.run(async (id, valid) => {
-                    setInstallId(id);
-                    setProgress(undefined);
-                    try {
-                      const next = await api.install(
-                        provider,
-                        route,
-                        id,
-                        digest || null,
-                        (event) => {
-                          if (valid()) setProgress(event);
-                        },
-                      );
-                      if (valid()) {
-                        onStatus(next);
-                        task.setNotice(t("providers.installFinished"));
-                      }
-                    } finally {
-                      if (valid()) setInstallId(undefined);
-                    }
-                  })
-                }
-              >
-                {t("providers.installCli")}
-              </button>
-            </>
-          )}
-          {progress && (
-            <div role="status" className="install-progress">
-              <strong>{progress.stage}</strong>
-              <p>{progress.detail}</p>
-              {progress.digest && <code>{progress.digest}</code>}
-            </div>
-          )}
-        </details>
-      )}
+      {showInstallUi && <p className="muted install">{t("providers.setupGuide")}</p>}
       {task.busy && (
         <button
           className="secondary small"
           onClick={() => {
             task.cancel();
-            setInstallId(undefined);
             task.setNotice(t("providers.cancelNotice"));
           }}
         >
-          {installId ? t("providers.cancelInstall") : t("providers.cancelAction")}
+          {t("providers.cancelAction")}
         </button>
       )}
       <Feedback error={task.error} notice={task.notice} />

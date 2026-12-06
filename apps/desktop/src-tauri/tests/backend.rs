@@ -640,14 +640,7 @@ fn providers_installer_plans_only_cli_and_no_shell_eval() {
         );
         assert!(plan.requires_digest_approval);
     }
-    assert_eq!(
-        plan(Provider::Codex, InstallRoute::Npm)
-            .unwrap()
-            .command
-            .last()
-            .unwrap(),
-        "@openai/codex"
-    );
+    assert!(serde_json::from_str::<InstallRoute>("\"npm\"").is_err());
 }
 #[test]
 fn providers_cache_is_document_scoped_bounded_and_invalidated() {

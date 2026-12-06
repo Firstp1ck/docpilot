@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 pub enum InstallRoute {
     Native,
     Script,
-    Npm,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,9 +50,6 @@ pub fn plan(provider: Provider, route: InstallRoute) -> Result<InstallPlan> {
         ]
         .map(str::to_string)
         .to_vec(),
-        (InstallRoute::Npm, Provider::Codex) => ["npm", "install", "-g", "@openai/codex"]
-            .map(str::to_string)
-            .to_vec(),
         (InstallRoute::Script, _) | (InstallRoute::Native, _) => [
             "powershell.exe",
             "-NoLogo",
@@ -63,12 +59,6 @@ pub fn plan(provider: Provider, route: InstallRoute) -> Result<InstallPlan> {
         ]
         .map(str::to_string)
         .to_vec(),
-        _ => {
-            return Err(Error::new(
-                "installer_route",
-                "This provider has no npm installer route",
-            ));
-        }
     };
     let script = command[0] == "powershell.exe";
     Ok(InstallPlan {
@@ -167,28 +157,6 @@ pub async fn install(
                 "-NoProfile".into(),
                 "-File".into(),
                 path.to_string_lossy().into_owned(),
-            ],
-        )
-    } else if matches!(plan.route, InstallRoute::Npm) {
-        // Resolve npm's JS entry point; never execute a CMD wrapper with a shell.
-        let node = system_program("node.exe")?;
-        let cli = node
-            .parent()
-            .unwrap()
-            .join("node_modules/npm/bin/npm-cli.js");
-        if !cli.is_file() {
-            return Err(Error::new(
-                "installer_prerequisite",
-                "Managed Node/npm is required for the npm fallback",
-            ));
-        }
-        (
-            node,
-            vec![
-                cli.to_string_lossy().into_owned(),
-                "install".into(),
-                "-g".into(),
-                "@openai/codex".into(),
             ],
         )
     } else {

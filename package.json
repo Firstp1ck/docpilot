@@ -13,14 +13,20 @@
     "build:desktop": "vite build --config apps/desktop/vite.config.ts",
     "test:setup": "vitest run tests/setup && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test backend",
     "test:e2e": "cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --bin docx-validate && playwright test --config tests/e2e/app.config.ts",
-    "check": "tsc --noEmit && vitest run && npm run test:oracle && npm run build:desktop && npm run check:rust && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings"
+    "check": "tsc --noEmit && vitest run && npm run test:oracle && npm run build:desktop && npm run check:rust && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "build:windows": "node scripts/windows/build.mjs",
+    "check:installer": "node scripts/windows/check.mjs",
+    "test:installer-template": "node tests/installer/compile.mjs",
+    "test:installer-results": "node tests/installer/nsis-results.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
+    "@tauri-apps/cli": "2.12.4",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "ajv": "8.20.0",
+    "handlebars": "4.7.10",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2"

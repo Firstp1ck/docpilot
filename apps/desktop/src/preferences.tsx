@@ -93,6 +93,7 @@ const en = {
   "providers.updating": "Updating…",
   "providers.updateFinished":
     "Update finished. Click Check connections to verify the updated CLI.",
+  "providers.setupGuide": "Run DocPilot Setup again and select this optional AI tool. Setup installs it in the background. On Linux, use your package manager. Return here to sign in and test the connection.",
   "providers.installCli": "Install CLI",
   "providers.manualInstall": "Manual install or update route",
   "providers.windowsInstallNote":
@@ -101,7 +102,6 @@ const en = {
   "providers.installRouteAria": "{provider} install route",
   "providers.route.native": "Native installer",
   "providers.route.script": "Verified script",
-  "providers.route.npm": "Managed Node / npm",
   "providers.digestLabel": "IT-approved SHA-256 digest",
   "providers.digestPlaceholder": "Paste the approved digest",
   "providers.digestHelp":
@@ -446,6 +446,7 @@ const de: Record<TranslationKey, string> = {
   "providers.updating": "Wird aktualisiert…",
   "providers.updateFinished":
     "Aktualisierung abgeschlossen. Klicken Sie auf „Verbindungen prüfen“, um die aktualisierte CLI zu prüfen.",
+  "providers.setupGuide": "Starte DocPilot Setup erneut und wähle dieses optionale KI-Tool aus. Setup installiert es im Hintergrund. Unter Linux verwende deinen Paketmanager. Melde dich danach hier an und teste die Verbindung.",
   "providers.installCli": "CLI installieren",
   "providers.manualInstall": "Manuelle Installation oder Aktualisierung",
   "providers.windowsInstallNote":
@@ -454,7 +455,6 @@ const de: Record<TranslationKey, string> = {
   "providers.installRouteAria": "{provider} Installationsweg",
   "providers.route.native": "Nativer Installer",
   "providers.route.script": "Geprüftes Skript",
-  "providers.route.npm": "Verwaltetes Node / npm",
   "providers.digestLabel": "Von der IT freigegebener SHA-256-Prüfwert",
   "providers.digestPlaceholder": "Freigegebenen Prüfwert einfügen",
   "providers.digestHelp":

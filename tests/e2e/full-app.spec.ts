@@ -286,7 +286,7 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   ).toBeVisible();
   await shot(page, "04-skill-active");
 });
-test("providers: canonical Windows install plans, integrity refusal, copy commands, cancellation and all three probes", async ({
+test("providers: setup guidance, copy authentication commands, updates and all three probes", async ({
   page,
 }) => {
   await page.goto("/");
@@ -339,19 +339,9 @@ test("providers: canonical Windows install plans, integrity refusal, copy comman
     name: "OpenAI Codex",
     exact: true,
   });
-  await codex.getByLabel("OpenAI Codex install route").selectOption("npm");
-  await expect(codex.locator(".command-plan")).toContainText(
-    "npm install -g @openai/codex",
-  );
-  await codex.getByLabel("OpenAI Codex install route").selectOption("script");
-  await expect(codex.locator(".command-plan")).toContainText(
-    "powershell.exe -NoLogo -NoProfile -File",
-  );
-  await codex.getByRole("button", { name: "Install CLI", exact: true }).click();
-  await expect(codex.getByRole("alert")).toContainText("installer_integrity");
-  await codex.getByRole("button", { name: "Install CLI", exact: true }).click();
-  await codex.getByRole("button", { name: "Cancel installation" }).click();
-  await expect(codex).toContainText("Cancellation requested");
+  await expect(codex).toContainText("Run DocPilot Setup again");
+  await expect(codex.getByRole("button", { name: "Install CLI", exact: true })).toHaveCount(0);
+  await expect(codex.getByRole("textbox", { name: "IT-approved SHA-256 digest" })).toHaveCount(0);
   await shot(page, "05-providers");
 });
 test("skill manager: escaped preview, activate revision, rollback and restart persistence", async ({
