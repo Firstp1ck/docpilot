@@ -1,184 +1,158 @@
-# Plan 001: DocPilot — AI-Native DOCX Editor Built on ONLYOFFICE Desktop Editors
+# Plan 001: DocPilot — AI-Native DOCX Editor for Non-Technical Company Users
 
-- **Status:** Approved Architecture & Implementation Plan (Post-Astra Review)
+- **Status:** Approved Architecture (Milestone 0 ONLYOFFICE Gate Failed -> Fallback Activated: Unified Tauri v2 + Embedded SuperDoc)
 - **Repository:** `~/Github/docpilot` (`/mnt/SSD_NVME_4TB/GitHub/docpilot`)
-- **Architecture Review Source:** `handoffs/astra-architecture-review.md` (Astra `gpt-6.2-astra`, all 8 findings dispositioned and accepted below)
+- **Architecture Review Source:** `handoffs/astra-architecture-review.md` (Astra `gpt-6.2-astra`)
+- **Milestone 0 Host Qualification Evidence:** `handoffs/sol-wave-1-handoff.md` (Sol `gpt-6.1-sol`, commit `3b97d35`)
 - **Primary Target OS:** Windows 10/11 (company systems without Microsoft Word Add-ins)
-- **Development & Local Verification OS:** Linux (FirstpickEOS, with `onlyoffice-desktopeditors` 10.0.0-1, `Xvnc`, Chromium, Rust 1.100.0, Node 26.13.1)
+- **Development & Local Verification OS:** Linux (FirstpickEOS, Rust 1.100.0, Node 26.13.1, Chromium, Playwright)
 
 ---
 
-## 1. Approved Architectural Decision
+## 1. Architecture Decision & Milestone 0 Qualification Result
 
-**Use official ONLYOFFICE Desktop Editors as the sole document editor, paired with a per-user DocPilot ONLYOFFICE plugin and a Tauri v2 (Rust + React/TypeScript) local desktop launcher/companion.**
+### 1.1 Why ONLYOFFICE Desktop Editors Failed Milestone 0 (Empirical Evidence)
+Per Astra's architecture review, we ran a real-host Milestone 0 qualification on installed `onlyoffice-bin 10.0.0-1` in isolated `Xvnc` (`commit 3b97d35`, `handoffs/sol-wave-1-handoff.md`):
+1. **Current DOCX export broken on Desktop Editors:** `GetFileToDownload("docx")` failed on both our synthetic memo and ONLYOFFICE's own blank `.docx`, timing out after 20s and putting the document into a visible error/spinner state (confirmed as a Desktop Editors vendor bug).
+2. **No trustworthy save acknowledgement:** Native `Ctrl+S` and Discard both closed the plugin WebSocket with identical code `1001`, making it impossible to distinguish Save from Discard reliably before publishing a reviewed copy.
+3. **Additional host friction:** `GetParaId()` returned `0` for every paragraph in the synthetic memo, and Linux per-user plugin paths differed from documentation (`data/sdkjs-plugins/{GUID}`).
 
-- **Why ONLYOFFICE Desktop Editors wins:** Official Desktop Editors already ships the complete Word-like editing surface, styles, pagination, tables, comments, revision review, and native `x2t` converter without us building or shipping custom C++ binaries or a Document Server. Its plugin SDK natively provides `InputHelper` (cursor-anchored autocomplete popup) and `callCommand` + Office Document Builder `Api` (paragraphs, ranges, styles, lists, tables, Track Changes).
-- **Fallback rule:** If real host qualification fails an essential requirement (plugin load, authenticated loopback bridge, caret autocomplete, structured edit/preview, undo, or safe DOCX publication) with no supported fix, switch to **embedded SuperDoc** pinned to the compatible pair `superdoc@2.38.0` + `@superdoc/react@2.33.0` (not `@superdoc-dev/react@1.18.2`).
-- **Single-writer document rule:** ONLYOFFICE Desktop Editors is the **sole writer** of live document content. The Rust backend validates OOXML packages (`zip` + `quick-xml`) and publishes verified copies atomically, but never rewrites live OOXML XML behind the editor's back.
+### 1.2 Activated Fallback Architecture: Single-Window Tauri v2 + Embedded SuperDoc
+Per Astra's pre-approved fallback rule, we switch to a **single-window desktop application built with Tauri v2 (Rust backend) + React/TypeScript/Vite frontend embedding SuperDoc (`superdoc@2.38.0` + `@superdoc/react@2.33.0`)**:
+- **Direct OOXML editing & exact byte export:** SuperDoc edits `.docx` natively (pagination, headers/footers, styles, lists, tables, Track Changes, comments) and exports exact `.docx` bytes in-process (`export({ triggerDownload: false })`), guaranteeing even the final unsaved keystroke is captured before Rust validates and publishes the file.
+- **Single-window non-technical UX:** Users open one DocPilot desktop app—no separate ONLYOFFICE install, no plugin folders, no loopback WebSocket trust boundary for the editor (all backend calls go through narrow native Tauri IPC commands).
+- **Superior AI UX & testability:** Full editor & DOM control for caret-anchored autocomplete, visual diff/change preview cards, native Track Changes preservation, and full headless Playwright Chromium E2E testing against the real editor engine on our `.docx` corpus.
+- **Licensing note:** `superdoc@2.38.0` and `@superdoc/react@2.33.0` are dual-licensed AGPL-3.0 / commercial; document this clearly in `README.md` for company distribution decisions.
+- **Keep `plugins/docpilot/` and `tests/host/` archived/clean:** Remove the diagnostic ONLYOFFICE probe artifacts or move/mark them cleanly so the repository has one canonical, maintainable architecture (keeping the Milestone 0 evidence in git history `3b97d35` and `handoffs/sol-wave-1-handoff.md`).
 
 ---
 
-## 2. Disposition of Astra Architecture Review Findings
+## 2. Disposition of Astra Architecture Review Findings (Carried Forward)
 
-| # | Severity | Finding | Disposition | Action Integrated |
-|---|---|---|---|---|
-| 1 | Blocker | "~99% Word fidelity" had no corpus or break definition | **Accepted** | Replaced with synthetic `.docx` fixtures, semantic OOXML integrity checks (ZIP CRCs, content types, relationships, protected parts, revision preservation), source byte preservation, and verified copy publication. |
-| 2 | Blocker | Codex `--add-dir` grants writable access and discovers repo configs | **Accepted** | Never pass `--add-dir` or run CLIs inside company directories. Broker read-only multi-file research from Rust `references/` via bounded chunk IDs (`search` / `read`), running CLIs in an empty app-owned job dir with tools disabled. |
-| 3 | Blocker | Missing snapshot/target identity, risk of clobbering human revisions or wrong tab | **Accepted** | Bind every request/proposal to `(sessionId, editorInstanceId, snapshotId, opaqueTargetHandle, skillHash)`. Apply static `callCommand` handlers only on explicit user acceptance; never run global search-replace or clobber existing human revisions. |
-| 4 | High | Zero exit code does not prove usable CLI login; Antigravity has no `auth status` | **Accepted** | Track `installed/version`, `auth (unknown/signed-out/signed-in)`, and `service health (untested/ready/offline/quota/policy-blocked/incompatible)` independently. Support explicit Windows CLI installers (WinGet / pinned PowerShell / npm fallback), copyable terminal auth commands, and a bounded user-initiated connection probe for `agy`. |
-| 5 | High | First-run flow & skill privacy ambiguous | **Accepted** | First screen is **"Create your writing and formatting skill"** with provider connection & reference directory selection embedded inside that task. Require human approval of >=12 generalized examples, flag verbatim/PII leaks, store one canonical `skills/writing-formatting/SKILL.md` with SHA-256 hash, inject into every action via one `prompt.rs` builder. |
-| 6 | High | Loopback WebSocket needs explicit authentication & narrow trust boundary | **Accepted** | Bind OS-assigned `127.0.0.1` port; write per-launch random client+server credentials into user-private pairing config; require mutual credential handshake before any context flows; restrict WebSocket to document actions only; keep install/FS/publish in native Tauri commands. |
-| 7 | High | Real plugin autocomplete, latency budget, and undo semantics need real-host tests | **Accepted** | Milestone 0 verifies real plugin load, loopback auth, `InputHelper` suggestion/insert, structured edits, preview accept/reject, undo, and DOCX publication on installed `onlyoffice-desktopeditors` in isolated `Xvnc`. Enforce latency budgets, cancellation, and manual fallback. |
-| 8 | Medium | SuperDoc React wrapper peer mismatch | **Accepted** | Documented `@superdoc/react@2.33.0` + `superdoc@2.38.0` as the pinned fallback pair. |
+All security, isolation, skill, and fidelity invariants from Astra's review remain mandatory:
+1. **DOCX fidelity & safe publication (Blocker #1):** Preserve source byte-for-byte; validate exported `.docx` packages in Rust (`zip` + `quick-xml`: ZIP CRCs, `[Content_Types].xml`, relationships, protected parts vs. original manifest, detect encrypted/signed/corrupt/macro-bearing files); atomic sibling-staging no-replace publication + recovery journal.
+2. **Read-only brokered reference research (Blocker #2):** Never pass `--add-dir` to Codex/CLIs or run CLIs inside company directories. Rust `references/` scans read-only under the selected directory handle (symlink/junction/escape guard, bounded decompression/file counts) and brokers bounded `search` / `read` chunks while CLIs run in empty app-owned job directories with tools disabled.
+3. **Snapshot/target identity & revision preservation (Blocker #3):** Bind every proposal and autocomplete result to `(sessionId, snapshotId, targetHandle, skillHash)`. Validate live target preconditions before applying; never clobber existing human Track Changes or comments.
+4. **CLI installer & auth verification (High #4):** Track `installedVersion`, `authState (unknown | signed_out | signed_in)`, and `healthState (untested | ready | offline | quota | policy_blocked | incompatible)` independently. Explicit Windows CLI installers (CLI only, never GUI apps), copyable terminal auth commands (`claude auth login`, `codex login`, `agy`), neutral-cwd terminal helper, and user-initiated bounded connection test for `agy`.
+5. **First-run skill flow & privacy (High #5):** First screen is **"Create your writing and formatting skill"** with provider connection & reference directory picker integrated inside it. Generate >=12 generalized examples, flag verbatim/PII matches, require human approval, store canonical `skills/writing-formatting/SKILL.md` with SHA-256 hash, inject into every action via one `prompt.rs` builder.
+6. **SuperDoc peer dependency pinning (Medium #8):** Pin `superdoc@2.38.0` and `@superdoc/react@2.33.0` with required peers.
 
 ---
 
 ## 3. Repository Layout & Tech Stack
 
-**Stack:** Tauri v2 (Rust stable, Tokio, Axum WebSockets, Serde, `sha2`, `zip`, `quick-xml`, `jsonschema`), React + TypeScript + Vite for both the desktop launcher UI and the ONLYOFFICE plugin pane, Vitest + Cargo tests + Playwright Chromium + isolated Linux `Xvnc` ONLYOFFICE host harness.
+**Stack:** Tauri v2 (Rust stable, Tokio, Serde, `sha2`, `zip`, `quick-xml`, `jsonschema`), React + TypeScript + Vite, `superdoc@2.38.0` + `@superdoc/react@2.33.0`, Vitest + Cargo tests + Playwright Chromium E2E.
 
 ```text
 docpilot/
-├── package.json                       # Workspace scripts: check, build, test, test:protocol, test:setup, test:e2e, test:host
+├── package.json                         # Scripts: check, build, test, test:protocol, test:setup, test:editor, test:e2e, fixtures
 ├── protocol/
-│   ├── schemas/                       # v1 JSON Schemas (edit-proposal, completion, research-request, skill-draft, ws-messages)
-│   ├── fixtures/                      # Golden valid/invalid request & response fixtures
-│   └── src/                           # Generated/shared TypeScript types & schema validators
+│   ├── schemas/                         # v1 JSON Schemas (edit-proposal, completion, research-request, search, read, skill-draft)
+│   ├── fixtures/                        # Golden valid/invalid fixtures
+│   └── src/                             # Shared TypeScript types, validators, card coalescing
 ├── apps/desktop/
 │   ├── index.html
-│   ├── src/                           # React + TS launcher UI: First-run Skill Wizard, Providers, Reference Dir, Skill Editor, Documents/Publish/Recovery
+│   ├── package.json / vite.config.ts
+│   ├── src/
+│   │   ├── api/                         # Typed Tauri IPC bridge (with deterministic web/mock adapter for Playwright browser tests when outside Tauri)
+│   │   ├── editor/                      # SuperDoc editor wrapper, snapshot/handle extractor, static edit applier (replaceText, setParagraphStyle, setList, insertParagraphAfter, replaceWithTable), Track Changes preservation, autocomplete controller (450ms debounce, 32-entry 30s cache, caret revalidation)
+│   │   ├── components/
+│   │   │   ├── SkillWizard.tsx          # First-run "Create your writing and formatting skill" flow (provider + reference dir + preferences + generate/manual + PII/verbatim check + >=12 examples + scratch test + approve)
+│   │   │   ├── ProviderPanel.tsx        # Claude Code, Codex, Antigravity cards: Windows CLI install button + progress, copy auth command, open terminal, live status + Test connection
+│   │   │   ├── SkillManager.tsx         # Active SKILL.md editor, Markdown preview, SHA-256 badge, <=12 KiB budget meter, rollback, regenerate
+│   │   │   ├── EditorWorkspace.tsx      # Full SuperDoc DOCX editor + Word toolbar + inline autocomplete popup + AI Copilot/Review sidebar (before/after/style/table/citation cards, Accept/Reject/Accept All/Reject All, Save Reviewed Copy)
+│   │   │   └── RecoveryBanner.tsx       # Open document, working copy status, interrupted-session recovery
+│   │   └── App.tsx
 │   └── src-tauri/
 │       ├── Cargo.toml
 │       ├── tauri.conf.json
 │       └── src/
-│           ├── lib.rs / main.rs       # Tauri v2 app, narrow native commands, private app-data storage
-│           ├── bridge.rs              # Authenticated 127.0.0.1 Axum WebSocket server + session binding + pairing config
-│           ├── plugin_installer.rs    # Per-user ONLYOFFICE plugin install/repair/pairing (Windows + Linux)
-│           ├── documents/             # Safe open/working copy, OOXML ZIP/XML validator, checkpoint journal, atomic checked publish
-│           ├── providers/             # Typed CLI adapters (claude, codex, agy): detect, install plans/runner, auth helpers, status probe, isolated subprocess runner
-│           ├── references/            # Read-only bounded scanner/extractor (DOCX, MD, TXT, bounded PDF), chunk index, lexical search, symlink/escape guard
-│           ├── skill.rs               # Canonical skills/writing-formatting/SKILL.md parser, validator, PII/verbatim detector, SHA-256 atomic activation
-│           └── prompt.rs              # Single canonical request builder injecting full approved skill + schema + untrusted-data framing
-├── plugins/docpilot/                  # ONLYOFFICE Desktop Editors plugin(s)
-│   ├── manifest / config.json         # Plugin GUIDs (system InputHelper + docked review pane, shipped as one installer unit)
-│   ├── src/
-│   │   ├── bridge-client.ts           # Authenticated WebSocket client, mutual credential handshake, session binding
-│   │   ├── office-commands.ts         # Fixed static Asc.scope / callCommand operations (snapshot, replaceText, setParagraphStyle, setList, insertParagraphAfter, replaceWithTable, undo/postcondition checks)
-│   │   ├── autocomplete.ts            # InputHelper controller, 450ms debounce, caret/context capture, stale invalidation, 32-entry 30s cache, manual trigger
-│   │   └── pane/                      # Docked React review pane: prompt input, action modes, visual change cards (before/after, styles, tables, citations), Accept/Reject/Accept All/Reject All, Publish trigger
+│           ├── lib.rs / main.rs         # Tauri v2 app & narrow IPC commands
+│           ├── documents/               # Safe working copy, OOXML ZIP/XML semantic validator, recovery journal, atomic checked publication
+│           ├── providers/               # claude, codex, agy adapters: detect, Windows CLI install runner, copyable auth commands, status probes, isolated stdin-envelope subprocess runner, process-tree cleanup
+│           ├── references/              # Read-only bounded scanner/extractor (DOCX, MD, TXT, bounded PDF), symlink/escape guard, chunk index, lexical search, brokered search/read
+│           ├── skill.rs                 # Canonical skills/writing-formatting/SKILL.md parser/validator, PII/verbatim overlap detector, SHA-256 atomic activation & rollback
+│           └── prompt.rs                # Single canonical request builder injecting full approved skill + schema + untrusted-data framing
 ├── tests/
-│   ├── fixtures/                      # Synthetic .docx corpus (memo, nested list, merged table, headers/footers, pre-existing revisions/comments, duplicate paragraphs, negative encrypted/corrupt fixtures) + fake deterministic CLIs
-│   ├── e2e/                           # Playwright Chromium UI tests for launcher wizard, skill editor, providers, reference preview, review pane
-│   └── host/                          # Real ONLYOFFICE Desktop Editors isolated Xvnc harness (Linux) + Windows qualification scripts
+│   ├── fixtures/                        # Synthetic DOCX corpus (memo, duplicate paragraphs, nested numbering, merged table, header/footer, human revisions/comment, corrupt/encrypted negatives) + fake deterministic CLIs
+│   └── e2e/                             # Playwright Chromium tests: SuperDoc DOCX round-trip + edit/autocomplete qualification, first-run skill wizard, providers, reference research, review cards, screenshots
+├── README.md
 └── plans/planned/001-initial-architecture-and-mvp.md
 ```
 
 ---
 
-## 4. Core Component Contracts & Security Invariants
+## 4. Core Component Contracts
 
-### 4.1 Authenticated Loopback Bridge & Session Binding
-- On startup, Rust binds Axum WebSocket to `127.0.0.1:0` (OS-assigned port), generates 256-bit random `clientToken` and `serverToken`, and writes a user-private (`0600` on Linux, user ACL on Windows) `pairing.json` into the DocPilot plugin directory.
-- Plugin connects over `ws://127.0.0.1:<port>/ws`, sends `{ type: "hello", clientToken, pluginVersion }`, verifies `serverToken` in `{ type: "welcome", serverToken }` before transmitting any document data.
-- Credentials never appear in query strings, URLs, documents, or diagnostic logs.
-- Every document open creates a private working copy with a unique session filename (`docpilot-<sessionId>-<sanitized>.docx`) while leaving the user's original untouched. The plugin binds `(sessionId, editorInstanceId, workingFilename)` against pending launcher opens; unrecognized files or Save-As filename changes disable DocPilot mutations for that tab.
-
-### 4.2 Three CLI Providers (`claude`, `codex`, `agy`)
+### 4.1 Multi-Provider CLI Integration (`claude`, `codex`, `agy`)
 - **Windows CLI install actions (CLI tools only, never GUI apps):**
-  - **Claude Code:** `winget install --exact --id Anthropic.ClaudeCode --source winget` (fallback: verified native installer `https://claude.ai/install.ps1`)
-  - **Codex CLI:** verified native installer `https://chatgpt.com/codex/install.ps1` (fallback when managed Node exists: `npm install -g @openai/codex`)
-  - **Antigravity CLI:** verified native installer `https://antigravity.google/cli/install.ps1` (`%LOCALAPPDATA%\agy\bin\agy.exe`)
-  - Never run unverified `irm | iex` directly on arbitrary text; download to private staging, inspect/verify, execute `powershell.exe -NoLogo -NoProfile -File <script>` by argv (with explicit user trigger, live redacted progress, cancel/retry, and clear policy-block guidance).
-- **Copyable auth commands + terminal launcher:**
-  - Claude Code: `claude auth login`
-  - Codex CLI: `codex login`
-  - Antigravity CLI: `agy`
-- **Status model:** Separate `installedVersion`, `authState (unknown | signed_out | signed_in)`, and `healthState (untested | ready | offline | quota | policy_blocked | incompatible)` + last-checked timestamp.
-- **Isolated non-interactive invocation (stdin UTF-8 envelope, empty app-owned job directory, NO `--add-dir`):**
-  - `claude -p --output-format json --tools "" --strict-mcp-config --permission-mode dontAsk --disable-slash-commands --no-session-persistence` (plus `--restricted --safe-mode` when supported by probed version flags)
-  - `codex -a never --disable hooks --disable plugins --disable shell_tool --disable unified_exec -c web_search="disabled" exec --ephemeral --skip-git-repo-check --sandbox read-only --json --output-schema <SCHEMA> -` (plus `--ignore-user-config --ignore-rules` when supported by probed version flags)
-  - `agy --input-format stream-json --output-format stream-json --disable-slash-commands --mode=plan --sandbox --settings <POLICY> --print-timeout 90s` with strict deny policy JSON (`read_file(*)`, `write_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)`, `mcp(*)`)
-  - Deadlines: version/status 5s, connection probe 20s, auto completion 4s, manual completion 15s, edit/research 90s/turn & 180s total, installer 5m. Clean process-tree termination (Linux process groups / Windows Job Object).
+  - **Claude Code:** `winget install --exact --id Anthropic.ClaudeCode --source winget` (fallback: staged native PowerShell script from `https://claude.ai/install.ps1`)
+  - **Codex CLI:** staged native PowerShell script from `https://chatgpt.com/codex/install.ps1` (fallback if managed Node exists: `npm install -g @openai/codex`)
+  - **Antigravity CLI:** staged native PowerShell script from `https://antigravity.google/cli/install.ps1` (`%LOCALAPPDATA%\agy\bin\agy.exe`)
+  - PowerShell installers download to a private staging file, check integrity/policy, and invoke `powershell.exe -NoLogo -NoProfile -File <path>` by argv—never piping arbitrary text into `iex` or altering machine execution policy.
+- **Copyable auth commands + Open Terminal (neutral cwd):**
+  - `claude auth login`
+  - `codex login`
+  - `agy`
+- **Isolated non-interactive execution (empty app-owned job dir, UTF-8 stdin envelope, NO `--add-dir`):**
+  - `claude -p --output-format json --tools "" --strict-mcp-config --permission-mode dontAsk --disable-slash-commands --no-session-persistence` (plus `--restricted --safe-mode` when supported)
+  - `codex -a never --disable hooks --disable plugins --disable shell_tool --disable unified_exec -c web_search="disabled" exec --ephemeral --skip-git-repo-check --sandbox read-only --json --output-schema <SCHEMA> -` (plus `--ignore-user-config --ignore-rules` when supported)
+  - `agy --input-format stream-json --output-format stream-json --disable-slash-commands --mode=plan --sandbox --settings <POLICY> --print-timeout 90s` with strict deny policy JSON
+  - Deadlines: status 5s, connection probe 20s, auto completion 4s, manual completion 15s, edit/research 90s/turn & 180s total, installer 5m; process-group / Windows Job Object cleanup.
 
-### 4.3 Reference Directory Research & Always-Active Writing Skill
-- **First-run screen:** Directly opens **Create your writing and formatting skill**, embedding:
-  1. Provider selection + install/auth verification (at least 1 provider ready; others connectable anytime; manual skill authoring also supported without a provider).
-  2. Reference directory picker (optional/empty supported) showing scanned files, skipped files with reasons (symlinks/reparse points, lock files, encrypted/corrupt/oversized >25 MiB, >500 files truncation notice).
-  3. Style preferences (language, audience, tone, document types) + **Generate Skill Draft** (or edit manually).
-- **Read-only brokered research (`references/`):**
-  - Strictly contained under selected root (no-follow symlinks, escape checks, bounded ZIP decompression ≤128 MiB / ≤4096 entries, external XML entities disabled).
-  - Extracts DOCX paragraphs/headings/styles/tables, UTF-8 MD/TXT, and bounded PDF text.
-  - Supports multi-turn brokered evidence requests from agents: `{"v":1,"kind":"search","query":"...","limit":1..6}` and `{"v":1,"kind":"read","chunkIds":[...]}` (max 2 follow-up rounds, max 12,000 excerpt chars, only IDs issued for this request).
-- **Always-active `skills/writing-formatting/SKILL.md`:**
-  - Constrained front matter (`name`, `description`, `schema_version`, `language`, `audience`) + required sections (`Voice and terminology`, `Structure and headings`, `Formatting, lists and tables`, `Generalized examples` with >=12 generalized examples in generated drafts).
-  - Budget target ≤12 KiB (warn over budget, never silently truncate).
-  - PII / verbatim-overlap scanner flags suspicious copied names/IDs/long passages before human approval.
-  - Atomic activation computes SHA-256 `skillHash`, preserves previous approved revision, cancels in-flight requests, and invalidates completion caches & pending proposals.
-  - Single `prompt.rs` builder injects the **full approved skill** into EVERY AI request (chat, rewrite, formatting, research drafting, and autocomplete).
+### 4.2 Reference Directory Research & Always-Active Writing Skill
+- **First screen:** **Create your writing and formatting skill** (integrated provider setup, reference folder picker with scanned/skipped file diagnostics, preferences, AI skill generation with >=12 generalized examples OR manual authoring, verbatim/PII match warnings, scratch test, approve & activate).
+- **Read-only bounded extraction (`references/`):** No-follow symlinks/reparse points, path containment check, <=25 MiB/file, <=128 MiB expanded ZIP, <=4096 entries, <=500 files with visible truncation notice, external XML resolution disabled; DOCX paragraphs/headings/styles/tables, UTF-8 MD/TXT, bounded PDF text extraction.
+- **Brokered research:** Agent emits `{"v":1,"kind":"search","query":"...","limit":1..6}` or `{"v":1,"kind":"read","chunkIds":[...]}` (only request-issued IDs, max 6 per call, max 2 follow-up rounds, max 12,000 total excerpt chars).
+- **Always-active `skills/writing-formatting/SKILL.md`:** Constrained front matter + 4 sections (`Voice and terminology`, `Structure and headings`, `Formatting, lists and tables`, `Generalized examples`), <=12 KiB budget warning, atomic SHA-256 activation preserving previous revision, single `prompt.rs` builder injecting the full approved skill into every action (chat, rewrite, formatting, research, autocomplete).
 
-### 4.4 Structured Edits, Autocomplete & Safe Publication
-- **Edit Proposal Schema (v1):** Strictly validated JSON Schema with `v: 1`, `snapshot`, `sources` (unique chunk IDs), and `ops` (`replaceText`, `setParagraphStyle`, `setList`, `insertParagraphAfter`, `replaceWithTable`), payload ≤256 KiB, opaque target handles resolved from the snapshot, style validated against document style catalogue, plain Unicode text only (no XML control chars).
-- **Review cards:** Compatible ops on the same target coalesce into one card. Cards display before/after text, style/list/table preview, and source citations. **Accept / Reject / Accept All / Reject All** act ONLY on DocPilot's proposal cards and NEVER modify or resolve unrelated human revisions/comments.
-- **Apply & undo:** Re-validate live target handle & text fingerprint right before `callCommand`; apply validated `Asc.scope` payload in a single undo group where supported; verify postcondition; record per-card receipt; never auto-retry ambiguous applies.
-- **Autocomplete:** `InputHelper` popup + manual "Suggest continuation" trigger. 450ms debounce, max 1,500 chars before / 300 after, single plain-text suffix ≤160 chars, 32-entry 30s per-doc memory cache keyed by `(provider, model, skillHash, docId, paraId, offset, contextHash)`. Re-validate caret & context on accept; Enter/Click inserts once; Escape dismisses mutation-free; auto-fallback to manual mode if repeated cold timeouts exceed 4s.
-- **Safe DOCX Publication & Recovery:**
-  - Source file stays untouched byte-for-byte.
-  - Before publishing, inspect working copy ZIP/OOXML integrity (ZIP CRCs, `[Content_Types].xml`, relationships, protected parts vs. original manifest, detect encrypted/signed/corrupt files).
-  - Publish to a new user-chosen `.docx` via sibling staging file + flush + atomic no-replace move (preserving prior output on lock/collision/error). Byte-copy source directly if unmodified.
-  - Session journal persists recovery state so interrupted drafts appear cleanly on restart.
+### 4.3 Editor, Autocomplete, Structured Proposals & Safe Publication
+- **SuperDoc editing & snapshot handles:** Capture stable block handles (`b0`, `b1`, ...) with paragraph index, text fingerprint, style, and range offsets; re-validate live target handle & text before applying any accepted card.
+- **Structured edit ops (v1 schema):** `replaceText`, `setParagraphStyle`, `setList` (`bullet` | `number`), `insertParagraphAfter`, `replaceWithTable` (rectangular, plain Unicode text). Coalesce compatible ops on the same target into one visual preview card showing before/after text, style/list/table preview, and citations.
+- **Track Changes & human revision preservation:** Support Suggesting/Track Changes mode for AI edits when enabled; **Accept / Reject / Accept All / Reject All** act exclusively on DocPilot's proposal cards and NEVER touch unrelated human revisions or comments.
+- **Autocomplete:** 450ms idle debounce + manual `Ctrl+Space` / "Suggest continuation" trigger, 1,500 chars preceding / 300 following context, <=160 Unicode scalar plain-text suffix, 32-entry 30s per-doc memory cache keyed by `(provider, model, skillHash, docId, blockId, offset, contextHash)`, caret & context re-validation before insertion, Enter/Click inserts once, Escape dismisses mutation-free, auto-fallback to manual mode on repeated >4s cold timeouts.
+- **Safe DOCX Publication & Recovery:** Export live `.docx` bytes directly from SuperDoc -> pass to Rust `documents` service -> verify ZIP CRCs, `[Content_Types].xml`, relationships, protected parts vs. original manifest -> stage sibling file, flush, verify, atomic no-replace move to user-chosen destination (byte-copy source directly if unmodified). Persist working copy & recovery journal under private app data.
 
 ---
 
 ## 5. Phased Implementation Plan for Sol
 
-Implementation runs sequentially in **two bounded implementation waves** (one active writer per wave, verified by parent between waves), followed by **Sol's review pass**, then **independent final reviews by Neon and Astra**.
-
-### Wave 1 — Core Backend, Protocol, ONLYOFFICE Plugin & Real Host Vertical Slice (`sol-impl-wave-1`)
-- **Write boundary:** `package.json`, `tsconfig.json`, `vitest.config.ts`, `protocol/**`, `apps/desktop/src-tauri/**`, `plugins/docpilot/**`, `tests/fixtures/**`, `tests/host/**` (plus minimal stub `apps/desktop/index.html` & `apps/desktop/src/` so Tauri builds cleanly).
+### Wave 1 — Complete Rust Backend, Protocol Expansion & SuperDoc Editor Core (`sol-impl-superdoc-wave-1`)
+- **Write boundary:** `package.json`, `package-lock.json`, `tsconfig.json`, `vitest.config.ts`, `protocol/**`, `apps/desktop/**`, `tests/fixtures/**`, `tests/e2e/**` (plus clean removal of obsolete ONLYOFFICE diagnostic files in `plugins/docpilot/` and `tests/host/`).
 - **Deliverables:**
-  1. Workspace setup & `protocol/` v1 JSON Schemas, TypeScript types, and golden valid/invalid schema tests (`npm run test:protocol`).
-  2. Complete Rust backend (`apps/desktop/src-tauri/src/`):
-     - `documents/`: working-copy session manager, OOXML ZIP/XML semantic validator, recovery journal, atomic checked publication.
-     - `providers/`: `claude`, `codex`, `agy` adapters (detect, Windows install plans/runner, auth commands, status probes, isolated stdin-envelope subprocess runner, process-tree cancellation, deterministic fake CLI test harness).
-     - `references/`: bounded read-only extractor (DOCX, MD, TXT, bounded PDF), symlink/escape guard, chunk index, lexical search, brokered `search`/`read` handler.
-     - `skill.rs` & `prompt.rs`: canonical `SKILL.md` parser/validator, verbatim/PII overlap detector, atomic SHA-256 activation, single request builder injecting approved skill into every action.
-     - `bridge.rs` & `plugin_installer.rs`: authenticated `127.0.0.1` Axum WebSocket bridge, per-launch pairing tokens, session binding, per-user ONLYOFFICE plugin installer/repair (Windows & Linux paths).
-     - Tauri native commands exposed cleanly to frontend.
-  3. Complete ONLYOFFICE plugin (`plugins/docpilot/`): manifest/config (`InputHelper` + docked review pane), authenticated WebSocket client, fixed static `callCommand` Office API handlers (snapshot, duplicate-paragraph safe targeting, `replaceText`, `setParagraphStyle`, `setList`, `insertParagraphAfter`, `replaceWithTable`, Track Changes respect, undo/postcondition checks), autocomplete controller with debounce/cache/cancellation, and review pane UI.
-  4. Synthetic `.docx` test corpus (memo, nested lists, merged table, headers/footers, pre-existing human revisions & comments, duplicate paragraphs, corrupt/negative fixtures) + deterministic fake CLIs.
-  5. Real Linux ONLYOFFICE host harness (`tests/host/`) using isolated `Xvnc` + `HOME`/`XDG` isolation + plugin installation + real `desktopeditors` verification (with screenshot capture).
-- **Required validation (run through `t3-build` on FirstpickEOS):**
-  - `t3-build cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`
+  1. Complete Rust Tauri v2 backend (`apps/desktop/src-tauri/`): `documents/`, `providers/`, `references/`, `skill.rs`, `prompt.rs`, narrow Tauri IPC commands, plus full Rust unit & integration test suite using synthetic `.docx` fixtures and deterministic fake CLI binaries (`claude`, `codex`, `agy`).
+  2. SuperDoc Milestone 0 qualification & editor integration (`apps/desktop/src/editor/`): pin `superdoc@2.38.0` + `@superdoc/react@2.33.0`, verify real `.docx` loading, live editing + final-keystroke byte export, autocomplete popup/accept/dismiss/stale-invalidation, all 5 structured edit operations (`replaceText`, `setParagraphStyle`, `setList`, `insertParagraphAfter`, `replaceWithTable`), visual preview cards Accept/Reject preserving existing human `<w:del>`/`<w:ins>` & comments, and Rust OOXML semantic validation + atomic publish on our 8 synthetic `.docx` fixtures.
+  3. Complete `protocol/` v1 schemas + Rust & TS validation parity.
+- **Required validation (via `t3-build`):**
   - `t3-build npm run test:protocol`
-  - `t3-build npm run build:plugin`
-  - `t3-build npm run test:host` (real ONLYOFFICE Desktop Editors qualification in isolated `Xvnc`, capturing screenshots and verifying plugin load, bridge auth, caret suggestion/insert, structured edit preview/accept/reject, preservation of human revision, and verified DOCX publication).
+  - `t3-build cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`
+  - `t3-build npm run test:editor` (Playwright Chromium real SuperDoc DOCX qualification with screenshots + exported `.docx` OOXML integrity verification)
 
-### Wave 2 — Complete Desktop Launcher UI, Skill Wizard, Full E2E & Release Checks (`sol-impl-wave-2`)
-- **Write boundary:** `apps/desktop/src/**`, `apps/desktop/index.html`, `apps/desktop/vite.config.ts`, `apps/desktop/package.json`, `tests/e2e/**`, `README.md`, root `package.json` scripts (plus small backend glue if strictly needed for UI commands).
+### Wave 2 — Complete Desktop Launcher UI, First-Run Skill Wizard, Full E2E & Polish (`sol-impl-superdoc-wave-2`)
+- **Write boundary:** `apps/desktop/src/**`, `apps/desktop/index.html`, `tests/e2e/**`, `README.md`, `package.json` scripts (plus minor Rust IPC glue if needed).
 - **Deliverables:**
-  1. Complete polished React + TypeScript desktop UI (`apps/desktop/src/`) tailored for non-technical company users:
-     - **First-run screen: Create Your Writing & Formatting Skill** (integrated provider connect/install + reference folder picker with scanned/skipped file diagnostics + language/audience/tone preferences + AI skill generation or manual authoring + verbatim/PII warnings + >=12 generalized examples review + scratch-paragraph tester + approve & activate).
-     - **Providers & Setup View:** Cards for Claude Code, OpenAI Codex, and Antigravity showing install status/version, one-click Windows CLI install button (with live progress/cancel/policy errors), copyable terminal auth command + Open Terminal button, live auth/health status + Test Connection button for `agy`.
-     - **Writing Skill Manager:** View/edit active `SKILL.md` with Markdown preview, SHA-256 revision badge, size budget meter (≤12 KiB), rollback to previous approved revision, regenerate from reference folder.
-     - **Documents, Workspace & Recovery View:** Open `.docx` (launches ONLYOFFICE with DocPilot bound), active sessions showing working-copy status, **Save Reviewed Copy** (checked atomic publish), and interrupted-session recovery panel.
-  2. Full automated tests:
-     - `npm run test:setup` (end-to-end request builder + skill hash propagation across all 3 provider adapters + brokered multi-file research fixture A+B vs C + negative reference security cases).
-     - `npm run test:e2e` (Playwright Chromium E2E testing first-run skill wizard, provider cards, copy-auth, reference folder diagnostics, skill edit/activate, review pane accept/reject cards, responsive layouts, capturing screenshots for visual inspection).
-     - `npm run check` (TypeScript typecheck, Vitest unit/protocol/setup suites, production plugin & frontend build, `cargo test`, `cargo clippy` / Tauri build check).
-  3. Clear `README.md` with Windows installation, CLI setup, Linux development, licensing notes (ONLYOFFICE AGPLv3 notice), and explicit Windows/Word qualification checklist.
+  1. Complete, intuitive React + TypeScript desktop UI for non-technical company users:
+     - First-run **Create Your Writing & Formatting Skill** wizard (provider connect/install, reference folder picker & skipped-file diagnostics, style preferences, AI skill generation with >=12 generalized examples + manual editor, verbatim/PII warnings, scratch test, approve & activate).
+     - **Providers View** (Claude Code, OpenAI Codex, Antigravity: Windows CLI install button + progress/cancel/policy errors, copyable terminal auth command + Open Terminal button, live installed/auth/health status + Test Connection for `agy`).
+     - **Writing Skill Manager** (view/edit `SKILL.md`, escaped Markdown preview, SHA-256 badge, <=12 KiB budget meter, rollback to previous approved version, regenerate).
+     - **Editor Workspace** (SuperDoc `.docx` editor + AI Copilot sidebar: prompt box, reference citations, autocomplete popup & manual trigger, visual change cards with Accept/Reject/Accept All/Reject All, Track Changes toggle, Working Copy badge, Save Reviewed Copy, Recovery banner).
+  2. Complete test suites:
+     - `npm run test:setup` (end-to-end request builder + skill hash propagation across all 3 fake CLI adapters + multi-file brokered research A+B vs C + negative reference security tests).
+     - `npm run test:e2e` (Playwright Chromium E2E across wizard, providers, skill manager, editor workspace, change cards, responsive viewport, capturing screenshots).
+     - `npm run check` (TS typecheck, Vitest suites, production Vite build, `cargo test`, `cargo clippy`).
+  3. Comprehensive `README.md` (Windows user setup, CLI install/auth, Linux dev/test, AGPL-3.0 SuperDoc notice, explicit Windows/Word qualification checklist).
 
-### Wave 3 — Sol Review Pass & Remediation
-- Independent read-only review by Sol (`gpt-6.1-sol`, `role: "review"`) checking correctness, edge cases, protocol/plugin/Rust contract alignment, error handling, and test coverage, followed by parent disposition and targeted fixes.
+### Wave 3 — Sol Review Pass & Fixes
+- Independent read-only review by Sol (`gpt-6.1-sol`, `role: "review"`) inspecting code quality, contract alignment, error handling, edge cases, and tests; parent dispositions findings and applies accepted fixes.
 
 ### Wave 4 — Independent Final Reviews by Neon & Astra
-- Parallel read-only final reviews by **Neon** (`antigravity` / `gemini-4-neon`) and **Astra** (`codex` / `gpt-6.2-astra`) covering architecture compliance, security/trust boundaries, ONLYOFFICE plugin & DOCX fidelity guarantees, UX for non-technical users, and verification evidence.
-- Parent dispositions every finding, executes any accepted fixes, re-runs full verification, and delivers the final summary.
+- Parallel read-only final reviews by **Neon** (`antigravity` / `gemini-4-neon`) and **Astra** (`codex` / `gpt-6.2-astra`) checking architecture compliance, security/trust boundaries, DOCX round-trip guarantees, UX, and verification evidence.
+- Parent dispositions every finding, applies accepted fixes, re-verifies all checks, and reports final results.
 
 ---
 
 ## 6. Non-Goals (MVP)
 - VBA / Word macros.
-- Hosted cloud server or multi-user real-time collaboration.
+- Cloud backend or multi-user live collaboration server.
 - Microsoft Word Office.js Add-in.
-- Building a custom `.docx` rendering engine from scratch.
-- Certifying Windows-only installers or Microsoft Word COM rendering on Linux (explicitly reported as platform-gated and prepared with Windows qualification scripts).
+- Certifying Windows-only installers or Microsoft Word COM rendering on Linux (implemented cleanly for Windows and explicitly listed as Windows-gated in the verification report).
