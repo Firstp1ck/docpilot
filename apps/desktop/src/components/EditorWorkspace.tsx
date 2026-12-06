@@ -51,7 +51,7 @@ import {
 import { captureDocumentContext } from "../editor/DocumentContext";
 import { defineSuperDocExtension, type SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
-import { inferenceParams, usePreferences, type TranslationKey } from "../preferences";
+import { inferenceParams, resolvePromptTemplate, usePreferences, type TranslationKey } from "../preferences";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -120,7 +120,11 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { t, trackAiChanges, autoSaveAiChanges, setAutoSaveAiChanges, aiPanelSide, inference } = usePreferences();
+  const { t, trackAiChanges, autoSaveAiChanges, setAutoSaveAiChanges, aiPanelSide, inference, promptTemplates } = usePreferences();
+  const resolvedTemplates = useMemo(
+    () => promptTemplates.map((template) => resolvePromptTemplate(template, t)),
+    [promptTemplates, t],
+  );
   const autoSaveAiRef = useRef(autoSaveAiChanges);
   autoSaveAiRef.current = autoSaveAiChanges;
   const autoSaveQueued = useRef(false);
@@ -894,8 +898,10 @@ export function EditorWorkspace({
         throw new Error(
           "This scope has no eligible paragraph. Human revisions, comments and unsupported paragraphs remain protected. Choose another scope.",
         );
+      const action =
+        mode === "chat" && references.root && consent ? "research" : mode;
       const request = {
-        ...newRequest(provider, mode, instructionText),
+        ...newRequest(provider, action, instructionText),
         ...inferenceParams(aiProfile),
         requestId: id,
         docId: opened.session.id,
@@ -2467,40 +2473,6 @@ export function EditorWorkspace({
                         {t("editor.mode.ask")}
                       </button>
                     </div>
-                    <div className="intent-shortcuts">
-                      {mode === "edit" || mode === "formatting" ? (
-                        <button
-                          className="text-button"
-                          aria-pressed={mode === "formatting"}
-                          disabled={task.busy}
-                          onClick={() => {
-                            setMode("formatting");
-                            setPrompt(t("editor.formatPrompt"));
-                          }}
-                        >
-                          {t("editor.formatHeadingsLists")}
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            className="text-button"
-                            aria-pressed={mode === "research"}
-                            disabled={task.busy}
-                            onClick={() => setMode("research")}
-                          >
-                            {t("editor.researchWithRefs")}
-                          </button>
-                          {!references.root && (
-                            <button
-                              className="text-button"
-                              onClick={reviewSharing}
-                            >
-                              {t("editor.chooseRefFolder")}
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
                     <label className="scope-options">
                       {t("editor.textToSend")}
                       <select
@@ -2525,20 +2497,53 @@ export function EditorWorkspace({
                         </option>
                       </select>
                     </label>
-                    <p className="sharing-summary">
-                      {t("editor.fullDocumentContext")}
-                    </p>
                     {context?.excerpt && !scope && (
-                      <p className="selection-excerpt">
+                      <blockquote className="selection-excerpt">
                         {t("editor.selectedExcerpt", {
                           excerpt: context.excerpt,
                         })}
-                        <small>{t("editor.selectedExcerptHint")}</small>
-                      </p>
+                      </blockquote>
                     )}
-                    <label>
-                      {t("editor.instruction")}
+                    <div className="instruction-field">
+                      <div className="instruction-field-head">
+                        <label htmlFor="ai-instruction-input">
+                          {t("editor.instruction")}
+                        </label>
+                        {resolvedTemplates.length > 0 && (
+                          <select
+                            className="template-picker"
+                            aria-label={t("editor.templatePicker")}
+                            value=""
+                            disabled={task.busy || locked}
+                            onChange={(e) => {
+                              const picked = resolvedTemplates.find(
+                                (item) => item.id === e.target.value,
+                              );
+                              if (!picked) return;
+                              setMode(picked.mode);
+                              setPrompt(picked.prompt);
+                              requestAnimationFrame(() => {
+                                const el = promptRef.current;
+                                if (!el) return;
+                                el.focus();
+                                const end = el.value.length;
+                                el.setSelectionRange(end, end);
+                              });
+                            }}
+                          >
+                            <option value="">
+                              {t("editor.templatePlaceholder")}
+                            </option>
+                            {resolvedTemplates.map((template) => (
+                              <option key={template.id} value={template.id}>
+                                {template.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
                       <textarea
+                        id="ai-instruction-input"
                         ref={promptRef}
                         aria-label={t("editor.instructionAria")}
                         value={prompt}
@@ -2547,7 +2552,7 @@ export function EditorWorkspace({
                         rows={3}
                         disabled={task.busy || locked}
                       />
-                    </label>
+                    </div>
                     {context && (
                       <button
                         type="button"

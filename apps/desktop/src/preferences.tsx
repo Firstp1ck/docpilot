@@ -11,6 +11,14 @@ import {
 export type ThemeMode = "light" | "dark" | "system";
 export type Locale = "en" | "de";
 export type AiPanelSide = "left" | "right";
+export type PromptTemplateMode = "edit" | "formatting" | "chat";
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  prompt: string;
+  mode: PromptTemplateMode;
+  builtin?: "formatHeadingsLists";
+}
 
 const STORAGE_KEY = "docpilot-ui-prefs-v1";
 
@@ -95,6 +103,7 @@ const en = {
   "app.tab.providers": "AI provider",
   "app.tab.skill": "Writing skill",
   "app.tab.references": "Reference sharing",
+  "app.tab.templates": "Templates",
   "app.defaultProvider": "Default AI provider",
   "app.appearance": "Appearance",
   "app.theme.light": "Light",
@@ -369,7 +378,27 @@ const en = {
   "editor.scope.selectedParagraphs": "Selected paragraphs ({count})",
   "editor.scope.chooseBody": "Choose body text",
   "editor.scope.document": "Document (bounded)",
-  "editor.selectedExcerpt": "Selected excerpt: “{excerpt}”",
+  "editor.selectedExcerpt": "“{excerpt}”",
+  "editor.templatePicker": "Prompt templates",
+  "editor.templatePlaceholder": "Templates…",
+  "templates.heading": "Prompt templates",
+  "templates.desc":
+    "Create reusable instructions that appear as suggestions in the AI assistant.",
+  "templates.name": "Template name",
+  "templates.namePlaceholder": "e.g. Tighten wording",
+  "templates.mode": "Mode",
+  "templates.mode.edit": "Edit",
+  "templates.mode.formatting": "Formatting",
+  "templates.mode.chat": "Ask",
+  "templates.prompt": "Instruction",
+  "templates.promptPlaceholder": "Describe what the AI should do…",
+  "templates.add": "Add template",
+  "templates.save": "Save template",
+  "templates.edit": "Edit template",
+  "templates.delete": "Delete template",
+  "templates.restoreDefault": "Restore default template",
+  "templates.empty": "No prompt templates yet.",
+  "templates.validation": "Enter both a template name and an instruction.",
   "editor.selectedExcerptHint":
     "Edit previews include the full affected paragraphs.",
   "editor.instruction": "Instruction",
@@ -515,6 +544,7 @@ const de: Record<TranslationKey, string> = {
   "app.tab.providers": "KI-Anbieter",
   "app.tab.skill": "Schreib-Skill",
   "app.tab.references": "Referenzfreigabe",
+  "app.tab.templates": "Vorlagen",
   "app.defaultProvider": "Standard-KI-Anbieter",
   "app.appearance": "Darstellung",
   "app.theme.light": "Hell",
@@ -795,7 +825,27 @@ const de: Record<TranslationKey, string> = {
   "editor.scope.selectedParagraphs": "Markierte Absätze ({count})",
   "editor.scope.chooseBody": "Textabsatz wählen",
   "editor.scope.document": "Dokument (begrenzt)",
-  "editor.selectedExcerpt": "Markierter Auszug: „{excerpt}“",
+  "editor.selectedExcerpt": "„{excerpt}“",
+  "editor.templatePicker": "Prompt-Vorlagen",
+  "editor.templatePlaceholder": "Vorlagen…",
+  "templates.heading": "Prompt-Vorlagen",
+  "templates.desc":
+    "Erstellen Sie wiederverwendbare Anweisungen, die im KI-Assistenten als Vorschläge erscheinen.",
+  "templates.name": "Name der Vorlage",
+  "templates.namePlaceholder": "z. B. Prägnanter formulieren",
+  "templates.mode": "Modus",
+  "templates.mode.edit": "Bearbeiten",
+  "templates.mode.formatting": "Formatierung",
+  "templates.mode.chat": "Fragen",
+  "templates.prompt": "Anweisung",
+  "templates.promptPlaceholder": "Beschreiben Sie, was die KI tun soll…",
+  "templates.add": "Vorlage hinzufügen",
+  "templates.save": "Vorlage speichern",
+  "templates.edit": "Vorlage bearbeiten",
+  "templates.delete": "Vorlage löschen",
+  "templates.restoreDefault": "Standardvorlage wiederherstellen",
+  "templates.empty": "Noch keine Prompt-Vorlagen vorhanden.",
+  "templates.validation": "Bitte geben Sie einen Namen und eine Anweisung ein.",
   "editor.selectedExcerptHint":
     "Änderungsvorschauen umfassen die vollständigen betroffenen Absätze.",
   "editor.instruction": "Anweisung",
@@ -910,6 +960,56 @@ export function inferenceParams(profile: InferenceProfile) {
   };
 }
 
+export function defaultPromptTemplates(): PromptTemplate[] {
+  return [
+    {
+      id: "builtin-format-headings-lists",
+      name: "",
+      prompt: "",
+      mode: "formatting",
+      builtin: "formatHeadingsLists",
+    },
+  ];
+}
+
+export function resolvePromptTemplate(
+  template: PromptTemplate,
+  t: (key: TranslationKey) => string,
+): PromptTemplate {
+  if (template.builtin === "formatHeadingsLists") {
+    return {
+      ...template,
+      name: template.name.trim() || t("editor.formatHeadingsLists"),
+      prompt: template.prompt.trim() || t("editor.formatPrompt"),
+    };
+  }
+  return template;
+}
+
+function sanitizePromptTemplates(value: unknown): PromptTemplate[] {
+  if (!Array.isArray(value)) return defaultPromptTemplates();
+  const seen = new Set<string>();
+  const out: PromptTemplate[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Partial<PromptTemplate>;
+    if (typeof rec.id !== "string" || !rec.id.trim() || rec.id.length > 128 || seen.has(rec.id)) {
+      continue;
+    }
+    const mode: PromptTemplateMode =
+      rec.mode === "edit" || rec.mode === "formatting" || rec.mode === "chat"
+        ? rec.mode
+        : "edit";
+    const builtin = rec.builtin === "formatHeadingsLists" ? "formatHeadingsLists" : undefined;
+    const name = typeof rec.name === "string" ? rec.name.slice(0, 120) : "";
+    const prompt = typeof rec.prompt === "string" ? rec.prompt.slice(0, 4000) : "";
+    if (!builtin && (!name.trim() || !prompt.trim())) continue;
+    seen.add(rec.id);
+    out.push({ id: rec.id, name, prompt, mode, ...(builtin ? { builtin } : {}) });
+  }
+  return out;
+}
+
 interface StoredPrefs {
   inference: InferenceProfiles;
   theme: ThemeMode;
@@ -917,6 +1017,7 @@ interface StoredPrefs {
   trackAiChanges: boolean;
   autoSaveAiChanges: boolean;
   aiPanelSide: AiPanelSide;
+  promptTemplates: PromptTemplate[];
 }
 
 function loadPrefs(): StoredPrefs {
@@ -938,6 +1039,7 @@ function loadPrefs(): StoredPrefs {
         trackAiChanges: parsed.trackAiChanges !== false,
         autoSaveAiChanges: parsed.autoSaveAiChanges !== false,
         aiPanelSide: parsed.aiPanelSide === "left" ? "left" : "right",
+        promptTemplates: sanitizePromptTemplates(parsed.promptTemplates),
         inference: inferenceProfiles(parsed.inference),
       };
     }
@@ -950,6 +1052,7 @@ function loadPrefs(): StoredPrefs {
     trackAiChanges: true,
     autoSaveAiChanges: true,
     aiPanelSide: "right",
+    promptTemplates: defaultPromptTemplates(),
     inference: inferenceProfiles(),
   };
 }
@@ -991,6 +1094,10 @@ interface PreferencesValue {
   setAutoSaveAiChanges: (autoSaveAiChanges: boolean) => void;
   aiPanelSide: AiPanelSide;
   setAiPanelSide: (aiPanelSide: AiPanelSide) => void;
+  promptTemplates: PromptTemplate[];
+  setPromptTemplates: (
+    next: PromptTemplate[] | ((prev: PromptTemplate[]) => PromptTemplate[]),
+  ) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -1049,6 +1156,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       aiPanelSide: prefs.aiPanelSide,
       setAiPanelSide: (aiPanelSide) =>
         setPrefs((old) => ({ ...old, aiPanelSide })),
+      promptTemplates: prefs.promptTemplates,
+      setPromptTemplates: (next) =>
+        setPrefs((old) => ({
+          ...old,
+          promptTemplates:
+            typeof next === "function" ? next(old.promptTemplates) : next,
+        })),
       t: (key, vars) => {
         let text = catalog[key];
         if (vars) {

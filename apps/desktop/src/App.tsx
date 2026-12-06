@@ -15,6 +15,7 @@ import { InferenceSettings } from "./components/InferenceSettings";
 import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
 import { SkillManager } from "./components/SkillManager";
+import { PromptTemplatesPanel } from "./components/PromptTemplatesPanel";
 import {
   HeaderPreferences,
   ReferencePicker,
@@ -28,8 +29,8 @@ import {
   type Locale,
   type ThemeMode,
 } from "./preferences";
-type View = "documents" | "skill" | "providers" | "references" | "setup";
-const tabs = ["providers", "skill", "references"] as const;
+type View = "documents" | "skill" | "providers" | "references" | "templates" | "setup";
+const tabs = ["providers", "skill", "references", "templates"] as const;
 function hashView(): View | undefined {
   const value = location.hash.slice(1) as View;
   return ["documents", ...tabs, "setup"].includes(value) ? value : undefined;
@@ -57,6 +58,7 @@ function AppShell() {
     providers: t("app.tab.providers"),
     skill: t("app.tab.skill"),
     references: t("app.tab.references"),
+    templates: t("app.tab.templates"),
   };
   const [skill, setSkill] = useState<SkillState>(),
     [statuses, setStatuses] = useState<ProviderStatus[]>([]),
@@ -320,13 +322,13 @@ function AppShell() {
                     const index = tabs.indexOf(view as (typeof tabs)[number]);
                     const next =
                       e.key === "ArrowRight"
-                        ? (index + 1) % 3
+                        ? (index + 1) % tabs.length
                         : e.key === "ArrowLeft"
-                          ? (index + 2) % 3
+                          ? (index + tabs.length - 1) % tabs.length
                           : e.key === "Home"
                             ? 0
                             : e.key === "End"
-                              ? 2
+                              ? tabs.length - 1
                               : -1;
                     if (next >= 0) {
                       e.preventDefault();
@@ -419,6 +421,14 @@ function AppShell() {
                     onChange={setReferences}
                     provider={provider}
                   />
+                </section>
+                <section
+                  role="tabpanel"
+                  id="panel-templates"
+                  aria-labelledby="tab-templates"
+                  hidden={view !== "templates"}
+                >
+                  <PromptTemplatesPanel />
                 </section>
               </div>
             )}

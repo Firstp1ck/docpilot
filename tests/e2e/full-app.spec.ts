@@ -93,7 +93,7 @@ async function open(page: Page) {
 }
 async function settings(
   page: Page,
-  tab: "AI provider" | "Writing skill" | "Reference sharing",
+  tab: "AI provider" | "Writing skill" | "Reference sharing" | "Templates",
 ) {
   if (
     await page
@@ -105,7 +105,7 @@ async function settings(
     !(await page.getByRole("tab", { name: tab, exact: true }).isVisible())
   )
     await page.goto(
-      `/#${tab === "Writing skill" ? "skill" : tab === "Reference sharing" ? "references" : "providers"}`,
+      `/#${tab === "Writing skill" ? "skill" : tab === "Reference sharing" ? "references" : tab === "Templates" ? "templates" : "providers"}`,
     );
   await page.getByRole("tab", { name: tab, exact: true }).click();
 }
@@ -736,8 +736,8 @@ test("multiple cards: per-card acceptance retains safe remaining targets, Accept
   await page.getByRole("button", { name: "Reject", exact: true }).click();
   await compose(page);
   await page
-    .getByRole("button", { name: "Format headings & lists", exact: true })
-    .click();
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .selectOption("builtin-format-headings-lists");
   await instruction.fill("Format the final paragraph as a heading.");
   await page
     .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
@@ -804,9 +804,6 @@ test("research and questions: A+B cited answers, response copy, provider consent
   await open(page);
   await compose(page);
   await page.getByRole("button", { name: "Ask", exact: true }).first().click();
-  await page
-    .getByRole("button", { name: "Research with references", exact: true })
-    .click();
   await page
     .getByRole("textbox", { name: "AI instruction" })
     .fill("Research release approval and urgent exceptions.");
@@ -1376,8 +1373,8 @@ test("inline AI: caret and range edit scope, Ctrl+K, formatting subset and one p
   await expect(page.getByText("Change 1 of 1", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Change instruction" }).click();
   await page
-    .getByRole("button", { name: "Format headings & lists", exact: true })
-    .click();
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .selectOption("builtin-format-headings-lists");
   await page
     .getByRole("button", { name: "Preview changes", exact: true })
     .click();
@@ -1657,14 +1654,10 @@ test("unapproved reference folder dispatches no document AI through actions, sho
   ).toBeDisabled();
   await prompt.press("Control+Enter");
   await page
-    .getByRole("button", { name: "Format headings & lists", exact: true })
-    .click();
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .selectOption("builtin-format-headings-lists");
   await prompt.press("Control+Enter");
   await page.getByRole("button", { name: "Ask", exact: true }).first().click();
-  await prompt.press("Control+Enter");
-  await page
-    .getByRole("button", { name: "Research with references", exact: true })
-    .click();
   await prompt.press("Control+Enter");
   expect(
     await page.evaluate(
@@ -1749,8 +1742,8 @@ test("scoped proposals reject an out-of-scope target and formatting text writes"
   await expect(page.getByRole("alert")).toContainText(/target|scope|allow/i);
   await expect(page.locator(".proposal")).toHaveCount(0);
   await page
-    .getByRole("button", { name: "Format headings & lists", exact: true })
-    .click();
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .selectOption("builtin-format-headings-lists");
   await page
     .getByRole("button", { name: "Preview changes", exact: true })
     .click();
@@ -2679,7 +2672,11 @@ for (const fixture of ["merged-table", "header-footer", "ai-notes"]) {
     await open(page);
     const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
     await compose(page);
-    await expect(page.getByText("The complete current document text is always sent as context, including unsaved changes. Scope controls which paragraphs the AI may edit.")).toBeVisible();
+    await expect(
+      page.getByText(
+        "The complete current document text is always sent as context, including unsaved changes. Scope controls which paragraphs the AI may edit.",
+      ),
+    ).toHaveCount(0);
     await shot(page, `complete-context-disclosure-${fixture}`);
     await page.getByRole("button", { name: "Ask", exact: true }).first().click();
     await page.getByRole("textbox", { name: "AI instruction" }).fill("Explain this document.");
@@ -3389,4 +3386,117 @@ test("AI assistant docks on the side without overlapping document text and suppo
   const reloadedLeft = (await panel.boundingBox())!;
   const reloadedDocPage = (await docPage.boundingBox())!;
   expect(reloadedLeft.x).toBeLessThan(reloadedDocPage.x);
+});
+
+test("AI assistant hides clutter, shows citation-only excerpt, and applies custom prompt templates from Settings", async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {
+    name: "SuperDoc body (v2)",
+    exact: true,
+  });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+k");
+
+  const dialog = page.getByRole("dialog", { name: "Inline AI composer" });
+  await expect(dialog).toBeVisible();
+  // Full-document context notice and reference shortcut buttons are gone from the bubble.
+  await expect(dialog.getByText(/complete current document text/i)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Format headings & lists" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Research with references" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Choose a reference folder" })).toHaveCount(0);
+
+  // Selected excerpt appears only as a plain citation without label or hint.
+  const excerpt = dialog.locator("blockquote.selection-excerpt");
+  await expect(excerpt).toHaveText("“value”");
+
+  // Switch to Ask mode and confirm reference shortcuts are also absent there.
+  await dialog.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await expect(dialog.getByRole("button", { name: "Research with references" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Choose a reference folder" })).toHaveCount(0);
+
+  // Apply the built-in template from the dropdown directly into the instruction field.
+  const picker = dialog.getByRole("combobox", { name: "Prompt templates", exact: true });
+  await picker.selectOption("builtin-format-headings-lists");
+  const instruction = dialog.getByRole("textbox", { name: "AI instruction" });
+  await expect(instruction).toHaveValue(
+    "Format headings and lists consistently using the approved skill.",
+  );
+  await expect(dialog.getByRole("button", { name: "Edit", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await shot(page, "ai-bubble-clean-light", false);
+
+  // Open Settings -> Templates to create, edit, and persist custom prompt templates.
+  await settings(page, "Templates");
+  await expect(page.getByRole("heading", { name: "Prompt templates", exact: true })).toBeVisible();
+  await expect(page.getByText("Format headings & lists", { exact: true })).toBeVisible();
+
+  const templatesForm = page.locator(".templates-form");
+  await templatesForm.getByLabel("Template name", { exact: true }).fill("Plain-language rewrite");
+  await templatesForm.getByLabel("Mode", { exact: true }).selectOption("edit");
+  await templatesForm.getByLabel("Instruction", { exact: true }).fill("Rewrite this passage in plain, concise language.");
+  await templatesForm.getByRole("button", { name: "Add template", exact: true }).click();
+  const customCard = page.locator(".template-card", { hasText: "Plain-language rewrite" });
+  await expect(customCard).toBeVisible();
+  await customCard.scrollIntoViewIfNeeded();
+  await shot(page, "settings-templates-light", false);
+
+  // Edit the custom template and confirm updates save.
+  await customCard.getByRole("button", { name: "Edit template: Plain-language rewrite", exact: true }).click();
+  const editCard = page.locator(".template-card-edit");
+  await editCard.getByLabel("Instruction", { exact: true }).fill("Simplify wording and keep technical terms accurate.");
+  await editCard.getByRole("button", { name: "Save template", exact: true }).click();
+  await expect(customCard).toContainText("Simplify wording and keep technical terms accurate.");
+
+  // Return to document and apply the custom template from the AI bubble dropdown.
+  await back(page);
+  await compose(page);
+  const customOption = dialog
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .locator("option", { hasText: "Plain-language rewrite" });
+  const customValue = await customOption.getAttribute("value");
+  expect(customValue).toBeTruthy();
+  await dialog
+    .getByRole("combobox", { name: "Prompt templates", exact: true })
+    .selectOption(customValue!);
+  await expect(dialog.getByRole("textbox", { name: "AI instruction" })).toHaveValue(
+    "Simplify wording and keep technical terms accurate.",
+  );
+
+  // Switch to dark mode + German and verify German citation quotes, dropdown, and Settings -> Vorlagen.
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.getByRole("tab", { name: "Vorlagen", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Prompt-Vorlagen", exact: true })).toBeVisible();
+  await expect(page.getByText("Überschriften & Listen formatieren", { exact: true })).toBeVisible();
+  await expect(page.getByText("Plain-language rewrite", { exact: true })).toBeVisible();
+  await shot(page, "settings-templates-dark-de", false);
+
+  await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+k");
+  const deDialog = page.getByRole("dialog", { name: "Inline-KI-Eingabe" });
+  await expect(deDialog).toBeVisible();
+  await expect(deDialog.getByText(/vollständige aktuelle Dokumenttext/i)).toHaveCount(0);
+  await expect(deDialog.getByText(/Markierter Auszug/i)).toHaveCount(0);
+  await expect(deDialog.getByText(/Änderungsvorschauen/i)).toHaveCount(0);
+  await expect(deDialog.locator("blockquote.selection-excerpt")).toHaveText("„value“");
+  await expect(deDialog.getByRole("combobox", { name: "Prompt-Vorlagen", exact: true })).toBeVisible();
+  await shot(page, "ai-bubble-clean-dark-de", false);
+
+  // Reload and verify custom template persisted in localStorage.
+  await page.reload();
+  await page.getByRole("button", { name: ".docx öffnen", exact: true }).first().click();
+  await expect(page.getByRole("status", { name: "Dokumentstatus" })).toContainText("Working copy opened.", { timeout: 30000 });
+  await page.getByRole("button", { name: "KI", exact: true }).click();
+  await expect(
+    deDialog
+      .getByRole("combobox", { name: "Prompt-Vorlagen", exact: true })
+      .locator("option", { hasText: "Plain-language rewrite" }),
+  ).toHaveCount(1);
 });
