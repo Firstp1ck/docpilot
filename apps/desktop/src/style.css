@@ -1962,6 +1962,34 @@ body {
   font-size: 12px;
   flex-shrink: 0;
 }
+.recovery-row-draft {
+  min-width: 0;
+}
+.app .draft-file-button {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  border-radius: 6px;
+}
+.draft-file-head {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.draft-file-tail {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .inline-ai-actions {
   z-index: 980;
   display: flex;

@@ -411,7 +411,11 @@ test("manual editor: no approved skill, original-byte publish, collision and rec
   await expect(
     page.getByRole("region", { name: "Draft recovery" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Resume Draft" }).click();
+  await page
+    .getByRole("region", { name: "Saved drafts" })
+    .getByRole("button")
+    .first()
+    .click();
   await expect(
     page.getByRole("status", { name: "Document status" }),
   ).toContainText("Working copy opened.");
@@ -505,7 +509,11 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   await checkpoint(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.reload();
-  await page.getByRole("button", { name: "Resume Draft", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Saved drafts" })
+    .getByRole("button")
+    .first()
+    .click();
   await expect(body).toHaveText(originalText, { useInnerText: true });
 });
 test("autocomplete: caret popup, Escape mutation-free, Enter accepts once, provider switch invalidates", async ({
@@ -784,7 +792,11 @@ test("live final-keystroke export and checkpoint recovery use current editor byt
   const saved = await save(page, "final-unsaved");
   expect(saved.result.paragraphs.join("\n")).toContain("FINAL UNSAVED 7319");
   await page.reload();
-  await page.getByRole("button", { name: "Resume Draft" }).click();
+  await page
+    .getByRole("region", { name: "Saved drafts" })
+    .getByRole("button")
+    .first()
+    .click();
   await expect(body).toContainText("CHECKPOINT MARKER 617");
   await expect(body).not.toContainText("FINAL UNSAVED 7319");
 });
@@ -1060,7 +1072,7 @@ test("reopening the same saved document shows one resumable draft after reload",
   await expect(page.getByRole("button", { name: /^File.*Drafts \(1\)/ })).toBeVisible();
   await page.getByRole("button", { name: /^File/ }).click();
   const saved = page.getByRole("region", { name: "Saved drafts" });
-  await expect(saved.getByRole("button", { name: "Resume Draft" })).toHaveCount(1);
+  await expect(saved.getByRole("button")).toHaveCount(1);
   const sessions = await page.evaluate(async () => {
     const path = "/src/api/index.ts";
     const { api } = await import(path);
@@ -1069,9 +1081,9 @@ test("reopening the same saved document shows one resumable draft after reload",
   expect(sessions).toHaveLength(1);
   expect(sessions[0].id).toBe(firstId);
   await page.reload();
-  await expect(saved.getByRole("button", { name: "Resume Draft" })).toHaveCount(1);
+  await expect(saved.getByRole("button")).toHaveCount(1);
   await shot(page, "saved-drafts-deduplicated");
-  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await saved.getByRole("button").first().click();
   await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^File.*Drafts \(1\)/ })).toBeVisible();
 });
@@ -1113,22 +1125,18 @@ test("native serialized ready checkpoint is visibly resumable after process rest
     .getByRole("button", { name: "Open a document without AI" })
     .click();
   const saved = page.getByRole("region", { name: "Saved drafts" });
-  await expect(
-    saved.getByRole("button", { name: "Resume Draft" }),
-  ).toBeVisible();
+  await expect(saved.getByRole("button").first()).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Draft recovery" }),
   ).toHaveCount(0);
   await shot(page, "native-ready-checkpoint-resume");
-  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await saved.getByRole("button").first().click();
   await expect(
     page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
   ).toBeVisible();
   await page.reload();
-  await expect(
-    saved.getByRole("button", { name: "Resume Draft" }),
-  ).toBeVisible();
-  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await expect(saved.getByRole("button").first()).toBeVisible();
+  await saved.getByRole("button").first().click();
   await expect(
     page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
   ).toBeVisible();
@@ -1271,26 +1279,15 @@ test("switching resumed drafts retains prior sessions and damaged drafts direct 
     warnings.locator(".recovery-row").filter({ hasText: "Pending.docx" }),
   ).toContainText("publication pending");
   await shot(page, "draft-recovery-guidance");
-  await saved
-    .locator(".recovery-row")
-    .filter({ hasText: "A.docx" })
-    .getByRole("button", { name: "Resume Draft" })
-    .click();
+  await saved.getByRole("button", { name: "A.docx", exact: true }).click();
   await expect(
     page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /^File/ }).click();
-  await saved
-    .locator(".recovery-row")
-    .filter({ hasText: "B.docx" })
-    .getByRole("button", { name: "Resume Draft" })
-    .click();
+  await saved.getByRole("button", { name: "B.docx", exact: true }).click();
   await page.getByRole("button", { name: /^File/ }).click();
   await expect(
-    saved
-      .locator(".recovery-row")
-      .filter({ hasText: "A.docx" })
-      .getByRole("button", { name: "Resume Draft" }),
+    saved.getByRole("button", { name: "A.docx", exact: true }),
   ).toBeVisible();
   await shot(page, "resumed-drafts-retained");
 });
@@ -1539,7 +1536,11 @@ test("Settings preserves dirty editor, checkpoint freshness and provider prefere
     page.getByRole("checkbox", { name: /I allow OpenAI Codex/ }),
   ).not.toBeChecked();
   await back(page);
-  await page.getByRole("button", { name: "Resume Draft", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Saved drafts" })
+    .getByRole("button")
+    .first()
+    .click();
   await expect(body).toContainText("LIVE SETTING ROUNDTRIP");
   await expect(body).not.toContainText("UNSAVED AFTER CHECKPOINT");
 });
@@ -3637,4 +3638,54 @@ test("reference scan shows green checkmarks for fully indexed documents and perc
   await expect(report.locator("li .scan-file-complete")).toHaveCount(2);
   await expect(report.locator(".scan-file-partial")).toHaveCount(0);
   await shot(page, "ref-scan-full-dark-de", false);
+});
+
+test("saved drafts show single-line middle-truncated filename buttons without redundant checkpoint text", async ({
+  page,
+}) => {
+  const longName =
+    "WI_0001_LAB_01.01_Bestimmung_der_Prüfkennzahl_(Beispiel)_mittels_Handtitration.docx";
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await activate(page, true);
+  await open(page);
+  await page.evaluate((fileName) => {
+    const raw = JSON.parse(localStorage.getItem("docpilot-browser-demo-v1")!);
+    raw.documents[0].session.originalPath = `/tmp/${fileName}`;
+    localStorage.setItem("docpilot-browser-demo-v1", JSON.stringify(raw));
+  }, longName);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.getByRole("button", { name: "Switch language to Deutsch" }).click();
+  await page.reload();
+
+  // Updated concise German landing subtitle
+  await expect(page.getByText("Öffne eine .docx-Datei.")).toBeVisible();
+  await expect(page.getByText("Originaldateien bleiben unverändert.")).toBeVisible();
+
+  const saved = page.getByRole("region", { name: "Gespeicherte Entwürfe" });
+  await expect(saved).toBeVisible();
+  await expect(saved.getByText(/geprüften Zwischenstand/i)).toHaveCount(0);
+  await expect(saved.getByText(/gespeicherter Zwischenstand/i)).toHaveCount(0);
+  await expect(saved.getByRole("button", { name: "Entwurf fortsetzen" })).toHaveCount(0);
+
+  const fileButton = saved.getByRole("button", { name: longName, exact: true });
+  await expect(fileButton).toBeVisible();
+  const metrics = await fileButton.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const head = el.querySelector<HTMLElement>(".draft-file-head")!;
+    const tail = el.querySelector<HTMLElement>(".draft-file-tail")!;
+    return {
+      height: rect.height,
+      overflowsButton: el.scrollWidth > el.clientWidth + 1,
+      headTruncated: head.scrollWidth > head.clientWidth,
+      tailText: tail.textContent,
+    };
+  });
+  expect(metrics.height).toBeLessThanOrEqual(42);
+  expect(metrics.overflowsButton).toBe(false);
+  expect(metrics.headTruncated).toBe(true);
+  expect(metrics.tailText).toContain(".docx");
+  await shot(page, "landing-saved-draft-long-dark-de", false);
+
+  await fileButton.click();
+  await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).toBeVisible();
 });

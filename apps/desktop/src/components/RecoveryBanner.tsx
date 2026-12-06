@@ -1,5 +1,16 @@
 import { filename, type Session } from "../api";
 import { usePreferences } from "../preferences";
+
+function splitMiddleFilename(name: string): { head: string; tail: string } {
+  const chars = Array.from(name);
+  if (chars.length <= 24) return { head: name, tail: "" };
+  const tailLen = Math.min(18, Math.floor(chars.length / 3));
+  return {
+    head: chars.slice(0, chars.length - tailLen).join(""),
+    tail: chars.slice(chars.length - tailLen).join(""),
+  };
+}
+
 export function RecoveryBanner({
   sessions,
   onResume,
@@ -26,24 +37,28 @@ export function RecoveryBanner({
           aria-label={t("recovery.savedDrafts")}
         >
           <strong>{t("recovery.savedDrafts")}</strong>
-          <p>{t("recovery.savedDraftsDesc")}</p>
-          {drafts.map((session) => (
-            <div className="recovery-row" key={session.id}>
-              <span>
-                {filename(session.originalPath)} · {t("recovery.savedCheckpoint")}
-              </span>
-              <button
-                className="secondary"
-                disabled={disabled}
-                onPointerEnter={() => onPrefetch?.(session.id)}
-                onFocus={() => onPrefetch?.(session.id)}
-                onPointerDown={() => onPrefetch?.(session.id)}
-                onClick={() => onResume(session.id)}
-              >
-                {t("recovery.resumeDraft")}
-              </button>
-            </div>
-          ))}
+          {drafts.map((session) => {
+            const name = filename(session.originalPath);
+            const { head, tail } = splitMiddleFilename(name);
+            return (
+              <div className="recovery-row recovery-row-draft" key={session.id}>
+                <button
+                  type="button"
+                  className="secondary draft-file-button"
+                  title={name}
+                  aria-label={name}
+                  disabled={disabled}
+                  onPointerEnter={() => onPrefetch?.(session.id)}
+                  onFocus={() => onPrefetch?.(session.id)}
+                  onPointerDown={() => onPrefetch?.(session.id)}
+                  onClick={() => onResume(session.id)}
+                >
+                  <span className="draft-file-head">{head}</span>
+                  {tail && <span className="draft-file-tail">{tail}</span>}
+                </button>
+              </div>
+            );
+          })}
         </section>
       )}
       {warnings.length > 0 && (

@@ -348,8 +348,8 @@ const en = {
     "Discard edits and resume the last verified checkpoint?",
   "editor.resumeVerified": "Resume verified checkpoint",
   "editor.landingTitle": "A clear page for your next document",
-  "editor.landingLine1": "Open a .docx file to edit, refine and review.",
-  "editor.landingLine2": "Your original file stays untouched.",
+  "editor.landingLine1": "Open a .docx file.",
+  "editor.landingLine2": "Original files stay untouched.",
   "editor.setupSkill": "Set up writing skill",
   "editor.demoFixtureHint":
     "Browser demo opens the synthetic human-review fixture.",
@@ -797,9 +797,8 @@ const de: Record<TranslationKey, string> = {
     "Änderungen verwerfen und den letzten geprüften Zwischenstand laden?",
   "editor.resumeVerified": "Geprüften Zwischenstand laden",
   "editor.landingTitle": "Eine freie Seite für Ihr nächstes Dokument",
-  "editor.landingLine1":
-    "Öffnen Sie eine .docx-Datei zum Bearbeiten, Verfeinern und Prüfen.",
-  "editor.landingLine2": "Ihre Originaldatei bleibt unverändert.",
+  "editor.landingLine1": "Öffne eine .docx-Datei.",
+  "editor.landingLine2": "Originaldateien bleiben unverändert.",
   "editor.setupSkill": "Schreib-Skill einrichten",
   "editor.demoFixtureHint":
     "Die Browser-Demo öffnet das synthetische Beispieldokument.",
