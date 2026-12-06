@@ -33,6 +33,7 @@ export function SkillWizard(
   props: SkillProps & {
     onSkip: () => void;
     onStatus: (status: ProviderStatus) => void;
+    checkingProviders?: Provider[];
   },
 ) {
   const [step, setStep] = useState(0),
@@ -95,6 +96,7 @@ export function SkillWizard(
             <ProviderPanel
               statuses={props.statuses}
               onStatus={props.onStatus}
+              checkingProviders={props.checkingProviders}
               compact
             />
             <div className="wizard-footer">

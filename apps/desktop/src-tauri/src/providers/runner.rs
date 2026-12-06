@@ -57,9 +57,11 @@ async fn bounded_read<R: AsyncRead + Unpin>(
     mut reader: R,
     cap: usize,
     overflow: mpsc::Sender<()>,
+    auth_prompt: Option<mpsc::Sender<()>>,
 ) -> std::io::Result<Vec<u8>> {
     let mut bytes = vec![];
     let mut buf = [0u8; 4096];
+    let mut signaled_auth = false;
     loop {
         let n = reader.read(&mut buf).await?;
         if n == 0 {
@@ -70,6 +72,16 @@ async fn bounded_read<R: AsyncRead + Unpin>(
             return Err(std::io::Error::other("Provider output cap exceeded"));
         }
         bytes.extend_from_slice(&buf[..n]);
+        if !signaled_auth && let Some(tx) = &auth_prompt {
+            let tail_start = bytes.len().saturating_sub(512);
+            let sample = String::from_utf8_lossy(&bytes[tail_start..]).to_ascii_lowercase();
+            if sample.contains("authentication required")
+                || sample.contains("please visit the url to log in")
+            {
+                signaled_auth = true;
+                let _ = tx.try_send(());
+            }
+        }
     }
     Ok(bytes)
 }
@@ -130,8 +142,8 @@ pub async fn run_help(
         .take()
         .ok_or_else(|| Error::new("spawn", "Provider stderr is unavailable"))?;
     let (overflow, mut exceeded) = mpsc::channel(2);
-    let stdout_task = tokio::spawn(bounded_read(output, 256 * 1024, overflow.clone()));
-    let stderr_task = tokio::spawn(bounded_read(stderr, 256 * 1024, overflow.clone()));
+    let stdout_task = tokio::spawn(bounded_read(output, 256 * 1024, overflow.clone(), None));
+    let stderr_task = tokio::spawn(bounded_read(stderr, 256 * 1024, overflow.clone(), None));
     let outcome = tokio::select! {
         status = child.wait() => status.map_err(Error::from),
         _ = tokio::time::sleep(deadline) => Err(Error::new("timeout", "Provider --help exceeded deadline")),
@@ -242,17 +254,29 @@ pub async fn run(
         .take()
         .ok_or_else(|| Error::new("spawn", "Provider stderr is unavailable"))?;
     let (overflow, mut exceeded) = mpsc::channel(2);
+    let (auth_tx, mut auth_rx) = mpsc::channel(2);
     let writer = tokio::spawn(async move {
         input.write_all(&stdin).await?;
         input.shutdown().await
     });
-    let stdout_task = tokio::spawn(bounded_read(output, 2 * 1024 * 1024, overflow.clone()));
-    let stderr_task = tokio::spawn(bounded_read(stderr, 8 * 1024, overflow.clone()));
+    let stdout_task = tokio::spawn(bounded_read(
+        output,
+        2 * 1024 * 1024,
+        overflow.clone(),
+        Some(auth_tx.clone()),
+    ));
+    let stderr_task = tokio::spawn(bounded_read(
+        stderr,
+        8 * 1024,
+        overflow.clone(),
+        Some(auth_tx.clone()),
+    ));
     let outcome = tokio::select! {
         status = child.wait() => status.map_err(Error::from),
         _ = cancel.cancelled() => Err(Error::new("cancelled", "Request cancelled; late results are invalid")),
         _ = tokio::time::sleep(deadline) => Err(Error::new("timeout", "Provider exceeded the request deadline")),
-        _ = exceeded.recv() => Err(Error::new("output_limit", "Provider output exceeded stdout/stderr limits")),
+        Some(()) = exceeded.recv() => Err(Error::new("output_limit", "Provider output exceeded stdout/stderr limits")),
+        Some(()) = auth_rx.recv() => Err(Error::new("signed_out", "Provider requires interactive sign-in. Run its auth command in a terminal and retry Test connection.")),
     };
     // Always remove surviving descendants, including after the leader returned success.
     terminate(child.as_mut()).await;

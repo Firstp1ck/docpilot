@@ -57,12 +57,11 @@ async function activate(page: Page, connect = false) {
   ).toBeVisible();
   if (connect) {
     await page
-      .getByRole("article", { name: "Claude Code", exact: true })
-      .getByRole("button", { name: "Test connection", exact: true })
+      .getByRole("button", { name: "Check connections", exact: true })
       .click();
     await expect(
       page.getByRole("article", { name: "Claude Code", exact: true }),
-    ).toContainText("Connection ready.");
+    ).toContainText("ready");
   }
   await page.getByRole("button", { name: "Continue to references" }).click();
   await page.getByRole("button", { name: "Continue to preferences" }).click();
@@ -218,10 +217,10 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   );
   await claude.getByRole("button", { name: "Open Terminal" }).click();
   await expect(claude).toContainText("no terminal was opened");
-  await claude
-    .getByRole("button", { name: "Test connection", exact: true })
+  await page
+    .getByRole("button", { name: "Check connections", exact: true })
     .click();
-  await expect(claude).toContainText("Connection ready.");
+  await expect(claude).toContainText("ready");
   await shot(page, "01-wizard-connection");
   await page.getByRole("button", { name: "Continue to references" }).click();
   await page
@@ -284,12 +283,12 @@ test("providers: canonical Windows install plans, integrity refusal, copy comman
   await expect(
     page.getByRole("heading", { name: "AI connections", exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Check connections", exact: true })
+    .click();
   for (const name of ["Claude Code", "OpenAI Codex", "Antigravity"]) {
     const card = page.getByRole("article", { name, exact: true });
-    await card
-      .getByRole("button", { name: "Test connection", exact: true })
-      .click();
-    await expect(card).toContainText("Connection ready.");
+    await expect(card).toContainText("ready");
     await card.getByRole("button", { name: "Copy auth command" }).click();
     await expect(card.getByRole("button", { name: "Copied" })).toBeVisible();
   }
@@ -837,7 +836,7 @@ test("human typing elsewhere clears displayed cards and cancels pending previews
   await expect(page.locator(".proposal")).toHaveCount(0);
   const frozen = new Date("2026-01-01T00:00:00Z");
   await page.clock.install({ time: frozen });
-  await page.clock.pauseAt(frozen);
+  await page.clock.pauseAt(new Date(frozen.getTime() + 1000));
   await page
     .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
     .last()

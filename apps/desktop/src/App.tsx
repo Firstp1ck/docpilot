@@ -27,6 +27,7 @@ function hashView(): View | undefined {
 export function App() {
   const [skill, setSkill] = useState<SkillState>(),
     [statuses, setStatuses] = useState<ProviderStatus[]>([]),
+    [checkingProviders, setCheckingProviders] = useState<Provider[]>([]),
     [provider, setProvider] = useState<Provider>("claude"),
     [view, setView] = useState<View>("documents"),
     [error, setError] = useState(""),
@@ -55,6 +56,42 @@ export function App() {
         if (root)
           setReferences({ root, report: null, consentedProvider: null });
         setView(hashView() ?? (skill.active ? "documents" : "setup"));
+        if (!api.demo) {
+          const candidates = statuses.filter(
+            (s) =>
+              s.installedVersion &&
+              s.authState !== "signed_out" &&
+              s.healthState === "untested",
+          );
+          if (candidates.length > 0) {
+            setCheckingProviders(candidates.map((s) => s.provider));
+            void Promise.allSettled(
+              candidates.map(async (s) => {
+                try {
+                  const checked = await api.call("probe_provider", {
+                    provider: s.provider,
+                    requestId: crypto.randomUUID(),
+                  });
+                  if (live) {
+                    setStatuses((old) =>
+                      old.map((item) =>
+                        item.provider === checked.provider ? checked : item,
+                      ),
+                    );
+                  }
+                } catch {
+                  // Ignore cancelled/superseded startup probes; individual status cards allow manual retries.
+                } finally {
+                  if (live) {
+                    setCheckingProviders((old) =>
+                      old.filter((p) => p !== s.provider),
+                    );
+                  }
+                }
+              }),
+            );
+          }
+        }
       })
       .catch((e) => {
         if (live) setError(message(e));
@@ -234,7 +271,11 @@ export function App() {
                     Reference sharing must be approved for this provider when a
                     folder is selected.
                   </p>
-                  <ProviderPanel statuses={statuses} onStatus={onStatus} />
+                  <ProviderPanel
+                    statuses={statuses}
+                    onStatus={onStatus}
+                    checkingProviders={checkingProviders}
+                  />
                 </section>
                 <section
                   role="tabpanel"
@@ -280,6 +321,7 @@ export function App() {
                 key={wizardKey}
                 {...props}
                 onStatus={onStatus}
+                checkingProviders={checkingProviders}
                 onSkip={() => navigate("documents")}
               />
             </div>

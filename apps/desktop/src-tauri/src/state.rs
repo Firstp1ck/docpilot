@@ -360,15 +360,19 @@ impl AppState {
                 None => lock(&self.skills)?.active()?,
             }
         };
-        let slot = format!(
-            "{}:{}",
-            request.doc_id.as_deref().unwrap_or("setup"),
-            if request.action == Action::Autocomplete {
-                "completion"
-            } else {
-                "proposal"
-            }
-        );
+        let slot = if request.action == Action::Probe {
+            format!("probe:{}", request.provider.name())
+        } else {
+            format!(
+                "{}:{}",
+                request.doc_id.as_deref().unwrap_or("setup"),
+                if request.action == Action::Autocomplete {
+                    "completion"
+                } else {
+                    "proposal"
+                }
+            )
+        };
         let (generation, token) = self.begin(&request.request_id, slot)?;
         let _guard = JobGuard {
             state: self,

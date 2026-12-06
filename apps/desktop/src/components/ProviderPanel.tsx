@@ -13,32 +13,62 @@ export function ProviderPanel({
   statuses,
   onStatus,
   compact = false,
+  checkingProviders = [],
 }: {
   statuses: ProviderStatus[];
   onStatus: (status: ProviderStatus) => void;
   compact?: boolean;
+  checkingProviders?: Provider[];
 }) {
   const task = useTask();
+  const [batchChecking, setBatchChecking] = useState<Provider[]>([]);
+  async function checkAll() {
+    await task.run(async (_, valid) => {
+      const inspected = await api.call("inspect_providers");
+      if (!valid()) return;
+      inspected.forEach(onStatus);
+      const targets = inspected.filter(
+        (s) => s.installedVersion && s.authState !== "signed_out",
+      );
+      if (!targets.length) return;
+      setBatchChecking(targets.map((s) => s.provider));
+      await Promise.allSettled(
+        targets.map(async (s) => {
+          try {
+            const next = await api.call("probe_provider", {
+              provider: s.provider,
+              requestId: crypto.randomUUID(),
+            });
+            if (valid()) onStatus(next);
+          } catch {
+            // Per-provider failure or cancellation is handled by backend status.
+          } finally {
+            setBatchChecking((old) => old.filter((p) => p !== s.provider));
+          }
+        }),
+      );
+    });
+  }
+  const activeChecking = new Set([...checkingProviders, ...batchChecking]);
+  const checkingAny =
+    task.busy || batchChecking.length > 0 || checkingProviders.length > 0;
   return (
     <section aria-label="AI connections">
-      {!compact && (
+      {!compact ? (
         <SectionHeading
           title="AI connections"
-          description="Install a command-line AI tool, sign in, then test the connection. Your company may manage installation for you."
+          description="Install a command-line AI tool, sign in, then check all connections at once. Your company may manage installation for you."
         >
-          <button
-            className="secondary"
-            disabled={task.busy}
-            onClick={() =>
-              void task.run(async (_, valid) => {
-                const next = await api.call("inspect_providers");
-                if (valid()) next.forEach(onStatus);
-              })
-            }
-          >
-            Refresh status
+          <button disabled={checkingAny} onClick={() => void checkAll()}>
+            {checkingAny ? "Checking connections…" : "Check connections"}
           </button>
         </SectionHeading>
+      ) : (
+        <div className="actions" style={{ marginBottom: "12px" }}>
+          <button disabled={checkingAny} onClick={() => void checkAll()}>
+            {checkingAny ? "Checking connections…" : "Check connections"}
+          </button>
+        </div>
       )}
       <Feedback error={task.error} />
       <div className={`provider-grid ${compact ? "compact" : ""}`}>
@@ -47,6 +77,7 @@ export function ProviderPanel({
             key={status.provider}
             status={status}
             onStatus={onStatus}
+            checking={activeChecking.has(status.provider)}
           />
         ))}
       </div>
@@ -56,9 +87,11 @@ export function ProviderPanel({
 function ProviderCard({
   status,
   onStatus,
+  checking = false,
 }: {
   status: ProviderStatus;
   onStatus: (status: ProviderStatus) => void;
+  checking?: boolean;
 }) {
   const [route, setRoute] = useState<InstallRoute>("native"),
     [plan, setPlan] = useState<InstallPlan>(),
@@ -107,16 +140,23 @@ function ProviderCard({
           <dd>
             <span
               className={
-                status.healthState === "ready" ? "badge good" : "badge"
+                !checking && status.healthState === "ready"
+                  ? "badge good"
+                  : "badge"
               }
             >
-              {status.healthState.replaceAll("_", " ")}
+              {checking ? "checking…" : status.healthState.replaceAll("_", " ")}
             </span>
           </dd>
         </div>
       </dl>
       <p className="muted status-detail">
-        {status.detail ?? (status.healthState === "ready" ? "This CLI passed the synthetic connection test." : "Sign in, then run Test connection to qualify this CLI before sending company data.")}
+        {checking
+          ? "Checking connection…"
+          : (status.detail ??
+            (status.healthState === "ready"
+              ? "Connection ready."
+              : "Sign in, then click Check connections to qualify this CLI before sending company data."))}
       </p>
       <p className="timestamp">
         Last checked:{" "}
@@ -145,27 +185,6 @@ function ProviderCard({
           }
         >
           Open Terminal
-        </button>
-        <button
-          disabled={task.busy || !status.installedVersion}
-          onClick={() =>
-            void task.run(async (id, valid) => {
-              const next = await api.call("probe_provider", {
-                provider,
-                requestId: id,
-              });
-              if (valid()) {
-                onStatus(next);
-                task.setNotice(
-                  next.healthState === "ready"
-                    ? "Connection ready."
-                    : "Connection checked. Review the status above.",
-                );
-              }
-            })
-          }
-        >
-          {task.busy && !installId ? "Checking…" : "Test connection"}
         </button>
       </div>
       <details className="install">
