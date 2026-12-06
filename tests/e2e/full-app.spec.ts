@@ -3305,3 +3305,38 @@ test("history jump-to reveals the changed paragraph, auto-save is on by default,
   await expect(body).toContainText("Continue carefully.");
   await expect(historyBtn).toContainText("2 changes");
 });
+
+test("Ctrl+mousewheel zooms the document in and out and updates the toolbar zoom control", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  const zoomButton = page.locator(".production-editor").getByRole("button", { name: "Zoom", exact: true });
+  await expect(zoomButton).toBeVisible();
+  const initialLabel = (await zoomButton.innerText()).trim();
+  const initialZoom = Number.parseInt(initialLabel, 10);
+  expect(initialZoom).toBeGreaterThanOrEqual(40);
+
+  const editorBody = page.locator(".production-editor .superdoc-page").first();
+  const initialWidth = (await editorBody.boundingBox())!.width;
+
+  // Regular scroll without Ctrl must not change zoom.
+  await editorBody.dispatchEvent("wheel", { deltaY: -120, ctrlKey: false, bubbles: true, cancelable: true });
+  await expect(zoomButton).toHaveText(initialLabel);
+
+  // Ctrl+wheel up zooms in, scales the page, and prevents browser page zoom.
+  const zoomedInPrevented = await editorBody.evaluate((el) => {
+    const event = new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+    el.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(zoomedInPrevented).toBe(true);
+  const expectedIn = Math.floor(initialZoom / 10) * 10 + 10;
+  await expect(zoomButton).toHaveText(`${expectedIn}%`);
+  await expect.poll(async () => (await editorBody.boundingBox())!.width).toBeGreaterThan(initialWidth + 10);
+
+  // Ctrl+wheel down zooms back out.
+  await editorBody.dispatchEvent("wheel", { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true });
+  await expect(zoomButton).toHaveText(`${expectedIn - 10}%`);
+  await editorBody.dispatchEvent("wheel", { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true });
+  await expect(zoomButton).toHaveText(`${expectedIn - 20}%`);
+  await expect.poll(async () => (await editorBody.boundingBox())!.width).toBeLessThan(initialWidth - 10);
+});

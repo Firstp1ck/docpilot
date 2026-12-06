@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SuperDoc } from "superdoc";
 import { EditorCore } from "../../apps/desktop/src/editor/EditorCore";
+import { computeNextZoom, MAX_EDITOR_ZOOM, MIN_EDITOR_ZOOM } from "../../apps/desktop/src/editor/zoom";
 import { qualificationEnabled } from "../../apps/desktop/src/entrypoint";
 
 function editor() {
@@ -58,4 +59,21 @@ it("always selects App in a Tauri runtime even with the qualification query and 
   expect(qualificationEnabled("?mode=qualification", false, false)).toBe(false);
   expect(qualificationEnabled("?mode=qualification", false, true)).toBe(true);
   expect(qualificationEnabled("?mode=qualification", false, false, "1")).toBe(true);
+});
+
+describe("Ctrl+mousewheel document zoom", () => {
+  it("steps cleanly in 10% increments on discrete wheel ticks and snaps off-grid fit-width values", () => {
+    expect(computeNextZoom(100, -100, 0)).toBe(110);
+    expect(computeNextZoom(100, 100, 0)).toBe(90);
+    expect(computeNextZoom(93, -100, 0)).toBe(100);
+    expect(computeNextZoom(93, 100, 0)).toBe(90);
+    expect(computeNextZoom(100, -3, 1)).toBe(110);
+  });
+  it("scales smoothly for fine trackpad pinch deltas and clamps to min/max bounds", () => {
+    expect(computeNextZoom(100, -10, 0)).toBe(104);
+    expect(computeNextZoom(100, 10, 0)).toBe(96);
+    expect(computeNextZoom(MAX_EDITOR_ZOOM, -120, 0)).toBe(MAX_EDITOR_ZOOM);
+    expect(computeNextZoom(MIN_EDITOR_ZOOM, 120, 0)).toBe(MIN_EDITOR_ZOOM);
+    expect(computeNextZoom(100, 0, 0)).toBe(100);
+  });
 });

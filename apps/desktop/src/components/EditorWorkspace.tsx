@@ -28,6 +28,7 @@ import {
   type BlockRemap,
 } from "../api";
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
+import { computeNextZoom } from "../editor/zoom";
 import { readHistoryBlock, resolveBlockId, undoAppliedEdit, UndoRecoveryError, type HistoryRow } from "../editor/change-history";
 import { uniqueDraftSessions } from "../editor/drafts";
 import {
@@ -466,6 +467,26 @@ export function EditorWorkspace({
       workspace.removeEventListener("pointerout", leave);
     };
   }, [suggestion?.key, visible, popup]);
+  useEffect(() => {
+    const scrollport = scrollportRef.current;
+    if (!scrollport || !opened || !visible) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      const instance = editor.current?.getInstance();
+      if (!instance || !readyRef.current) return;
+      // Prevent browser/WebView page zoom even when clamped at min/max document zoom.
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      const current = instance.getZoom();
+      const next = computeNextZoom(current, event.deltaY, event.deltaMode);
+      if (next !== Math.round(current)) {
+        instance.setZoom(next);
+        completion.current?.reposition();
+      }
+    };
+    scrollport.addEventListener("wheel", onWheel, { passive: false });
+    return () => scrollport.removeEventListener("wheel", onWheel);
+  }, [opened, visible]);
   useEffect(() => {
     const clear = () => completion.current?.invalidate(),
       position = () => completion.current?.reposition();
