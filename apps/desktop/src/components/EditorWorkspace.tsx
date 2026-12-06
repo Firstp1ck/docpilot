@@ -24,6 +24,7 @@ import {
   type SkillState,
 } from "../api";
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
+import { uniqueDraftSessions } from "../editor/drafts";
 import {
   AutocompleteController,
   type Suggestion,
@@ -1395,7 +1396,7 @@ export function EditorWorkspace({
     window.addEventListener("blur", clear);
     return () => window.removeEventListener("blur", clear);
   }, []);
-  const draftSessions = sessions;
+  const draftSessions = useMemo(() => uniqueDraftSessions(sessions), [sessions]);
   const warnings = draftSessions.filter(
     (s) =>
       s.recoveryState.state === "needs_recovery" ||

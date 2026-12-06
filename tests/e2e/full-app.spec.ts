@@ -1046,6 +1046,31 @@ test("human typing elsewhere clears displayed cards and cancels pending previews
   await shot(page, "human-update-cleared-proposals");
 });
 
+test("reopening the same saved document shows one resumable draft after reload", async ({ page }) => {
+  await activate(page);
+  await open(page);
+  await page.getByRole("button", { name: /^File/ }).click();
+  await page.getByRole("button", { name: "Open .docx", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^File.*Drafts \(1\)/ })).toBeVisible();
+  await page.getByRole("button", { name: /^File/ }).click();
+  const saved = page.getByRole("region", { name: "Saved drafts" });
+  await expect(saved.getByRole("button", { name: "Resume Draft" })).toHaveCount(1);
+  const sessions = await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    return api.call("list_sessions");
+  });
+  expect(sessions).toHaveLength(2);
+  expect(sessions[0].originalPath).toBe(sessions[1].originalPath);
+  expect(sessions[0].checkpointHash).toBe(sessions[1].checkpointHash);
+  await page.reload();
+  await expect(saved.getByRole("button", { name: "Resume Draft" })).toHaveCount(1);
+  await shot(page, "saved-drafts-deduplicated");
+  await saved.getByRole("button", { name: "Resume Draft" }).click();
+  await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^File.*Drafts \(1\)/ })).toBeVisible();
+});
+
 test("native serialized ready checkpoint is visibly resumable after process restart and WebView reload", async ({
   page,
 }) => {
