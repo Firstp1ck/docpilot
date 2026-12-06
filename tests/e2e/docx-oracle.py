@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 R = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+REF = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 
 def inspect(path):
     with ZipFile(path) as z:
@@ -24,17 +25,42 @@ def inspect(path):
             assert b'<!DOCTYPE' not in data and b'<!ENTITY' not in data
             xml[name] = ET.fromstring(data)
     missing = []
+    tables = {}
+    graph = []
     for name, root in xml.items():
         if name.endswith('.rels'):
             base = posixpath.dirname(posixpath.dirname(name))
+            assert root.tag == R+'Relationships', 'Invalid relationship namespace/root'
+            owner = posixpath.join(base, posixpath.basename(name)[:-5]) if name != '_rels/.rels' else ''
+            tables[owner] = {}
             for rel in root.findall(R + 'Relationship'):
                 if rel.get('TargetMode') == 'External':
+                    tables[owner][rel.get('Id')] = (rel.get('Type'), 'external:'+rel.get('Target', ''))
                     continue
                 target = rel.get('Target', '').split('#')[0]
                 resolved = posixpath.normpath(posixpath.join(base, target)) if not target.startswith('/') else target[1:]
+                tables[owner][rel.get('Id')] = (rel.get('Type'), resolved)
                 if resolved not in parts:
                     missing.append({'relationshipPart': name, 'target': resolved})
+    for part, tree in xml.items():
+        if part.endswith('.rels'):
+            continue
+        for node in tree.iter():
+            expected = {W+'headerReference': 'header', W+'footerReference': 'footer', W+'hyperlink': 'hyperlink', '{http://schemas.openxmlformats.org/drawingml/2006/main}blip': 'image'}.get(node.tag)
+            found = False
+            for attr in ['id', 'embed', 'link']:
+                identifier = node.get(REF+attr)
+                if identifier is None:
+                    continue
+                found = True
+                assert identifier in tables.get(part, {}), f'{part}: missing relationship {identifier}'
+                kind, target = tables[part][identifier]
+                assert expected is None or kind == REF[1:-1]+'/'+expected, f'{part}: wrong relationship type for {node.tag}'
+                graph.append([part, node.tag, node.get(W+'type'), attr, kind, target])
+            if node.tag in [W+'headerReference', W+'footerReference']:
+                assert found, 'Missing relationship reference'
     doc = xml['word/document.xml']
+    assert doc.tag == W+'document' and doc.find(W+'body') is not None, 'Invalid Word namespace/root/body'
     def final_text(node):
         if node.tag in (W+'del', W+'moveFrom'):
             return ''
@@ -46,7 +72,7 @@ def inspect(path):
     def revisions(kind, text):
         return [{'author': n.get(W+'author'), 'date': n.get(W+'date'), 'text': ''.join(n.itertext())} for n in doc.iter(W+kind)]
     return {
-        'parts': sorted(parts), 'missingRelationships': missing,
+        'parts': sorted(parts), 'missingRelationships': missing, 'resolvedRelationships': sorted(graph, key=lambda edge: json.dumps(edge)),
         'paragraphs': [''.join(n.itertext()) for n in doc.iter(W+'p')],
         'finalParagraphs': [final_text(n) for n in doc.iter(W+'p')],
         'insertions': revisions('ins', 't'), 'deletions': revisions('del', 'delText'),

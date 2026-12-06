@@ -116,10 +116,6 @@ export function createDemoBridge(
           }),
         ),
       };
-  data.documents.forEach((d) => {
-    if (d.session.recoveryState.state === "ready")
-      d.session.recoveryState = { state: "recovered_checkpoint" };
-  });
   let rootSelected = false,
     scanned = false,
     generation = 0;

@@ -55,6 +55,7 @@ for (const fixture of fixtures) {
     await writeFile(`${evidenceRoot}/${fixture}-browser-errors.json`, JSON.stringify(errors, null, 2));
     expect(createHash('sha256').update(await readFile(source)).digest('hex')).toBe(hash);
     expect.soft(after.missingRelationships).toEqual([]);
+    expect.soft(after.resolvedRelationships).toEqual(expect.arrayContaining(before.resolvedRelationships));
     expect.soft(after.paragraphs).toEqual(before.paragraphs);
     expect.soft(after.insertions).toEqual(before.insertions);
     expect.soft(after.deletions).toEqual(before.deletions);
@@ -198,4 +199,18 @@ test('stale preview refuses a typed change in the target paragraph',async({page}
   await expect(page.getByRole('alert')).toContainText('changed');
   const result=await exportCurrent(page,`${evidenceRoot}/human-review-stale.docx`,'human-review');
   expect(result.paragraphs.at(-1)).toBe('Check the value HUMAN FINAL');
+});
+
+test('human-review: an additive editor comment exports through native fidelity validation', async ({page}) => {
+  await page.goto('/?mode=qualification');
+  await page.getByLabel('Open DOCX', {exact: true}).setInputFiles(resolve(root, 'tests/fixtures/docx/human-review.docx'));
+  await expect(page.getByRole('status', {name: 'Document status'})).toContainText('Ready', {timeout: 30000});
+  await page.getByRole('button', {name: 'Add human comment fixture'}).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const exported = await exportCurrent(page, `${evidenceRoot}/human-review-additive-comment.docx`, 'human-review');
+  expect(exported.comments).toEqual(expect.arrayContaining(oracle(resolve(root, 'tests/fixtures/docx/human-review.docx')).comments));
+  expect(exported.comments).toHaveLength(2);
+  expect(exported.comments.some((c: {text: string}) => c.text === 'Additional human review comment')).toBe(true);
+  expect(exported.commentReferences).toHaveLength(2);
+  await page.screenshot({path: `${evidenceRoot}/human-review-additive-comment.png`, fullPage: true});
 });

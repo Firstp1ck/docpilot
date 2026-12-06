@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
+import { isTauri } from "@tauri-apps/api/core";
+import { qualificationEnabled } from "./entrypoint";
 const root = createRoot(document.getElementById("root")!);
-if (new URLSearchParams(location.search).get("mode") === "qualification") {
+if (qualificationEnabled(location.search, isTauri(), import.meta.env.DEV, import.meta.env.VITE_ENABLE_QUALIFICATION)) {
   const [{ SuperDocHost }] = await Promise.all([
     import("./editor/SuperDocHost"),
     import("./editor/qualification.css"),

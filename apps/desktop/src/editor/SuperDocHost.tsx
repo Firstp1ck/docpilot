@@ -65,6 +65,18 @@ export function SuperDocHost() {
     catch(e) { setError(String(e)); }
     finally { setChanging(false); }
   }
+  async function addHumanComment() {
+    setError('');
+    try {
+      const snapshot = await core.current!.snapshot();
+      const target = snapshot.targets.filter(t => t.allowed.length).at(-1);
+      if (!target) throw new Error('No ordinary paragraph is available for the comment fixture.');
+      await core.current!.doc.comments.create({
+        text: 'Additional human review comment', author: 'Second Human Reviewer',
+        target: {kind: 'selection', start: {kind: 'text', blockId: target.nativeId, offset: 0}, end: {kind: 'text', blockId: target.nativeId, offset: target.text.length}},
+      });
+    } catch(e) { setError(String(e)); }
+  }
   async function download() {
     if (!ref.current || exporting || core.current?.publicationBlocked) return;
     setExporting(true);
@@ -94,6 +106,7 @@ export function SuperDocHost() {
       <button disabled={!ready || changing} onMouseDown={e=>e.preventDefault()} onClick={()=>void completion.current?.trigger()}>Suggest continuation</button>
       {completion.current?.manualOnly && <button onClick={()=>{completion.current?.retryAutomatic();setError('');}}>Retry automatic suggestions</button>}
       <label>Fixture response delay (ms)<input type="number" min="0" max="3000" value={delay} onChange={e=>setDelay(Number(e.target.value))}/></label>
+      <button disabled={!ready || changing} onClick={()=>void addHumanComment()}>Add human comment fixture</button>
       <button disabled={!ready || changing} onClick={()=>void preview()}>Preview targeted edit</button>
       <label>Qualification operation<select value={operation} onChange={e=>setOperation(e.target.value as EditOp['op'])}>
         <option value="replaceText">Replace text</option><option value="setParagraphStyle">Apply heading</option><option value="setList">Number instruction</option><option value="insertParagraphAfter">Add paragraph</option><option value="replaceWithTable">Insert table</option>

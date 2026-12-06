@@ -504,7 +504,7 @@ export function EditorWorkspace({
   return (
     <div className="workspace">
       <RecoveryBanner
-        sessions={sessions}
+        sessions={sessions.filter(s => s.id !== opened?.session.id)}
         disabled={locked}
         onResume={(id) => void open(id)}
       />
@@ -718,6 +718,11 @@ export function EditorWorkspace({
                       unsavedRef.current = true;
                       setModified(true);
                       if (!mutating.current) {
+                        task.cancel();
+                        core.current?.invalidateSnapshots();
+                        setReview(undefined);
+                        setAnswer(undefined);
+                        setCoverage(undefined);
                         setUndoRevision(undefined);
                         if (!savingRef.current) completion.current?.input();
                       }

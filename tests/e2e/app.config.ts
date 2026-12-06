@@ -3,6 +3,7 @@ export const appEvidence =
   "/mnt/SSD_NVME_4TB/Development/Build/tmp/docpilot-e2e";
 export default defineConfig({
   testDir: ".",
+  globalSetup: "./native-checkpoint.setup.ts",
   testMatch: "full-app.spec.ts",
   outputDir: `${appEvidence}/playwright`,
   reporter: [["list"], ["json", { outputFile: `${appEvidence}/results.json` }]],

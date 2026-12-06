@@ -290,8 +290,9 @@ test("manual editor: no approved skill, original-byte publish, collision and rec
   ).toContainText("Working checkpoint saved.");
   await page.reload();
   await expect(
-    page.getByRole("region", { name: "Draft recovery" }),
+    page.getByRole("region", { name: "Saved drafts" }),
   ).toBeVisible();
+  await expect(page.getByRole("region", {name: "Draft recovery"})).toHaveCount(0);
   await page.getByRole("button", { name: "Resume Draft" }).click();
   await expect(
     page.getByRole("status", { name: "Document status" }),
@@ -621,3 +622,69 @@ for (const size of [
       ),
     ).toBe(true);
   });
+
+test("human typing elsewhere clears displayed cards and cancels pending previews", async ({page}) => {
+  await activate(page, true);
+  await open(page);
+  const body = page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true});
+  const instruction = page.getByRole("textbox", {name: "AI instruction"});
+  await instruction.fill("Clarify the last paragraph.");
+  await page.getByRole("button", {name: "Run", exact: true}).click();
+  await expect(page.locator(".proposal")).toHaveCount(1);
+  await body.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("UNRELATED HUMAN EDIT ");
+  await expect(page.locator(".proposal")).toHaveCount(0);
+  const frozen = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({time: frozen});
+  await page.clock.pauseAt(frozen);
+  await page.getByRole("button", {name: "Run", exact: true}).click({force: true});
+  await expect(page.getByRole("button", {name: "Cancel", exact: true})).toBeVisible();
+  await body.click({force: true});
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("SECOND HUMAN EDIT ");
+  await page.clock.runFor(1000);
+  await expect(page.locator(".proposal")).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Run", exact: true})).toBeEnabled();
+  await page.clock.resume();
+  await page.getByLabel("Action mode", {exact: true}).selectOption("chat");
+  await page.getByRole("button", {name: "Run", exact: true}).click();
+  await page.clock.runFor(1000);
+  await expect(page.locator(".answer")).toBeVisible();
+  await body.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("ANSWER CONTEXT EDIT ");
+  await expect(page.locator(".answer")).toHaveCount(0);
+  await shot(page, "human-update-cleared-proposals");
+});
+
+test("native serialized ready checkpoint is visibly resumable after process restart and WebView reload", async ({page}) => {
+  const path = `${appEvidence}/native-ready-checkpoint.json`;
+  const opened = JSON.parse(await readFile(path, "utf8"));
+  expect(opened.session.recoveryState.state).toBe("ready");
+  expect(opened.session.publishState.state).toBe("draft");
+  await page.addInitScript((nativeDocument) => {
+    Object.assign(window, {isTauri: true, __TAURI_INTERNALS__: {invoke: async (command: string) => {
+      switch (command) {
+        case "get_skill_state": return {active: null, canRollback: false};
+        case "inspect_providers": return [];
+        case "get_diagnostics": return {referenceRoot: null};
+        case "list_sessions": return [nativeDocument.session];
+        case "resume_document": return nativeDocument;
+        default: throw new Error(`Unexpected native test command ${command}`);
+      }
+    }}});
+  }, opened);
+  await page.goto("/?mode=qualification");
+  await page.getByRole("button", {name: "Open a document without AI"}).click();
+  const saved = page.getByRole("region", {name: "Saved drafts"});
+  await expect(saved.getByRole("button", {name: "Resume Draft"})).toBeVisible();
+  await expect(page.getByRole("region", {name: "Draft recovery"})).toHaveCount(0);
+  await shot(page, "native-ready-checkpoint-resume");
+  await saved.getByRole("button", {name: "Resume Draft"}).click();
+  await expect(page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true})).toBeVisible();
+  await page.reload();
+  await expect(saved.getByRole("button", {name: "Resume Draft"})).toBeVisible();
+  await saved.getByRole("button", {name: "Resume Draft"}).click();
+  await expect(page.getByRole("textbox", {name: "SuperDoc body (v2)", exact: true})).toBeVisible();
+});

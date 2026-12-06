@@ -65,6 +65,18 @@ impl Documents {
         };
         let mut this = Self { root, sessions };
         for session in this.sessions.values_mut() {
+            // Older journals omitted review structure and resolved relationship consumers.
+            // Rebuild only from bytes proven to be the original, never from edited drafts.
+            if session.manifest.needs_semantic_upgrade() {
+                let original = read_bounded(&session.original_path)
+                    .or_else(|_| read_bounded(&session.working_copy_path));
+                if let Ok(bytes) = original
+                    && hash(&bytes) == session.original_hash
+                    && let Ok(package) = validate_docx_package(&bytes, None)
+                {
+                    session.manifest = package.manifest;
+                }
+            }
             match read_bounded(&session.working_copy_path).and_then(|bytes| validate_docx_package(&bytes, Some(&session.manifest)).map(|_| bytes)) {
                 Ok(bytes) => { let actual = hash(&bytes); if actual != session.checkpoint_hash { session.checkpoint_hash = actual; session.recovery_state = RecoveryState::RecoveredCheckpoint; } },
                 Err(_) => session.recovery_state = RecoveryState::NeedsRecovery { reason: "Working copy is missing or failed validation; reopen the untouched original or recover a verified checkpoint".into() },

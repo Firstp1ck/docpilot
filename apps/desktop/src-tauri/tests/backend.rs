@@ -721,3 +721,296 @@ fn documents_reject_signature_content_types_even_under_an_alias() {
         "unsupported_docx"
     );
 }
+
+fn edited_fixture(name: &str, changes: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut parts = validate_docx_package(&fixture(name), None).unwrap().parts;
+    for (part, before, after) in changes {
+        let text = String::from_utf8(parts[*part].clone()).unwrap();
+        assert!(
+            text.contains(before),
+            "Missing test replacement in {part}: {before}"
+        );
+        parts.insert(part.to_string(), text.replace(before, after).into_bytes());
+    }
+    let entries: Vec<_> = parts
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    zip(&entries)
+}
+#[test]
+fn saved_ready_checkpoint_survives_native_restart_and_serializes_for_ui() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("memo.docx");
+    fs::write(&source, fixture("memo")).unwrap();
+    let dir = temp.path().join("sessions");
+    let mut docs = Documents::load(dir.clone()).unwrap();
+    let opened = docs.open(&source).unwrap();
+    docs.checkpoint(&opened.session.id, &opened.bytes).unwrap();
+    let before = serde_json::to_value(docs.list()).unwrap();
+    assert_eq!(before[0]["recoveryState"]["state"], "ready");
+    assert_eq!(before[0]["publishState"]["state"], "draft");
+    drop(docs);
+    let restarted = Documents::load(dir).unwrap();
+    assert_eq!(serde_json::to_value(restarted.list()).unwrap(), before);
+    let resumed = restarted.resume(&opened.session.id).unwrap();
+    assert_eq!(resumed.bytes, opened.bytes);
+    if let Some(path) = std::env::var_os("DOCPILOT_TEST_SESSION_EXPORT") {
+        fs::write(path, serde_json::to_vec(&resumed).unwrap()).unwrap();
+    }
+}
+#[test]
+fn additive_comments_pass_but_original_content_and_anchors_remain_protected() {
+    let source = validate_docx_package(&fixture("human-review"), None).unwrap();
+    let new_paragraph = "<w:p><w:commentRangeStart w:id=\"7\"/><w:r><w:t>New reviewed paragraph</w:t></w:r><w:commentRangeEnd w:id=\"7\"/><w:r><w:commentReference w:id=\"7\"/></w:r></w:p><w:sectPr>";
+    let new_comment = "<w:comment w:id=\"7\" w:author=\"Second Reviewer\"><w:p><w:r><w:t>Additional comment</w:t></w:r></w:p></w:comment></w:comments>";
+    let added = edited_fixture(
+        "human-review",
+        &[
+            ("word/document.xml", "<w:sectPr>", new_paragraph),
+            ("word/comments.xml", "</w:comments>", new_comment),
+        ],
+    );
+    assert!(validate_docx_package(&added, Some(&source.manifest)).is_ok());
+    for (part, before, after) in [
+        (
+            "word/comments.xml",
+            "Keep this human comment",
+            "Altered original",
+        ),
+        (
+            "word/comments.xml",
+            "<w:comment w:id=\"0\"",
+            "<w:comment w:id=\"9\"",
+        ),
+        ("word/document.xml", "<w:commentRangeStart w:id=\"0\"/>", ""),
+        (
+            "word/document.xml",
+            "<w:commentRangeEnd w:id=\"0\"/>",
+            "<w:commentRangeEnd w:id=\"7\"/>",
+        ),
+        (
+            "word/document.xml",
+            "<w:sectPr>",
+            "<w:p><w:commentRangeStart w:id=\"7\"/></w:p><w:sectPr>",
+        ),
+        ("word/comments.xml", "</w:comments>", new_comment),
+    ] {
+        assert!(
+            validate_docx_package(
+                &edited_fixture("human-review", &[(part, before, after)]),
+                Some(&source.manifest)
+            )
+            .is_err(),
+            "Accepted {part}: {after}"
+        );
+    }
+    let moved_anchor = edited_fixture(
+        "human-review",
+        &[
+            ("word/document.xml", "<w:commentRangeStart w:id=\"0\"/>", ""),
+            (
+                "word/document.xml",
+                "<w:commentRangeEnd w:id=\"0\"/>",
+                "<w:commentRangeStart w:id=\"0\"/><w:commentRangeEnd w:id=\"0\"/>",
+            ),
+        ],
+    );
+    assert!(validate_docx_package(&moved_anchor, Some(&source.manifest)).is_err());
+    let deleted = edited_fixture(
+        "human-review",
+        &[(
+            "word/comments.xml",
+            "<w:comment w:id=\"0\" w:author=\"Human Reviewer\" w:date=\"2026-01-01T00:00:00Z\"><w:p><w:r><w:t xml:space=\"preserve\">Keep this human comment</w:t></w:r></w:p></w:comment>",
+            "",
+        )],
+    );
+    assert!(validate_docx_package(&deleted, Some(&source.manifest)).is_err());
+}
+#[test]
+fn revision_structure_formatting_and_namespace_are_preserved() {
+    let source = validate_docx_package(&fixture("human-review"), None).unwrap();
+    for replacement in [
+        "<w:delText>reviewed value</w:delText>",
+        "<w:rPr><w:strike/></w:rPr><w:t>reviewed value</w:t>",
+    ] {
+        let bytes = edited_fixture(
+            "human-review",
+            &[(
+                "word/document.xml",
+                "<w:t>reviewed value</w:t>",
+                replacement,
+            )],
+        );
+        assert!(validate_docx_package(&bytes, Some(&source.manifest)).is_err());
+    }
+    let renumbered = edited_fixture(
+        "human-review",
+        &[("word/document.xml", "w:id=\"2\"", "w:id=\"99\"")],
+    );
+    assert!(validate_docx_package(&renumbered, Some(&source.manifest)).is_ok());
+}
+#[test]
+fn relationship_consumers_resolve_id_type_and_target_together() {
+    let source = validate_docx_package(&fixture("header-footer"), None).unwrap();
+    let rels = "word/_rels/document.xml.rels";
+    let original = String::from_utf8(source.parts[rels].clone()).unwrap();
+    let swapped = original
+        .replace("rheader", "temporary")
+        .replace("rfooter", "rheader")
+        .replace("temporary", "rfooter");
+    for changes in [
+        vec![(rels, original.as_str(), swapped.as_str())],
+        vec![("word/document.xml", "r:id=\"rheader\"", "r:id=\"missing\"")],
+        vec![("word/document.xml", "r:id=\"rheader\"", "")],
+        vec![(rels, "relationships/header", "relationships/footer")],
+    ] {
+        assert!(
+            validate_docx_package(
+                &edited_fixture("header-footer", &changes),
+                Some(&source.manifest)
+            )
+            .is_err()
+        );
+    }
+    let renumbered = edited_fixture(
+        "header-footer",
+        &[
+            (rels, "rheader", "newHeader"),
+            ("word/document.xml", "rheader", "newHeader"),
+        ],
+    );
+    assert!(validate_docx_package(&renumbered, Some(&source.manifest)).is_ok());
+}
+#[test]
+fn rejects_wrong_bound_default_and_colliding_word_namespaces() {
+    const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    for replacement in [
+        format!("urn:not-word\" xmlns:unused=\"{WORD}"),
+        String::from("urn:not-word"),
+    ] {
+        assert!(
+            validate_docx_package(
+                &edited_fixture("memo", &[("word/document.xml", WORD, &replacement)]),
+                None
+            )
+            .is_err()
+        );
+    }
+    let source = validate_docx_package(&fixture("memo"), None).unwrap();
+    let original = String::from_utf8(source.parts["word/document.xml"].clone()).unwrap();
+    let wrong_default = original
+        .replace("w:", "")
+        .replace("xmlns:w=", "xmlns=")
+        .replace(WORD, "urn:not-word");
+    assert!(
+        validate_docx_package(
+            &edited_fixture("memo", &[("word/document.xml", &original, &wrong_default)]),
+            None
+        )
+        .is_err()
+    );
+    let collision = edited_fixture(
+        "memo",
+        &[(
+            "word/document.xml",
+            "<w:body>",
+            "<w:body xmlns:x=\"urn:other\"><x:p><x:r><x:t>collision</x:t></x:r></x:p>",
+        )],
+    );
+    assert!(validate_docx_package(&collision, None).is_err());
+    assert!(xml(b"<x xmlns:a='urn:same' xmlns:b='urn:same' a:id='1' b:id='2'/>").is_err());
+    for (fixture_name, part, namespace) in [
+        (
+            "memo",
+            "[Content_Types].xml",
+            "http://schemas.openxmlformats.org/package/2006/content-types",
+        ),
+        (
+            "memo",
+            "_rels/.rels",
+            "http://schemas.openxmlformats.org/package/2006/relationships",
+        ),
+        ("human-review", "word/comments.xml", WORD),
+        ("header-footer", "word/header1.xml", WORD),
+        ("header-footer", "word/footer1.xml", WORD),
+        ("nested-numbering", "word/numbering.xml", WORD),
+    ] {
+        assert!(
+            validate_docx_package(
+                &edited_fixture(fixture_name, &[(part, namespace, "urn:wrong")]),
+                None
+            )
+            .is_err()
+        );
+    }
+    let attribute_collision = edited_fixture(
+        "human-review",
+        &[(
+            "word/document.xml",
+            "w:author=\"Human Reviewer\"",
+            "xmlns:x=\"urn:other\" x:author=\"Human Reviewer\"",
+        )],
+    );
+    assert!(validate_docx_package(&attribute_collision, None).is_err());
+}
+
+#[test]
+fn legacy_saved_review_manifest_is_upgraded_only_from_verified_original_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("human-review.docx");
+    fs::write(&source, fixture("human-review")).unwrap();
+    let dir = temp.path().join("data");
+    let mut docs = Documents::load(dir.clone()).unwrap();
+    let opened = docs.open(&source).unwrap();
+    let journal = dir.join("sessions.json");
+    let mut sessions: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    sessions[&opened.session.id]["manifest"]["revisions"] =
+        json!(["ins|Human Reviewer|2026-01-01T00:00:00Z|reviewed value"]);
+    fs::write(&journal, serde_json::to_vec(&sessions).unwrap()).unwrap();
+    drop(docs);
+    let restarted = Documents::load(dir.clone()).unwrap();
+    assert_eq!(
+        restarted.get(&opened.session.id).unwrap().manifest,
+        opened.session.manifest
+    );
+    assert!(restarted.resume(&opened.session.id).is_ok());
+    // An altered original must not become the new authority for an old checkpoint.
+    fs::write(&source, fixture("memo")).unwrap();
+    fs::write(
+        &opened.session.working_copy_path,
+        edited_fixture(
+            "human-review",
+            &[("word/document.xml", "reviewed value", "corrupted revision")],
+        ),
+    )
+    .unwrap();
+    fs::write(&journal, serde_json::to_vec(&sessions).unwrap()).unwrap();
+    let rejected = Documents::load(dir).unwrap();
+    assert!(matches!(
+        rejected.get(&opened.session.id).unwrap().recovery_state,
+        docpilot_lib::documents::RecoveryState::NeedsRecovery { .. }
+    ));
+    assert!(rejected.resume(&opened.session.id).is_err());
+}
+
+#[test]
+fn semantic_signatures_grow_with_xml_size_instead_of_reescaping_nested_strings() {
+    let open = "<w:sdt><w:sdtContent>".repeat(6);
+    let close = "</w:sdtContent></w:sdt>".repeat(6);
+    let candidate = edited_fixture(
+        "header-footer",
+        &[
+            ("word/header1.xml", "<w:p>", &format!("{open}<w:p>")),
+            ("word/header1.xml", "</w:p>", &format!("</w:p>{close}")),
+        ],
+    );
+    let package = validate_docx_package(&candidate, None).unwrap();
+    let signature = &package.manifest.headers_footers["word/header1.xml"];
+    assert!(
+        signature.len() < 10_000,
+        "Nested XML signature grew to {} bytes",
+        signature.len()
+    );
+    assert!(validate_docx_package(&candidate, Some(&package.manifest)).is_ok());
+}

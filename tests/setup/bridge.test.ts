@@ -210,7 +210,8 @@ describe("browser demo contracts, separately backed by the native backend suite"
     });
     expect(checkpoint.checkpointHash).toBe(opened.session.originalHash);
     const recovered = (await restart().call("list_sessions"))[0];
-    expect(recovered.recoveryState.state).toBe("recovered_checkpoint");
+    expect(recovered.recoveryState.state).toBe("ready");
+    expect(recovered.publishState.state).toBe("draft");
     expect(
       (await restart().call("resume_document", { sessionId: recovered.id }))
         .bytes,

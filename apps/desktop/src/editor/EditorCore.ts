@@ -39,6 +39,7 @@ export class EditorCore {
     if (!doc) throw new Error('The document is not ready.');
     return doc;
   }
+  invalidateSnapshots() { this.snapshots.clear(); }
   setSkillHash(hash: string) { this.skillHash = hash; this.snapshots.clear(); }
   private async protectedBlocks() {
     const [changes, comments] = await Promise.all([
@@ -89,6 +90,7 @@ export class EditorCore {
   private async verify(snapshot: EditorSnapshot, targets: EditorTarget[]) {
     if (snapshot.sessionId !== this.sessionId || snapshot.skillHash !== this.skillHash) throw new Error('Document or approved skill changed. Request a fresh preview.');
     const blocks = await this.doc.blocks.list({ includeText: true, limit: 128 });
+    if (blocks.revision !== snapshot.revision) throw new Error('Stale snapshot: the document changed. Request a fresh preview.');
     const protectedBlocks = await this.protectedBlocks();
     for (const target of targets) {
       if (protectedBlocks.has(target.nativeId)) throw new Error('The target contains a human revision or comment. Choose an ordinary paragraph.');
@@ -132,7 +134,7 @@ export class EditorCore {
         group = undefined;
       }
       if (mutated && groupClosed) {
-        try { await this.doc.history.undo(); await this.verify(snapshot, targets); }
+        try { await this.doc.history.undo(); await this.verify({ ...snapshot, revision: (await this.doc.blocks.list({ limit: 1 })).revision }, targets); }
         catch { this.publicationBlocked = true; }
       }
       if (!mutated && commitAttempted) {
