@@ -276,6 +276,7 @@ export class AutocompleteController {
       if (abort.signal.aborted || generation !== this.generation) return;
       if (
         !suffix ||
+        !suffix.trim() ||
         Array.from(suffix).length > 160 ||
         /[\u0000-\u0008\u000A-\u001F\u0085\u2028\u2029\uFFFE\uFFFF]/u.test(
           suffix,

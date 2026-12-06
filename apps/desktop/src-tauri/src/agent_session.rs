@@ -365,7 +365,25 @@ impl Transcript {
         self.checkpoints.last().map(|c| c.summary.as_str())
     }
     pub fn context(&self) -> Value {
-        json!({"summary":self.summary(),"entries":self.entries[self.start()..].iter().map(Entry::context_value).collect::<Vec<_>>()})
+        json!({
+            "summary": self.summary(),
+            "entries": self.entries[self.start()..]
+                .iter()
+                .filter(|entry| {
+                    !matches!(
+                        entry,
+                        Entry::Turn {
+                            action: Action::Autocomplete,
+                            response,
+                            ..
+                        } if response["suffix"]
+                            .as_str()
+                            .is_none_or(|s| s.trim().is_empty())
+                    )
+                })
+                .map(Entry::context_value)
+                .collect::<Vec<_>>()
+        })
     }
     pub fn history(&self) -> SessionHistory {
         let turns = self

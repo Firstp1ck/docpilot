@@ -679,25 +679,31 @@ impl AppState {
             lock(&self.default_windows)?.insert(request.provider, window);
         }
         if let (Some(doc_id), Ok(response)) = (&request.doc_id, &mut result) {
-            let path = self.session_path(doc_id)?;
-            let mut transcript = Transcript::load(&path, doc_id)?;
-            transcript.append_turn(agent_session::Entry::Turn {
-                id: request.request_id.clone(),
-                provider: request.provider,
-                model: {
-                    let resolved = crate::providers::context::resolve(request.provider, request.model.as_deref()).0;
-                    (resolved != "Provider default").then_some(resolved)
-                },
-                inference: Some(agent_session::HistoryInference { thinking_effort: request.thinking_effort }),
-                action: request.action,
-                instruction: request.intent.clone(),
-                revision: request.context["fullDocument"]["revision"]
+            let empty_autocomplete = request.action == Action::Autocomplete
+                && response.output["suffix"]
                     .as_str()
-                    .map(str::to_owned),
-                response: response.output.clone(),
-                sources: json!(response.sources.iter().map(|source| json!({"id":source.id,"file":source.file,"section":source.section})).collect::<Vec<_>>()),
-            })?;
-            transcript.save(&path)?;
+                    .is_none_or(|s| s.trim().is_empty());
+            if !empty_autocomplete {
+                let path = self.session_path(doc_id)?;
+                let mut transcript = Transcript::load(&path, doc_id)?;
+                transcript.append_turn(agent_session::Entry::Turn {
+                    id: request.request_id.clone(),
+                    provider: request.provider,
+                    model: {
+                        let resolved = crate::providers::context::resolve(request.provider, request.model.as_deref()).0;
+                        (resolved != "Provider default").then_some(resolved)
+                    },
+                    inference: Some(agent_session::HistoryInference { thinking_effort: request.thinking_effort }),
+                    action: request.action,
+                    instruction: request.intent.clone(),
+                    revision: request.context["fullDocument"]["revision"]
+                        .as_str()
+                        .map(str::to_owned),
+                    response: response.output.clone(),
+                    sources: json!(response.sources.iter().map(|source| json!({"id":source.id,"file":source.file,"section":source.section})).collect::<Vec<_>>()),
+                })?;
+                transcript.save(&path)?;
+            }
             if let Some(usage) = &response.usage {
                 let mut usage = usage.clone();
                 usage.context_window = usage.context_window.or(self.effective_window(
@@ -1312,8 +1318,10 @@ impl AppState {
                 }
                 if let Some(key) = &cache_key
                     && !token.is_cancelled()
+                    && let Some(suffix) = output["suffix"].as_str()
+                    && !suffix.trim().is_empty()
                 {
-                    lock(&self.cache)?.put(key.clone(), output["suffix"].as_str().unwrap().into());
+                    lock(&self.cache)?.put(key.clone(), suffix.into());
                 }
                 if request.action == Action::Probe {
                     if token.is_cancelled() {

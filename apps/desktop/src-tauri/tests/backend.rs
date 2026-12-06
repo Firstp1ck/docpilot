@@ -2069,3 +2069,73 @@ fn skill_draft_broker_seeds_all_indexed_chunks_and_round_robins_when_over_budget
         seeded.iter().map(|c| c.file.as_str()).collect();
     assert_eq!(represented.len(), 4);
 }
+
+#[test]
+fn autocomplete_prompt_requires_non_empty_suffix_and_context_filters_empty_turns() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("agent-session.json");
+    let mut transcript = docpilot_lib::agent_session::Transcript::load(&path, "doc-1").unwrap();
+    transcript
+        .append_turn(docpilot_lib::agent_session::Entry::Turn {
+            id: "turn-good".into(),
+            provider: Provider::Codex,
+            model: None,
+            inference: None,
+            action: Action::Autocomplete,
+            instruction: "Continue at the caret.".into(),
+            revision: Some("1".into()),
+            response: json!({"v": 1, "snapshot": "s1", "suffix": " valid suffix."}),
+            sources: json!([]),
+        })
+        .unwrap();
+    transcript
+        .append_turn(docpilot_lib::agent_session::Entry::Turn {
+            id: "turn-empty".into(),
+            provider: Provider::Codex,
+            model: None,
+            inference: None,
+            action: Action::Autocomplete,
+            instruction: "Continue at the caret.".into(),
+            revision: Some("1".into()),
+            response: json!({"v": 1, "snapshot": "s2", "suffix": ""}),
+            sources: json!([]),
+        })
+        .unwrap();
+    transcript
+        .append_turn(docpilot_lib::agent_session::Entry::Turn {
+            id: "turn-blank".into(),
+            provider: Provider::Codex,
+            model: None,
+            inference: None,
+            action: Action::Autocomplete,
+            instruction: "Continue at the caret.".into(),
+            revision: Some("1".into()),
+            response: json!({"v": 1, "snapshot": "s3", "suffix": "   "}),
+            sources: json!([]),
+        })
+        .unwrap();
+    let ctx = transcript.context();
+    let entries = ctx["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["id"], "turn-good");
+
+    let skill = docpilot_lib::skill::ApprovedSkill {
+        skill_hash: "abc".into(),
+        content: "style".into(),
+        metadata: std::collections::BTreeMap::new(),
+        warnings: vec![],
+    };
+    let envelope = docpilot_lib::prompt::build(
+        Action::Autocomplete,
+        Some(&skill),
+        "snap-1",
+        json!({"preceding": "Test", "following": ""}),
+        "Continue at the caret with a short plain-text suffix.",
+        json!({"brokerEnabled": false, "round": 0, "remainingRounds": 0, "excerpts": []}),
+        false,
+    )
+    .unwrap();
+    let instructions = envelope["instructions"].as_str().unwrap();
+    assert!(instructions.contains("non-empty plain-text suffix"));
+    assert!(instructions.contains("Never return an empty string"));
+}
