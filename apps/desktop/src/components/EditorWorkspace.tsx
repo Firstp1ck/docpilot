@@ -35,9 +35,26 @@ import {
   type InlineContext,
 } from "../editor/InlineContext";
 import type { SelectionTarget } from "superdoc/ui";
-import { usePreferences, type Locale, type ThemeMode } from "../preferences";
+import { usePreferences } from "../preferences";
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClose,
+  IconDocBrand,
+  IconSave,
+  IconSettings,
+  IconSparkles,
+  IconUndo,
+} from "./icons";
 import { RecoveryBanner } from "./RecoveryBanner";
-import { CopyButton, Feedback, useTask, type ReferenceState } from "./shared";
+import {
+  CopyButton,
+  Feedback,
+  HeaderPreferences,
+  useTask,
+  type ReferenceState,
+} from "./shared";
 interface Review {
   snapshot: EditorSnapshot;
   proposal: EditProposal;
@@ -79,7 +96,7 @@ export function EditorWorkspace({
   connectionReady: boolean;
   visible: boolean;
 }) {
-  const { theme, setTheme, locale, setLocale, t } = usePreferences();
+  const { t } = usePreferences();
   const [opened, setOpened] = useState<OpenedDocument>(),
     [sessions, setSessions] = useState<Session[]>([]),
     [loadKey, setLoadKey] = useState(0),
@@ -989,32 +1006,7 @@ export function EditorWorkspace({
     <div className="workspace">
       <header className="document-bar" aria-label="Document bar">
         <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 20 20"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M5 3.5h6.5L15.5 7.5V16a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 16V5A1.5 1.5 0 0 1 5 3.5Z"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M11 3.5V8h4.5"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M7 11.5h6M7 14.2h4"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
+          <IconDocBrand />
         </span>
         <div
           className="file-control"
@@ -1070,22 +1062,7 @@ export function EditorWorkspace({
             }}
           >
             <span>{t("editor.file")}</span>
-            <svg
-              className="bar-chevron"
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 4.5 6 7.5 9 4.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <IconChevronDown className="bar-chevron" />
             {draftSessions.length > 0 && (
               <span
                 className={warnings.length ? "draft-cue warning" : "draft-cue"}
@@ -1179,11 +1156,14 @@ export function EditorWorkspace({
         </span>
         <div className="bar-actions">
           <button
-            className="bar-button checkpoint-button"
+            type="button"
+            className="bar-button icon-button checkpoint-button"
+            aria-label={t("editor.saveCheckpoint")}
+            title={t("editor.saveCheckpoint")}
             disabled={!ready || locked || blocked}
             onClick={() => void save(false)}
           >
-            {t("editor.saveCheckpoint")}
+            <IconSave />
           </button>
           <button
             className="reviewed-save"
@@ -1199,20 +1179,23 @@ export function EditorWorkspace({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void showComposer()}
           >
-            {cards.length
-              ? t("editor.reviewCount", { count: cards.length })
-              : t("editor.ai")}
+            <IconSparkles />
+            <span>
+              {cards.length
+                ? t("editor.reviewCount", { count: cards.length })
+                : t("editor.ai")}
+            </span>
           </button>
           {undoRevision && (
             <button
-              className="bar-button undo-button"
+              type="button"
+              className="bar-button icon-button undo-button"
               disabled={locked}
               title={t("editor.undoEdit")}
               aria-label={t("editor.undoEdit")}
               onClick={() => void undo()}
             >
-              <span aria-hidden="true">↶</span>
-              <span className="wide-label">{t("editor.undoEdit")}</span>
+              <IconUndo />
             </button>
           )}
           {api.demo && (
@@ -1247,129 +1230,15 @@ export function EditorWorkspace({
             </div>
           )}
           <span className="bar-divider editor-bar-prefs" aria-hidden="true" />
-          {visible && (
-            <div className="bar-preferences editor-bar-prefs">
-              <div className="bar-select-wrap">
-                <svg
-                  className="bar-select-icon"
-                  width="13"
-                  height="13"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                <select
-                  aria-label={t("app.appearance")}
-                  title={t("app.appearance")}
-                  value={theme}
-                  onChange={(e) => setTheme(e.target.value as ThemeMode)}
-                >
-                  <option value="light">{t("app.theme.light")}</option>
-                  <option value="dark">{t("app.theme.dark")}</option>
-                  <option value="system">{t("app.theme.system")}</option>
-                </select>
-                <svg
-                  className="bar-select-caret"
-                  width="11"
-                  height="11"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M3 4.5 6 7.5 9 4.5"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-              <div className="bar-select-wrap">
-                <svg
-                  className="bar-select-icon"
-                  width="13"
-                  height="13"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <circle
-                    cx="8"
-                    cy="8"
-                    r="6"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <path
-                    d="M2.4 8h11.2M8 2c1.7 1.8 2.5 3.8 2.5 6S9.7 12.2 8 14C6.3 12.2 5.5 10.2 5.5 8S6.3 3.8 8 2Z"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  />
-                </svg>
-                <select
-                  aria-label={t("app.language")}
-                  title={t("app.language")}
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as Locale)}
-                >
-                  <option value="en">{t("app.lang.en")}</option>
-                  <option value="de">{t("app.lang.de")}</option>
-                </select>
-                <svg
-                  className="bar-select-caret"
-                  width="11"
-                  height="11"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M3 4.5 6 7.5 9 4.5"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-            </div>
-          )}
+          {visible && <HeaderPreferences className="editor-bar-prefs" />}
           <button
-            className="bar-button settings-button"
+            type="button"
+            className="bar-button icon-button settings-button"
             title={t("app.settings")}
             aria-label={t("app.settings")}
             onClick={onSettings}
           >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle
-                cx="8"
-                cy="8"
-                r="2.2"
-                stroke="currentColor"
-                strokeWidth="1.4"
-              />
-              <path
-                d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span className="wide-label">{t("app.settings")}</span>
+            <IconSettings />
           </button>
         </div>
       </header>
@@ -1591,7 +1460,7 @@ export function EditorWorkspace({
           onClick={() => void showComposer()}
           aria-label={t("editor.aiForSelectionAria")}
         >
-          ✦ {t("editor.ai")}
+          <IconSparkles size={12} /> <span>{t("editor.ai")}</span>
         </button>
       )}
       {visible && popup && (
@@ -1636,11 +1505,13 @@ export function EditorWorkspace({
                   : t("editor.writeWithAi")}
             </strong>
             <button
-              className="text-button"
+              type="button"
+              className="bar-button icon-button"
               aria-label={t("editor.collapseAi")}
+              title={t("editor.collapseAi")}
               onClick={collapse}
             >
-              ×
+              <IconClose />
             </button>
           </header>
           <div className="popover-body">
@@ -1935,7 +1806,10 @@ export function EditorWorkspace({
                   <section aria-label={t("editor.proposedChangesAria")}>
                     <div className="review-navigation">
                       <button
-                        className="secondary small"
+                        type="button"
+                        className="secondary small icon-button"
+                        aria-label={t("editor.previous")}
+                        title={t("editor.previous")}
                         disabled={activeCard <= 0 || locked}
                         onClick={() => {
                           setActiveCard((i) => i - 1);
@@ -1946,10 +1820,13 @@ export function EditorWorkspace({
                           );
                         }}
                       >
-                        {t("editor.previous")}
+                        <IconChevronLeft />
                       </button>
                       <button
-                        className="secondary small"
+                        type="button"
+                        className="secondary small icon-button"
+                        aria-label={t("editor.next")}
+                        title={t("editor.next")}
                         disabled={activeCard >= cards.length - 1 || locked}
                         onClick={() => {
                           setActiveCard((i) => i + 1);
@@ -1960,7 +1837,7 @@ export function EditorWorkspace({
                           );
                         }}
                       >
-                        {t("editor.next")}
+                        <IconChevronRight />
                       </button>
                       <button
                         className="text-button"

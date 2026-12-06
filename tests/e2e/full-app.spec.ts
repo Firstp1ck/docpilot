@@ -104,7 +104,7 @@ async function settings(
   await page.getByRole("tab", { name: tab, exact: true }).click();
 }
 async function back(page: Page) {
-  await page.getByRole("button", { name: "← Back to document" }).click();
+  await page.getByRole("button", { name: "Back to document" }).click();
 }
 async function compose(page: Page, documentScope = true) {
   const button = page.getByRole("button", { name: /^(AI|Review \(\d+\))$/ });
@@ -1803,8 +1803,12 @@ test("appearance and language settings switch to dark mode and German and persis
   page,
 }) => {
   await page.goto("/");
-  await page.getByLabel("Appearance", { exact: true }).selectOption("dark");
-  await page.getByLabel("App language", { exact: true }).selectOption("de");
+  await page
+    .getByRole("button", { name: "Switch to dark mode", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Switch language to Deutsch", exact: true })
+    .click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await expect(

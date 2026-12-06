@@ -9,6 +9,45 @@ import {
 } from "../api";
 import { skillWarnings } from "../api/skill";
 import { usePreferences } from "../preferences";
+import {
+  IconCheck,
+  IconCopy,
+  IconGlobe,
+  IconMoon,
+  IconSun,
+  IconTrash,
+} from "./icons";
+
+export function HeaderPreferences({ className = "" }: { className?: string }) {
+  const { resolvedTheme, setTheme, locale, setLocale, t } = usePreferences();
+  const themeLabel =
+    resolvedTheme === "dark" ? t("app.switchToLight") : t("app.switchToDark");
+  const langLabel =
+    locale === "en" ? t("app.switchToDe") : t("app.switchToEn");
+  return (
+    <div className={`bar-preferences ${className}`.trim()}>
+      <button
+        type="button"
+        className="bar-button icon-button"
+        aria-label={themeLabel}
+        title={themeLabel}
+        onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      >
+        {resolvedTheme === "dark" ? <IconSun /> : <IconMoon />}
+      </button>
+      <button
+        type="button"
+        className="bar-button lang-button"
+        aria-label={langLabel}
+        title={langLabel}
+        onClick={() => setLocale(locale === "en" ? "de" : "en")}
+      >
+        <IconGlobe size={14} />
+        <span>{locale.toUpperCase()}</span>
+      </button>
+    </div>
+  );
+}
 
 export function useTask(dependencies: unknown[] = []) {
   const [busy, setBusy] = useState(false),
@@ -111,18 +150,22 @@ export function CopyButton({
       setCopying(false);
     }
   }
+  const statusLabel = copying
+    ? t("shared.copying")
+    : copied
+      ? t("shared.copied")
+      : effectiveLabel;
   return (
     <>
       <button
-        className="secondary small"
+        type="button"
+        className={`secondary small icon-button${copied ? " copied" : ""}`}
+        aria-label={statusLabel}
+        title={statusLabel}
         disabled={copying}
         onClick={() => void copy()}
       >
-        {copying
-          ? t("shared.copying")
-          : copied
-            ? t("shared.copied")
-            : effectiveLabel}
+        {copied ? <IconCheck /> : <IconCopy />}
       </button>
       {error && <span role="alert">{error}</span>}
     </>
@@ -237,7 +280,10 @@ export function ReferencePicker({
         </button>
         {state.root && (
           <button
-            className="secondary"
+            type="button"
+            className="secondary icon-button-lg"
+            aria-label={t("shared.clearFolder")}
+            title={t("shared.clearFolder")}
             disabled={disabled || task.busy}
             onClick={() =>
               void task.run(async (_, valid) => {
@@ -251,7 +297,7 @@ export function ReferencePicker({
               })
             }
           >
-            {t("shared.clearFolder")}
+            <IconTrash />
           </button>
         )}
       </div>

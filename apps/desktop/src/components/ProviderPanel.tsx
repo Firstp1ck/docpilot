@@ -9,6 +9,7 @@ import {
   type ProviderStatus,
 } from "../api";
 import { usePreferences, type TranslationKey } from "../preferences";
+import { IconRefresh, IconTerminal } from "./icons";
 import { CopyButton, Feedback, SectionHeading, useTask } from "./shared";
 export function ProviderPanel({
   statuses,
@@ -61,14 +62,28 @@ export function ProviderPanel({
           title={t("providers.title")}
           description={t("providers.description")}
         >
-          <button disabled={checkingAny} onClick={() => void checkAll()}>
-            {checkingAny ? t("providers.checking") : t("providers.check")}
+          <button
+            className="btn-with-icon"
+            disabled={checkingAny}
+            onClick={() => void checkAll()}
+          >
+            <IconRefresh className={checkingAny ? "spin" : undefined} />
+            <span>
+              {checkingAny ? t("providers.checking") : t("providers.check")}
+            </span>
           </button>
         </SectionHeading>
       ) : (
         <div className="actions" style={{ marginBottom: "12px" }}>
-          <button disabled={checkingAny} onClick={() => void checkAll()}>
-            {checkingAny ? t("providers.checking") : t("providers.check")}
+          <button
+            className="btn-with-icon"
+            disabled={checkingAny}
+            onClick={() => void checkAll()}
+          >
+            <IconRefresh className={checkingAny ? "spin" : undefined} />
+            <span>
+              {checkingAny ? t("providers.checking") : t("providers.check")}
+            </span>
           </button>
         </div>
       )}
@@ -187,17 +202,18 @@ function ProviderCard({
       {!checking &&
         status.authState !== "signed_in" &&
         status.healthState !== "ready" && (
-          <>
-            <div className="command">
-              <code>{status.authCommand}</code>
+          <div className="command">
+            <code>{status.authCommand}</code>
+            <div className="command-actions">
               <CopyButton
                 text={status.authCommand}
                 label={t("providers.copyAuth")}
               />
-            </div>
-            <div className="actions">
               <button
-                className="secondary"
+                type="button"
+                className="secondary small icon-button"
+                aria-label={t("providers.openTerminal")}
+                title={t("providers.openTerminal")}
                 disabled={task.busy || !status.installedVersion}
                 onClick={() =>
                   void task.run(async (_, valid) => {
@@ -211,10 +227,10 @@ function ProviderCard({
                   })
                 }
               >
-                {t("providers.openTerminal")}
+                <IconTerminal />
               </button>
             </div>
-          </>
+          </div>
         )}
       {needsUpdate && (
         <div className="actions">
@@ -265,9 +281,11 @@ function ProviderCard({
           {plan && (
             <>
               <div className="command-plan">
-                <code>{plan.command.join(" ")}</code>
+                <div className="command-plan-row">
+                  <code>{plan.command.join(" ")}</code>
+                  <CopyButton text={plan.command.join(" ")} />
+                </div>
                 {plan.scriptUrl && <p>{plan.scriptUrl}</p>}
-                <CopyButton text={plan.command.join(" ")} />
               </div>
               {plan.requiresDigestApproval && (
                 <label>

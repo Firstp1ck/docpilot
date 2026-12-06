@@ -137,6 +137,47 @@ td {
   text-decoration: underline;
   box-shadow: none;
 }
+.app .icon-button {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.app .icon-button-lg {
+  width: 40px;
+  height: 38px;
+  min-width: 40px;
+  min-height: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.app .btn-with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.app .icon-button.copied {
+  color: #216e43;
+  border-color: #9ccbb1;
+  background: #edf7f1;
+}
+.spin {
+  animation: icon-spin 0.9s linear infinite;
+}
+@keyframes icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .actions {
   display: flex;
   gap: 8px;
@@ -227,11 +268,12 @@ td {
   border-bottom: 1px solid #d3dfe5;
 }
 .app-notice {
-  padding: 10px 32px;
+  padding: 8px 14px 8px 18px;
   background: #e7f3ec;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 .skip-link {
   position: absolute;
@@ -595,16 +637,22 @@ td {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   background: #f4f7f8;
   border: 1px solid #e2e9ec;
-  padding: 9px;
-  border-radius: 5px;
+  padding: 7px 8px 7px 11px;
+  border-radius: 6px;
   margin-bottom: 14px;
-  flex-wrap: wrap;
 }
 .command code {
   font-size: 11px;
+  min-width: 0;
+}
+.command-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 .command button {
   flex-shrink: 0;
@@ -612,7 +660,7 @@ td {
 .provider-card .actions {
   gap: 6px;
 }
-.provider-card .actions button {
+.provider-card .actions button:not(.icon-button) {
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -634,15 +682,21 @@ td {
 .command-plan {
   margin: 14px 0;
   background: #f6f8f9;
-  padding: 10px;
-  border-radius: 5px;
+  border: 1px solid #e2e9ec;
+  padding: 8px 8px 8px 10px;
+  border-radius: 6px;
   overflow-wrap: anywhere;
+}
+.command-plan-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 .command-plan p {
   font-size: 11px;
-}
-.command-plan button {
-  margin-top: 10px;
+  margin: 6px 0 0;
+  color: var(--muted);
 }
 .install input {
   width: 100%;
@@ -1204,6 +1258,9 @@ body {
   border-radius: 20px;
   min-height: 26px;
   padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   box-shadow: 0 3px 9px #21343e24;
   border-color: #bad2ca;
   background: white;
@@ -1471,19 +1528,17 @@ body {
   margin: 0 0 12px;
 }
 .settings-bar {
-  height: 56px;
+  height: 48px;
+  min-height: 48px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 24px;
-  background: #fafcfc;
-  border-bottom: 1px solid var(--line);
-}
-.settings-bar button {
-  min-height: 32px;
-  font-size: 12px;
+  gap: 8px;
+  padding: 0 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #d5dde0;
 }
 .settings-bar strong {
+  font-size: 13px;
   font-weight: 500;
   color: var(--muted);
 }
@@ -1491,44 +1546,17 @@ body {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
-.bar-select-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.bar-select-icon {
-  position: absolute;
-  left: 8px;
+.app .lang-button {
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   color: var(--muted);
-  pointer-events: none;
 }
-.bar-select-caret {
-  position: absolute;
-  right: 7px;
-  color: var(--muted);
-  pointer-events: none;
-}
-.app .bar-select-wrap select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-height: 30px;
-  height: 30px;
-  padding: 0 22px 0 26px;
-  font-size: 12px;
-  font-weight: 500;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
+.app .lang-button:hover:not(:disabled) {
   color: var(--ink);
-  transition:
-    background 0.12s,
-    border-color 0.12s;
-}
-.app .bar-select-wrap select:hover {
-  background: #edf2f4;
-  border-color: #d6e0e4;
 }
 .editor-bar-prefs {
   margin-left: 0;
@@ -1646,9 +1674,6 @@ body {
   }
 }
 @media (max-width: 1024px) {
-  .checkpoint-button {
-    display: none !important;
-  }
   .wide-label {
     display: none;
   }
@@ -1661,11 +1686,6 @@ body {
   .document-landing {
     gap: 24px;
     padding: 32px;
-  }
-  .document-bar .settings-button,
-  .document-bar .undo-button {
-    width: 32px;
-    padding: 4px;
   }
   .bar-actions {
     margin-left: auto;
@@ -1695,6 +1715,7 @@ body {
   .document-landing {
     grid-template-columns: 1fr;
   }
+  .checkpoint-button,
   .checkpoint-status,
   .working-label,
   .desk-brand,
@@ -1710,7 +1731,7 @@ body {
   .bar-actions {
     gap: 2px;
   }
-  .app .bar-button {
+  .app .bar-button:not(.icon-button) {
     padding: 4px 6px;
   }
   .disk-status {
@@ -1840,14 +1861,16 @@ body {
   background: #212e36;
   color: var(--muted);
 }
-:root[data-theme="dark"] .app .bar-select-wrap select {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink);
+:root[data-theme="dark"] .app .icon-button.copied {
+  color: #8ce0b3;
+  border-color: #2d5e48;
+  background: #162d23;
 }
-:root[data-theme="dark"] .app .bar-select-wrap select:hover {
-  background: #233038;
-  border-color: #32434d;
+:root[data-theme="dark"] .app .lang-button {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .app .lang-button:hover:not(:disabled) {
+  color: var(--ink);
 }
 :root[data-theme="dark"] .wizard-sheet,
 :root[data-theme="dark"] .provider-card,

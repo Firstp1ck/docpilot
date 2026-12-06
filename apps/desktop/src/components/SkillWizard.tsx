@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { sha256, skillLanguageOptions, starterSkill } from "../api/skill";
 import { usePreferences, type TranslationKey } from "../preferences";
+import { IconArrowLeft, IconArrowRight, IconClose } from "./icons";
 import { ProviderPanel, ProviderSelect } from "./ProviderPanel";
 import {
   Feedback,
@@ -130,8 +131,14 @@ export function SkillWizard(
             />
             <div className="wizard-footer">
               <p className="muted">{t("wizard.connectManualHint")}</p>
-              <button onClick={() => setStep(1)}>
-                {t("wizard.continueToRefs")}
+              <button
+                type="button"
+                className="icon-button-lg"
+                aria-label={t("wizard.continueToRefs")}
+                title={t("wizard.continueToRefs")}
+                onClick={() => setStep(1)}
+              >
+                <IconArrowRight size={18} />
               </button>
             </div>
           </>
@@ -205,10 +212,12 @@ export function SkillWizard(
                   </span>
                   <button
                     type="button"
-                    className="secondary small"
+                    className="secondary small icon-button"
+                    aria-label={t("wizard.cancelGeneration")}
+                    title={t("wizard.cancelGeneration")}
                     onClick={task.cancel}
                   >
-                    {t("wizard.cancelGeneration")}
+                    <IconClose />
                   </button>
                 </div>
                 {progress.length > 0 && (
@@ -231,11 +240,14 @@ export function SkillWizard(
             )}
             <div className="wizard-footer">
               <button
-                className="secondary"
+                type="button"
+                className="secondary icon-button-lg"
+                aria-label={t("wizard.back")}
+                title={t("wizard.back")}
                 onClick={() => setStep(0)}
                 disabled={task.busy}
               >
-                {t("wizard.back")}
+                <IconArrowLeft size={18} />
               </button>
               <div className="actions">
                 <button
@@ -327,8 +339,14 @@ export function SkillWizard(
               approveLabel={t("wizard.approveActivate")}
             />
             <div className="wizard-footer">
-              <button className="secondary" onClick={() => setStep(1)}>
-                {t("wizard.backToRefs")}
+              <button
+                type="button"
+                className="secondary icon-button-lg"
+                aria-label={t("wizard.backToRefs")}
+                title={t("wizard.backToRefs")}
+                onClick={() => setStep(1)}
+              >
+                <IconArrowLeft size={18} />
               </button>
             </div>
           </>
