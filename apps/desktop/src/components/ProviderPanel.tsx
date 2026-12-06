@@ -142,7 +142,11 @@ function ProviderCard({
       <dl className="status-grid">
         <div>
           <dt>Sign-in</dt>
-          <dd>{status.authState.replaceAll("_", " ")}</dd>
+          <dd>
+            {checking && status.authState === "unknown"
+              ? "checking…"
+              : status.authState.replaceAll("_", " ")}
+          </dd>
         </div>
         <div>
           <dt>Service</dt>
@@ -173,7 +177,9 @@ function ProviderCard({
           ? new Date(status.lastChecked * 1000).toLocaleString()
           : "Never"}
       </p>
-      {status.authState !== "signed_in" && status.healthState !== "ready" && (
+      {!checking &&
+        status.authState !== "signed_in" &&
+        status.healthState !== "ready" && (
         <>
           <div className="command">
             <code>{status.authCommand}</code>
