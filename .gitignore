@@ -1,0 +1,18 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+target/
+out/
+.vite/
+
+# Local & OS files
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local
+
+# Plan archive and agent handoffs
+plans/archive/
+handoffs/
