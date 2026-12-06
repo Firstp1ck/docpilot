@@ -360,15 +360,21 @@ export function ReferencePicker({
               </strong>
               {fullyIndexed ? (
                 <span
-                  className="scan-badge scan-badge-complete"
-                  title="100%"
+                  className="scan-file-complete scan-overall-complete"
+                  role="img"
+                  aria-label={t("shared.fullyIndexed")}
+                  title={t("shared.fullyIndexed")}
                 >
-                  <IconCheck size={13} />
-                  {t("shared.fullyIndexed")}
+                  <IconCheck size={15} />
                 </span>
               ) : (
-                <span className="scan-badge scan-badge-partial">
-                  {t("shared.partiallyIndexed", { percent: overallPercent })}
+                <span
+                  className="scan-badge scan-badge-partial"
+                  title={t("shared.partiallyIndexed", {
+                    percent: overallPercent,
+                  })}
+                >
+                  {overallPercent}%
                 </span>
               )}
             </div>

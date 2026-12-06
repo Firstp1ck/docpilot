@@ -3533,7 +3533,7 @@ test("reference scan shows green checkmarks for fully indexed documents and perc
   await page.getByRole("button", { name: "Select Reference Directory", exact: true }).click();
   const report = page.locator(".scan-report");
   await expect(report).toBeVisible();
-  await expect(report.locator(".scan-badge-partial")).toHaveText("60% indexed");
+  await expect(report.locator(".scan-badge-partial")).toHaveText("60%");
   await expect(report.locator(".scan-file-complete")).toHaveCount(3);
   await shot(page, "ref-scan-partial-demo-light", false);
 
@@ -3620,18 +3620,20 @@ test("reference scan shows green checkmarks for fully indexed documents and perc
     };
   });
   await page.getByRole("button", { name: "Referenzordner auswählen", exact: true }).click();
-  await expect(report.locator(".scan-badge-partial")).toHaveText("82 % indexiert");
+  await expect(report.locator(".scan-badge-partial")).toHaveText("82%");
   await expect(report.locator(".scan-file-complete")).toHaveCount(1);
   await expect(report.locator(".scan-file-partial")).toHaveText("64%");
   await shot(page, "ref-scan-partial-dark-de", false);
 
-  // 3. Fully indexed folder -> green overall checkmark badge + green checkmarks on every document.
+  // 3. Fully indexed folder -> green overall checkmark + green checkmarks on every document.
   await page.evaluate(() => {
     (window as unknown as { setScanMode: (m: string) => void }).setScanMode("full");
   });
   await page.getByRole("button", { name: "Referenzordner auswählen", exact: true }).click();
-  await expect(report.locator(".scan-badge-complete")).toContainText("Vollständig indexiert");
-  await expect(report.locator(".scan-file-complete")).toHaveCount(2);
+  await expect(report.locator(".scan-overall-complete")).toBeVisible();
+  await expect(report.locator(".scan-overall-complete")).toHaveText("");
+  await expect(report.locator(".scan-overall-complete")).toHaveAttribute("aria-label", "Vollständig indexiert");
+  await expect(report.locator("li .scan-file-complete")).toHaveCount(2);
   await expect(report.locator(".scan-file-partial")).toHaveCount(0);
   await shot(page, "ref-scan-full-dark-de", false);
 });
