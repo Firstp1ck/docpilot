@@ -983,7 +983,7 @@ impl AppState {
         let (resolved_model, _) =
             crate::providers::context::resolve(request.provider, request.model.as_deref());
         adapter.configure_inference(
-            request.model.as_ref().map(|_| resolved_model.as_str()),
+            (resolved_model != "Provider default").then_some(resolved_model.as_str()),
             request.thinking_effort,
         )?;
         let mut effective_window = request

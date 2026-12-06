@@ -40,9 +40,15 @@ fn catalog_at(path: &Path, model: Option<&str>) -> Option<(String, usize)> {
     }
     let catalog: Value = serde_json::from_reader(file).ok()?;
     let models = catalog["models"].as_array()?;
-    let entry = models.iter().find(|entry| {
-        model.map_or_else(|| entry["slug"] == "gpt-6.2-sol", |m| entry["slug"] == m)
-    })?;
+    let entry = match model {
+        Some(model) => models.iter().find(|entry| entry["slug"] == model),
+        // Codex orders visible picker models by priority when choosing its default.
+        // https://github.com/openai/codex/blob/main/codex-rs/models-manager/src/manager.rs
+        None => models
+            .iter()
+            .filter(|entry| entry["visibility"] == "list" && entry["priority"].as_i64().is_some())
+            .min_by_key(|entry| entry["priority"].as_i64()),
+    }?;
     Some((
         entry["slug"].as_str()?.into(),
         valid_window(
@@ -54,9 +60,6 @@ fn catalog_at(path: &Path, model: Option<&str>) -> Option<(String, usize)> {
 }
 pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize>) {
     let model = model.filter(|m| !m.is_empty());
-    let Some(model) = model else {
-        return ("Provider default".into(), None);
-    };
     if provider == Provider::Codex {
         let home = std::env::var_os("CODEX_HOME")
             .map(std::path::PathBuf::from)
@@ -66,11 +69,14 @@ pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize
                     .map(|h| Path::new(&h).join(".codex"))
             });
         if let Some((id, window)) =
-            home.and_then(|h| catalog_at(&h.join("models_cache.json"), Some(model)))
+            home.and_then(|h| catalog_at(&h.join("models_cache.json"), model))
         {
             return (id, Some(window));
         }
     }
+    let Some(model) = model else {
+        return ("Provider default".into(), None);
+    };
     let id = model;
     // CLI limits, checked 2026-12-06. Live catalog/response metadata takes precedence.
     // Sources: code.claude.com/docs/en/model-config and antigravity.google/docs/models.
@@ -223,5 +229,35 @@ mod tests {
             Some(("custom".into(), 872000))
         );
         assert_eq!(resolve(Provider::Claude, Some("custom")).1, None);
+    }
+
+    #[test]
+    fn catalog_default_uses_visible_model_priority_instead_of_a_fixed_slug() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("models_cache.json");
+        std::fs::write(
+            &path,
+            r#"{"models":[
+                {"slug":"gpt-6.2-sol","visibility":"list","priority":5,"context_window":500000},
+                {"slug":"hidden","visibility":"hide","priority":0,"context_window":32768},
+                {"slug":"catalog-default","visibility":"list","priority":1,"context_window":65536,"max_context_window":131072}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            catalog_at(&path, None),
+            Some(("catalog-default".into(), 131072))
+        );
+        assert_eq!(
+            catalog_at(&path, Some("hidden")),
+            Some(("hidden".into(), 32768))
+        );
+        assert_eq!(catalog_at(&path, Some("missing")), None);
+        std::fs::write(
+            &path,
+            r#"{"models":[{"slug":"custom","context_window":65536}]}"#,
+        )
+        .unwrap();
+        assert_eq!(catalog_at(&path, None), None);
     }
 }

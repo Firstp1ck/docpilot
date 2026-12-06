@@ -383,4 +383,37 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
         status.entries, 0,
         "a failed response must not create a conversation turn in another document"
     );
+
+    std::fs::write(
+        tmp.path().join("models_cache.json"),
+        r#"{"models":[{"slug":"catalog-default","visibility":"list","priority":1,"context_window":65536,"max_context_window":131072}]}"#,
+    ).unwrap();
+    let status = state
+        .context_status(&doc, Provider::Codex, None, json!({}))
+        .unwrap();
+    assert_eq!(status.model, "catalog-default");
+    assert_eq!(
+        status.context_window,
+        Some(131072),
+        "the default limit is available before inference"
+    );
+    assert_eq!(
+        state
+            .context_status(&doc, Provider::Codex, Some("custom"), json!({}))
+            .unwrap()
+            .context_window,
+        None
+    );
+    std::fs::remove_file(&path).unwrap();
+    let mut default_request = request(&doc, "catalog-default");
+    default_request.model = None;
+    let response = state.request(default_request, None).await.unwrap();
+    let seen: Value = serde_json::from_str(response.output["text"].as_str().unwrap()).unwrap();
+    let args = seen["args"].as_array().unwrap();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == [json!("--model"), json!("catalog-default")])
+    );
+    assert!(args.contains(&json!("model_context_window=131072")));
+    assert_eq!(response.session.unwrap().context_window, Some(131072));
 }
