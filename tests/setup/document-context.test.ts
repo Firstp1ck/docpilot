@@ -81,6 +81,14 @@ describe("complete live document context", () => {
     f.doc.projectMarkdown.mockResolvedValueOnce({ content: "Prefix", evaluatedRevision: "r1", status: "warning", diagnostics: [{ code: "projection-source-coverage-incomplete" }] } as never);
     await expect(captureDocumentContext(f.api)).rejects.toThrow(/complete document context/);
   });
+  it("keeps lossy-formatting diagnostics out of the context sent to the model", async () => {
+    const f = fixture();
+    const warning = { code: "projection-downgraded-construct", severity: "warning", message: "Unsupported direct visual formatting was omitted from the semantic projection." };
+    f.doc.projectMarkdown.mockResolvedValueOnce({ content: "Body", evaluatedRevision: "r1", status: "warning", diagnostics: [warning] } as never);
+    const context = await captureDocumentContext(f.api);
+    expect(context.stories[0]).toEqual({ kind: "body", id: undefined, content: "Body" });
+    expect(JSON.stringify(context)).not.toContain("projection-downgraded-construct");
+  });
   it("invalidates continuation context after a distant edit with the same caret and local text", async () => {
     const f = fixture();
     const instance = { activeEditor: { doc: f.api }, ui: { selection: { getSnapshot: () => ({ activeCommentIds: [], activeChangeIds: [] }) } } } as unknown as SuperDoc;

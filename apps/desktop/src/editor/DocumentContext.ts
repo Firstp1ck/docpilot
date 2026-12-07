@@ -7,7 +7,6 @@ export interface DocumentContext {
     kind: "body" | "header" | "footer" | "footnote" | "endnote";
     id?: string;
     content: string;
-    diagnostics: Projection["diagnostics"];
   }[];
   comments: { id: string; text: string }[];
 }
@@ -48,12 +47,9 @@ function story(
     )
   )
     throw new Error("Could not read the complete document context. Try again.");
-  return {
-    kind,
-    id,
-    content: projection.content,
-    diagnostics: projection.diagnostics,
-  };
+  // Diagnostics only gate completeness above. Lossy-formatting warnings carry offsets and block
+  // IDs the model cannot use, and on a real 4-page SOP they made up 58% of the prompt.
+  return { kind, id, content: projection.content };
 }
 
 /** Read all live text, independently of which paragraphs an AI action may edit. */
