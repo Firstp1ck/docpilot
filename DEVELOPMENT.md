@@ -1,6 +1,6 @@
 # Development
 
-This page is for people who build, test or package DocPilot. The [README](../README.md) covers using the app.
+This page is for people who build, test or package DocPilot. The [README](README.md) covers using the app, and [TECHNICAL.md](TECHNICAL.md) explains how it works inside.
 
 ## Contents
 
@@ -31,8 +31,6 @@ npm run dev:editor
 Open the local URL that Vite prints. Outside Tauri the app labels itself as a **browser demo**. It uses synthetic reference files, simulated provider responses and a synthetic DOCX in the real SuperDoc editor.
 
 Demo state lives in the browser's local storage. Clear that site's storage to reset first-run setup. Saving a reviewed copy downloads a file and simulates destination collisions. The demo does not exercise native file pickers, native filesystem security, installation, authentication, process isolation or crash-safe publication.
-
-The Tauri window always uses the typed native IPC adapter. No URL or demo setting switches it to another adapter.
 
 The diagnostic editor harness at `/?mode=qualification` only exists in browser development (`npm run dev:editor`) or in browser builds that opt in with `VITE_ENABLE_QUALIFICATION=1`. Tauri and ordinary production builds disable it. The default `/` route renders the full app.
 
@@ -90,9 +88,7 @@ DocPilot_0.1.1_x64-setup.exe /S /CODEX /CLAUDE
 
 A failed requested component returns a nonzero exit code without prompting. DocPilot can stay installed after an optional component fails. Running setup again verifies the installed tools before it retries the missing ones.
 
-### How setup installs tools
-
-Setup stages the vendor scripts locally and runs them with a process-only execution-policy bypass. It does not change the machine's persistent execution policy or ask users for hashes. Microsoft App Installer packages are registered through Windows package-signature validation. The app still checks provider compatibility and isolation, so an installed CLI is not automatically a qualified connection.
+[TECHNICAL.md](TECHNICAL.md#windows-installer) explains how setup installs the optional tools.
 
 ## Installer tests
 
@@ -111,13 +107,13 @@ The installer helper tests use the shipped PowerShell and C# process runner.
 npm run screenshots
 ```
 
-This starts the browser demo on port 1421 and writes `images/<Name>_v<version>.png`, taking the version from `package.json`. The spec replaces the demo's built-in sample with [`tests/screenshots/organize-the-information.docx`](../tests/screenshots/organize-the-information.docx) and swaps the simulated AI answers for realistic ones. No provider is called. Delete the previous version's images after you update the README links.
+This starts the browser demo on port 1421 and writes `images/<Name>_v<version>.png`, taking the version from `package.json`. The spec replaces the demo's built-in sample with [`tests/screenshots/organize-the-information.docx`](tests/screenshots/organize-the-information.docx) and swaps the simulated AI answers for realistic ones. No provider is called. Delete the previous version's images after you update the README links.
 
-The sample document is the "Organize the information" page from the [digital.gov Plain Language Guide Series](https://digital.gov/guides/plain-language/principles/organize), published by the U.S. General Services Administration. U.S. federal government works are in the public domain. [`tests/screenshots/build_document.py`](../tests/screenshots/build_document.py) rebuilds the file and needs `python-docx`.
+The sample document is the "Organize the information" page from the [digital.gov Plain Language Guide Series](https://digital.gov/guides/plain-language/principles/organize), published by the U.S. General Services Administration. U.S. federal government works are in the public domain. [`tests/screenshots/build_document.py`](tests/screenshots/build_document.py) rebuilds the file and needs `python-docx`.
 
 ## Dependency notes
 
-The editor is pinned to `superdoc@2.38.0` and `@superdoc/react@2.33.0`. See [License](../README.md#license) in the README for how the proprietary `@superdoc/docx-engine` dependency is covered.
+The editor is pinned to `superdoc@2.38.0` and `@superdoc/react@2.33.0`. See [License](README.md#license) in the README for how the proprietary `@superdoc/docx-engine` dependency is covered.
 
 The pinned engine brings `pdfjs-dist@5.7.284`, which has the high-severity advisory **GHSA-hq66-cqwq-w95j**. DocPilot only opens DOCX files and has no PDF reference extraction, but the dependency stays in the upstream bundle. Review or resolve the advisory before a stable release. No unqualified engine upgrade or forced dependency override has been applied. Vite also warns about the large engine bundle; that warning is expected.
 

@@ -196,9 +196,11 @@ Each AI request sends these to the AI service through the selected command-line 
 
 The AI gets a text version of the document. It doesn't see images. The selected scope only limits which paragraphs an edit may change; the rest of the document is still sent as context.
 
-The footer shows how much of the model's context the request uses. When a conversation gets too long, DocPilot summarizes older turns using [Pi's](https://github.com/earendil-works/pi) compaction prompts. The document itself is always sent in full, and the full history stays saved on your computer. Summaries can lose detail, so keep important rules in the writing skill or the document.
+The footer shows how much of the model's context the conversation uses. When it gets too long, DocPilot summarizes older turns. The document itself is always sent in full, and the full history stays on your computer. Summaries can lose detail, so keep important rules in the writing skill or the document.
 
-Reference folders are only shared after you approve sharing for that AI tool. Switching to another tool asks again. The AI tools run in empty folders with their own tools turned off. They never get access to your reference folder directly; DocPilot hands them short read-only excerpts on request.
+Reference folders are only shared after you approve sharing for that AI tool. Switching to another tool asks again. Even then, the AI only gets short excerpts, never the folder itself.
+
+The AI tools run with their own tools, plugins and web access turned off, in an empty folder. [TECHNICAL.md](TECHNICAL.md#ai-requests) lists the exact limits and checks.
 
 ## Windows setup in detail
 
@@ -212,16 +214,16 @@ The setup file installs DocPilot for the current user and installs the bundled W
 | OpenAI Codex (`codex`) | `https://chatgpt.com/codex/install.ps1` | `codex login` |
 | Antigravity (`agy`) | `https://antigravity.google/cli/install.ps1` | `agy` |
 
-If WinGet is missing, setup installs Microsoft's App Installer first. If an optional tool fails, choose **Retry**, **Ignore** to skip it or **Abort** to stop. Setup lists skipped tools before it closes; run it again to add them later. Company policies can block these installs, and setup reports that instead of claiming success.
+If an optional tool fails, choose **Retry**, **Ignore** to skip it or **Abort** to stop. Setup lists skipped tools before it closes; run it again to add them later. Company policies can block these installs, and setup reports that instead of claiming success.
 
 Setup never signs you in. After installing, open DocPilot, go to **Settings → AI provider**, sign in to your tool and choose **Check connections**.
 
-Uninstalling DocPilot keeps the AI tools and your application data. For silent installs and building the installer yourself, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#build-the-windows-installer).
+Uninstalling DocPilot keeps the AI tools and your application data. For silent installs and building the installer yourself, see [DEVELOPMENT.md](DEVELOPMENT.md#build-the-windows-installer). [TECHNICAL.md](TECHNICAL.md#windows-installer) explains how setup installs the tools.
 
 ## Troubleshooting
 
 - **An AI tool shows as not ready.** Sign in from a terminal with the command in the table above, then choose **Check connections** again. An installed tool is not the same as a working connection.
-- **A document won't open.** DocPilot rejects macros, encrypted or signed files, corrupt packages and some unusual package parts. Its DOCX support is deliberately conservative and doesn't cover every Word document.
+- **A document won't open.** DocPilot rejects macros, encrypted or signed files, corrupt packages and some unusual package parts. Its DOCX support is deliberately conservative and doesn't cover every Word document. See the [supported DOCX profile](TECHNICAL.md#supported-docx-profile).
 - **Save Reviewed Copy fails because the file exists.** DocPilot doesn't overwrite files. Pick a new name.
 - **The working copy is damaged.** **Draft recovery** shows drafts that need attention. Open the original again with **Open .docx**; it is never modified.
 - **A reference PDF is skipped.** PDF text extraction isn't supported yet. Use `.docx`, `.md` or `.txt`.
@@ -238,7 +240,7 @@ Before a stable release, DocPilot needs:
 - accessibility checks: keyboard, screen reader, IME input and zoom
 - resolving the `pdfjs-dist` advisory from the editor engine
 
-The full checklist is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#release-qualification).
+The full checklist is in [DEVELOPMENT.md](DEVELOPMENT.md#release-qualification).
 
 ## Credits
 
@@ -260,4 +262,7 @@ The Windows installer script is adapted from the Tauri NSIS template (MIT or Apa
 
 ## Contributing
 
-Contributions are welcome. Open an issue first for larger changes. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to run the browser demo, run the checks, build the installer and regenerate these screenshots. Run `npm run check` before you open a pull request.
+Contributions are welcome. Open an issue first for larger changes. Run `npm run check` before you open a pull request.
+
+- [DEVELOPMENT.md](DEVELOPMENT.md): run the browser demo, run the checks, build the installer and regenerate these screenshots
+- [TECHNICAL.md](TECHNICAL.md): architecture, stored data, DOCX validation, the AI request pipeline and its limits
