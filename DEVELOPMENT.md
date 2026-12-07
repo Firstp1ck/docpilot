@@ -11,6 +11,7 @@ This page is for people who build, test or package DocPilot. The [README](README
 - [Build the Windows installer](#build-the-windows-installer)
 - [Installer tests](#installer-tests)
 - [README screenshots](#readme-screenshots)
+- [App icon](#app-icon)
 - [Dependency notes](#dependency-notes)
 - [Release qualification](#release-qualification)
 
@@ -110,6 +111,16 @@ npm run screenshots
 This starts the browser demo on port 1421 and writes `images/<Name>_v<version>.png`, taking the version from `package.json`. The spec replaces the demo's built-in sample with [`tests/screenshots/organize-the-information.docx`](tests/screenshots/organize-the-information.docx) and swaps the simulated AI answers for realistic ones. No provider is called. Delete the previous version's images after you update the README links.
 
 The sample document is the "Organize the information" page from the [digital.gov Plain Language Guide Series](https://digital.gov/guides/plain-language/principles/organize), published by the U.S. General Services Administration. U.S. federal government works are in the public domain. [`tests/screenshots/build_document.py`](tests/screenshots/build_document.py) rebuilds the file and needs `python-docx`.
+
+## App icon
+
+The icon is drawn in two SVGs under `apps/desktop/src-tauri/icons/`. `icon.svg` is the full design. `icon-small.svg` drops the text lines and enlarges the sparkle for 16 to 32 px, where the detail would blur. After editing either one, run:
+
+```bash
+scripts/icons.sh
+```
+
+It needs `rsvg-convert` (librsvg) and ImageMagick 7. It rebuilds `icon.ico` (16 to 256 px), the PNG sizes Tauri bundles, the browser favicon in `apps/desktop/public/` and the README logo. The in-app brand mark (`IconDocBrand` in `apps/desktop/src/components/icons.tsx`) repeats `icon-small.svg` inline, so update it as well.
 
 ## Dependency notes
 

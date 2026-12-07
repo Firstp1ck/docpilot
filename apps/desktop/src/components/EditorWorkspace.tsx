@@ -2301,7 +2301,7 @@ export function EditorWorkspace({
     <div ref={workspaceRef} className="workspace">
       <header className="document-bar" aria-label="Document bar">
         <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
-          <IconDocBrand />
+          <IconDocBrand size={26} />
         </span>
         <div
           className="file-control"

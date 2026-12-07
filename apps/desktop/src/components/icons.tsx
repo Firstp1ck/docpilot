@@ -1,35 +1,42 @@
+import { useId } from "react";
+
 interface IconProps {
   size?: number;
   className?: string;
 }
 
+/** DocPilot's brand mark: the small-size app icon (src-tauri/icons/icon-small.svg). */
 export function IconDocBrand({ size = 18, className }: IconProps) {
+  const tile = useId();
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 20 20"
-      fill="none"
+      viewBox="0 0 1024 1024"
       className={className}
       aria-hidden="true"
     >
+      <defs>
+        <linearGradient id={tile} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#34917f" />
+          <stop offset="1" stopColor="#17463f" />
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1024" rx="224" fill={`url(#${tile})`} />
       <path
-        d="M5 3.5h6.5L15.5 7.5V16a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 16V5A1.5 1.5 0 0 1 5 3.5Z"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
+        d="M256 128h336l176 176v544a48 48 0 0 1-48 48H256a48 48 0 0 1-48-48V176a48 48 0 0 1 48-48z"
+        fill="#fff"
       />
+      <path d="M592 128v128a48 48 0 0 0 48 48h128z" fill="#bcd9d1" />
+      <rect x="300" y="400" width="300" height="80" rx="40" fill="#24685e" />
+      <rect x="300" y="560" width="220" height="64" rx="32" fill="#24685e" opacity=".4" />
       <path
-        d="M11 3.5V8h4.5"
-        stroke="currentColor"
-        strokeWidth="1.6"
+        d="M736 488c24 156 64 196 220 220-156 24-196 64-220 220-24-156-64-196-220-220 156-24 196-64 220-220z"
+        fill="#f5b445"
+        stroke="#17463f"
+        strokeWidth="56"
         strokeLinejoin="round"
-      />
-      <path
-        d="M7 11.5h6M7 14.2h4"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
+        paintOrder="stroke"
       />
     </svg>
   );

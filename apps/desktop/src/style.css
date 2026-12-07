@@ -1525,10 +1525,6 @@ body {
   z-index: 1100;
 }
 .desk-brand {
-  color: var(--accent);
-  background: #edf5f3;
-  border: 1px solid #d1e3de;
-  border-radius: 7px;
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -2782,11 +2778,6 @@ body {
   background: #172026;
   border-color: var(--line);
   box-shadow: none;
-}
-:root[data-theme="dark"] .desk-brand {
-  background: #182e2b;
-  border-color: #29504a;
-  color: #6bd0c2;
 }
 :root[data-theme="dark"] .bar-divider {
   background: #2b3941;

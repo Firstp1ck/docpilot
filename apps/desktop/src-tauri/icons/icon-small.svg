@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Simplified DocPilot icon for 16-32 px, where text lines would blur. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34917f"/>
+      <stop offset="1" stop-color="#17463f"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#tile)"/>
+  <path d="M256 128h336l176 176v544a48 48 0 0 1-48 48H256a48 48 0 0 1-48-48V176a48 48 0 0 1 48-48z" fill="#ffffff"/>
+  <path d="M592 128v128a48 48 0 0 0 48 48h128z" fill="#bcd9d1"/>
+  <rect x="300" y="400" width="300" height="80" rx="40" fill="#24685e"/>
+  <rect x="300" y="560" width="220" height="64" rx="32" fill="#24685e" opacity=".4"/>
+  <path d="M736 488c24 156 64 196 220 220-156 24-196 64-220 220-24-156-64-196-220-220 156-24 196-64 220-220z" fill="#f5b445" stroke="#17463f" stroke-width="56" stroke-linejoin="round" paint-order="stroke"/>
+</svg>
