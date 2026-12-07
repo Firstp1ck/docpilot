@@ -653,3 +653,20 @@ export function IconSend({ size = 15, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconStop({ size = 12, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 12 12" className={className} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconArrowDown({ size = 14, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M12 5v14" />
+      <path d="m19 12-7 7-7-7" />
+    </svg>
+  );
+}

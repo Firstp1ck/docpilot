@@ -1697,7 +1697,10 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
     const path = "/src/api/index.ts";
     const { api } = await import(path);
     const call = api.call.bind(api);
-    const log = window as unknown as { intents: string[] };
+    const log = window as unknown as {
+      intents: string[];
+      gate?: Promise<void>;
+    };
     log.intents = [];
     api.call = async (
       command: string,
@@ -1712,8 +1715,12 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
       log.intents.push(args[0].request.intent);
       const text =
         log.intents.length === 1
-          ? "## Release rules\n\n- **Quality lead** approves every release\n- Urgent fixes need `two` reviewers\n\n| Role | Duty |\n| --- | --- |\n| Lead | Approve |"
+          ? "## Release rules\n\n- **Quality lead** approves every release\n- Urgent fixes need `two` reviewers\n\n| Role | Duty |\n| --- | --- |\n| Lead | Approve |\n\n" +
+            // Long enough that the thread scrolls inside the bubble.
+            Array.from({ length: 24 }, (_, i) => `Detail ${i + 1}.`).join("\n\n")
           : "Follow-up answer with *emphasis*.";
+      // A test can hold follow-up answers back to observe the in-flight thread.
+      if (log.intents.length > 1 && log.gate) await log.gate;
       return { ...response, output: { ...response.output, text } };
     };
   });
@@ -1769,14 +1776,38 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
   const followUp = answer.getByRole("textbox", { name: "Follow-up question" });
   await expect(followUp).toBeFocused();
   await followUp.fill("And for urgent fixes?");
+  const hold = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { gate?: Promise<void>; release?: () => void };
+      w.gate = new Promise((resolve) => (w.release = resolve));
+    });
+  const release = () =>
+    page.evaluate(() => (window as unknown as { release: () => void }).release());
+  await hold();
   await followUp.press("Enter");
 
+  // The question joins the thread at once, with live status, before its answer.
+  const pending = answer.locator(".answer-turn.pending");
+  await expect(pending.getByRole("group", { name: "Your follow-up" })).toContainText(
+    "And for urgent fixes?",
+  );
+  await expect(answer.locator(".chat-working")).toContainText("Thinking");
+  await expect(followUp).toHaveValue("");
+  await expect(answer.locator(".citation-chip")).toHaveCount(0);
+  await shot(page, "chat-pending", false);
+  await release();
+
   await expect(answer.locator(".answer-turn")).toHaveCount(2);
+  await expect(answer.locator(".chat-working")).toHaveCount(0);
   const second = answer.locator(".answer-turn").nth(1);
   await expect(second.locator(".answer-question blockquote")).toHaveText(
     "Quality lead",
   );
   await expect(second.locator(".markdown-body em")).toHaveText("emphasis");
+  await expect(
+    second.getByRole("button", { name: "Copy response", exact: true }),
+  ).toBeVisible();
+  await expect(second.locator(".chat-answer-timing")).toHaveText(/^\d{1,2}:\d{2}( [AP]M)? · \d+s$/);
   await expect(followUp).toHaveValue("");
   await expect(answer.locator(".citation-chip")).toHaveCount(0);
   expect(
@@ -1784,6 +1815,32 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
       () => (window as unknown as { intents: string[] }).intents[1],
     ),
   ).toBe("> Quality lead\n\nWho backs up the lead?\n\nAnd for urgent fixes?");
+  await shot(page, "chat-thread", false);
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await shot(page, "chat-thread-dark", false);
+  await page.getByRole("button", { name: "Switch to light mode", exact: true }).click();
+
+  // Reading back up offers a way to the newest turn.
+  const jump = answer.getByRole("button", { name: "Jump to latest", exact: true });
+  await expect(jump).toHaveCount(0);
+  await answer.locator(".popover-body").evaluate((body) => body.scrollTo({ top: 0 }));
+  await expect(jump).toBeVisible();
+  await shot(page, "chat-jump", false);
+  await jump.click();
+  await expect(jump).toHaveCount(0);
+
+  // Stopping an unanswered follow-up returns the draft to the composer.
+  await hold();
+  await followUp.fill("Third question");
+  await followUp.press("Enter");
+  await expect(pending).toHaveCount(1);
+  await answer.locator(".chat-composer").getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(pending).toHaveCount(0);
+  await expect(followUp).toHaveValue("Third question");
+  await expect(followUp).toBeFocused();
+  await release();
+  await expect(answer.locator(".answer-turn")).toHaveCount(2);
+  await followUp.fill("");
 
   // Dragging the corner resizes the bubble, but never past the free strip beside the page.
   const grip = answer.getByRole("button", {
@@ -2396,7 +2453,7 @@ test("instruction citation can be edited and updated inline without leaving the 
     .last()
     .click();
   await expect(page.locator(".answer")).toBeVisible();
-  const quote = page.locator(".instruction-quote");
+  const quote = page.getByRole("group", { name: "Your instruction", exact: true });
   await expect(quote).toContainText("Explain this paragraph.");
   await shot(page, "instruction-citation-view");
 

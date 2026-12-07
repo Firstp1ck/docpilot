@@ -74,7 +74,6 @@ import {
   IconSave,
   IconSettings,
   IconSparkles,
-  IconSend,
   IconUndo,
 } from "./icons";
 import { Markdown, MarkdownInput } from "./Markdown";
@@ -85,6 +84,13 @@ import {
   formatCitedMessage,
 } from "./AnswerCitations";
 import type { AssistantCitation } from "../lib/assistantTextSelection";
+import {
+  AnswerMeta,
+  ChatComposer,
+  ChatWorkingRow,
+  JumpToLatest,
+  UserBubble,
+} from "./ChatThread";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { DocumentSessionFooter } from "./DocumentSessionFooter";
 import {
@@ -105,6 +111,16 @@ interface AnswerTurn {
   question: string;
   text: string;
   sources: Chunk[];
+  askedAt?: number;
+  answeredAt?: number;
+}
+/** A follow-up shown in the thread while its answer runs. The draft and
+ *  citations come back to the composer if the run is stopped or fails. */
+interface PendingFollowUp {
+  question: string;
+  draft: string;
+  citations: AssistantCitation[];
+  startedAt: number;
 }
 interface BubbleSize {
   width: number;
@@ -262,6 +278,7 @@ export function EditorWorkspace({
     [review, setReview] = useState<Review>(),
     [answer, setAnswer] = useState<AnswerTurn>(),
     [answerHistory, setAnswerHistory] = useState<AnswerTurn[]>([]),
+    [pendingFollowUp, setPendingFollowUp] = useState<PendingFollowUp>(),
     [followUp, setFollowUp] = useState(""),
     [citations, setCitations] = useState<AssistantCitation[]>([]),
     [editingCitation, setEditingCitation] = useState<string>(),
@@ -294,6 +311,7 @@ export function EditorWorkspace({
   const popupRef = useRef<HTMLElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
     followUpRef = useRef<HTMLTextAreaElement>(null),
+    pendingFollowUpRef = useRef<PendingFollowUp | undefined>(undefined),
     citationCommentRef = useRef<HTMLTextAreaElement>(null),
     bubbleSizeRef = useRef(bubbleSize),
     inlinePromptRef = useRef<HTMLTextAreaElement>(null),
@@ -953,6 +971,7 @@ export function EditorWorkspace({
     setEditingInstruction(false);
     setError("");
     const epoch = switchEpoch.current;
+    const askedAt = Date.now();
     await task.run(async (id, valid) => {
       await flushDecisions();
       await AutocompleteController.settledFor(editor.current?.getInstance());
@@ -1051,13 +1070,14 @@ export function EditorWorkspace({
           throw new Error("AI returned an unverified citation.");
         if (options?.followUp && previousAnswer) {
           setAnswerHistory((turns) => [...turns, previousAnswer]);
-          setFollowUp("");
-          setCitations([]);
-          setEditingCitation(undefined);
+          pendingFollowUpRef.current = undefined;
+          setPendingFollowUp(undefined);
         }
         setAnswer({
           id: request.requestId,
           question: instructionText,
+          askedAt,
+          answeredAt: Date.now(),
           text: output.text,
           sources: response.sources.filter((s) =>
             output.sources.includes(s.id),
@@ -1072,6 +1092,8 @@ export function EditorWorkspace({
     setCitations([]);
     setFollowUp("");
     setEditingCitation(undefined);
+    pendingFollowUpRef.current = undefined;
+    setPendingFollowUp(undefined);
   }, [answer]);
   useEffect(() => {
     if (editingCitation) citationCommentRef.current?.focus();
@@ -1138,9 +1160,47 @@ export function EditorWorkspace({
   }
   function sendFollowUp(pending = citations) {
     const message = formatCitedMessage(pending, followUp);
-    if (!message.trim() || !answer) return false;
-    void run(message, { keepView: true, followUp: true });
+    if (!message.trim() || !answer || task.busy) return false;
+    const entry: PendingFollowUp = {
+      question: message,
+      draft: followUp,
+      citations: pending,
+      startedAt: Date.now(),
+    };
+    pendingFollowUpRef.current = entry;
+    setPendingFollowUp(entry);
+    setFollowUp("");
+    setCitations([]);
+    setEditingCitation(undefined);
+    requestAnimationFrame(() =>
+      answerViewport?.scrollTo({
+        top: answerViewport.scrollHeight,
+        behavior: "smooth",
+      }),
+    );
+    void run(message, { keepView: true, followUp: true }).finally(() =>
+      restoreFollowUp(entry),
+    );
     return true;
+  }
+  /** Puts an unanswered follow-up back into the composer. A run that
+   *  answered it has already cleared the pending entry, so this is a no-op. */
+  function restoreFollowUp(entry: PendingFollowUp) {
+    if (pendingFollowUpRef.current !== entry) return;
+    pendingFollowUpRef.current = undefined;
+    setPendingFollowUp(undefined);
+    // The composer stays editable during a run, so keep anything typed since.
+    setFollowUp((current) =>
+      current.trim() ? `${entry.draft}\n\n${current}` : entry.draft,
+    );
+    setCitations((current) => [...entry.citations, ...current]);
+    requestAnimationFrame(() => followUpRef.current?.focus());
+  }
+  function stopAnswer() {
+    task.cancel();
+    task.setNotice(t("editor.cancelledNotice"));
+    const entry = pendingFollowUpRef.current;
+    if (entry) restoreFollowUp(entry);
   }
   async function accept(targets?: string[]) {
     if (!review || !core.current || mutating.current || savingRef.current)
@@ -2178,6 +2238,58 @@ export function EditorWorkspace({
     setEditingInstruction(false);
     void run(nextPrompt, { keepView: true });
   }
+  const instructionEditor = (
+    <div className="instruction-inline-editor">
+      <MarkdownInput
+        textareaRef={inlinePromptRef}
+        aria-label={t("editor.editInstructionAria")}
+        value={instructionDraft}
+        onChange={setInstructionDraft}
+        placeholder={t("editor.instructionPlaceholder")}
+        rows={3}
+        disabled={task.busy || locked}
+      />
+      <div className="instruction-inline-actions">
+        <button
+          type="button"
+          className="small"
+          disabled={
+            !ready ||
+            task.busy ||
+            locked ||
+            blocked ||
+            !instructionDraft.trim() ||
+            !consent ||
+            !connectionReady ||
+            (!context && !scope)
+          }
+          onClick={submitInlineInstruction}
+        >
+          {t("editor.updateInstruction")}
+        </button>
+        <button
+          type="button"
+          className="secondary small"
+          disabled={task.busy}
+          onClick={() => setEditingInstruction(false)}
+        >
+          {t("editor.cancel")}
+        </button>
+        <small>{t("editor.ctrlEnterHint")}</small>
+      </div>
+    </div>
+  );
+  const errorFeedback = (
+    <>
+      <Feedback error={task.error} />
+      {task.error && (
+        <button className="text-button" onClick={() => onSettings("providers")}>
+          {t("editor.aiConnectionSettings")}
+        </button>
+      )}
+    </>
+  );
+  const answerTurns = answer ? [...answerHistory, answer] : [];
   function changeInstruction() {
     setEditingInstruction(false);
     setReview(undefined);
@@ -2739,7 +2851,7 @@ export function EditorWorkspace({
                       total: cards.length,
                     })
                   : answer
-                    ? t("editor.response")
+                    ? t("editor.chatTitle")
                     : t("editor.writeWithAi")}
               </strong>
             </div>
@@ -2922,7 +3034,7 @@ export function EditorWorkspace({
                     )}
                   </>
                 )}
-                {(review || answer) && (
+                {review && (
                   <div className="instruction-summary">
                     <div className="instruction-quote">
                       <div className="instruction-quote-header">
@@ -2941,45 +3053,7 @@ export function EditorWorkspace({
                         )}
                       </div>
                       {editingInstruction ? (
-                        <div className="instruction-inline-editor">
-                          <MarkdownInput
-                            textareaRef={inlinePromptRef}
-                            aria-label={t("editor.editInstructionAria")}
-                            value={instructionDraft}
-                            onChange={setInstructionDraft}
-                            placeholder={t("editor.instructionPlaceholder")}
-                            rows={3}
-                            disabled={task.busy || locked}
-                          />
-                          <div className="instruction-inline-actions">
-                            <button
-                              type="button"
-                              className="small"
-                              disabled={
-                                !ready ||
-                                task.busy ||
-                                locked ||
-                                blocked ||
-                                !instructionDraft.trim() ||
-                                !consent ||
-                                !connectionReady ||
-                                (!context && !scope)
-                              }
-                              onClick={submitInlineInstruction}
-                            >
-                              {t("editor.updateInstruction")}
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary small"
-                              disabled={task.busy}
-                              onClick={() => setEditingInstruction(false)}
-                            >
-                              {t("editor.cancel")}
-                            </button>
-                            <small>{t("editor.ctrlEnterHint")}</small>
-                          </div>
-                        </div>
+                        instructionEditor
                       ) : (
                         <blockquote className="instruction-quote-text">
                           <Markdown text={prompt} />
@@ -3003,7 +3077,9 @@ export function EditorWorkspace({
                     </div>
                   </div>
                 )}
-                {coverage && (review || scope) && (
+                {coverage &&
+                  (review ||
+                    (scope && (!answer || coverage.covered < coverage.total))) && (
                   <div
                     className={
                       coverage.covered < coverage.total
@@ -3020,7 +3096,7 @@ export function EditorWorkspace({
                         {t("editor.partialReview")}
                       </p>
                     )}
-                    <p>{t("editor.humanProtected")}</p>
+                    {!answer && <p>{t("editor.humanProtected")}</p>}
                     {review && (
                       <p>
                         {scopeLabel} ·{" "}
@@ -3033,33 +3109,81 @@ export function EditorWorkspace({
                     )}
                   </div>
                 )}
-                <Feedback error={task.error} />
-                {task.error && (
-                  <button className="text-button" onClick={() => onSettings("providers")}>
-                    {t("editor.aiConnectionSettings")}
-                  </button>
-                )}
+                {!answer && errorFeedback}
                 {answer && (
-                  <section className="answer">
-                    {[...answerHistory, answer].map((turn, index) => (
+                  <section className="answer chat-thread">
+                    {answerTurns.map((turn, index) => (
                       <article key={turn.id} className="answer-turn">
-                        {index > 0 && (
-                          <div className="answer-question">
-                            <span>{t("editor.yourFollowUp")}</span>
-                            <Markdown text={turn.question} />
-                          </div>
+                        {index === 0 ? (
+                          <UserBubble
+                            label={t("editor.yourInstruction")}
+                            actions={
+                              !editingInstruction && (
+                                <button
+                                  type="button"
+                                  className="chat-icon-button"
+                                  aria-label={t("editor.editInstruction")}
+                                  title={t("editor.editInstruction")}
+                                  onClick={startInlineInstructionEdit}
+                                  disabled={locked || task.busy}
+                                >
+                                  <IconEdit size={13} />
+                                </button>
+                              )
+                            }
+                          >
+                            {editingInstruction ? (
+                              instructionEditor
+                            ) : (
+                              <div className="instruction-quote-text">
+                                <Markdown text={prompt} />
+                              </div>
+                            )}
+                          </UserBubble>
+                        ) : (
+                          <UserBubble label={t("editor.yourFollowUp")}>
+                            <div className="answer-question">
+                              <Markdown text={turn.question} />
+                            </div>
+                          </UserBubble>
                         )}
-                        <h3>{t("editor.response")}</h3>
-                        <div data-assistant-citation-source={turn.id}>
-                          <Markdown text={turn.text} />
+                        <div
+                          className="chat-answer"
+                          role="group"
+                          aria-label={t("editor.aiAnswer")}
+                        >
+                          <div data-assistant-citation-source={turn.id}>
+                            <Markdown text={turn.text} />
+                          </div>
+                          <Citations sources={turn.sources} />
+                          <AnswerMeta
+                            askedAt={turn.askedAt}
+                            answeredAt={turn.answeredAt}
+                          >
+                            <CopyButton
+                              text={turn.text}
+                              label={t("editor.copyResponse")}
+                            />
+                          </AnswerMeta>
                         </div>
-                        <CopyButton
-                          text={turn.text}
-                          label={t("editor.copyResponse")}
-                        />
-                        <Citations sources={turn.sources} />
                       </article>
                     ))}
+                    {pendingFollowUp && (
+                      <article className="answer-turn pending">
+                        <UserBubble label={t("editor.yourFollowUp")} pending>
+                          <div className="answer-question">
+                            <Markdown text={pendingFollowUp.question} />
+                          </div>
+                        </UserBubble>
+                      </article>
+                    )}
+                    {task.busy && (
+                      <ChatWorkingRow
+                        key={pendingFollowUp?.startedAt ?? "instruction"}
+                        startedAt={pendingFollowUp?.startedAt}
+                      />
+                    )}
+                    {errorFeedback}
                     <AssistantSelectionToolbar
                       viewport={answerViewport}
                       onCite={(citation) => {
@@ -3069,6 +3193,7 @@ export function EditorWorkspace({
                         return true;
                       }}
                     />
+                    <JumpToLatest viewport={answerViewport} />
                   </section>
                 )}
                 {review && selectedCard && target && (
@@ -3185,7 +3310,9 @@ export function EditorWorkspace({
             )}
           </div>
           {skill.active && (
-            <footer className="popover-footer">
+            <footer
+              className={`popover-footer${answer && !review ? " chat-footer" : ""}`}
+            >
               {review ? (
                 <>
                   <div className="actions">
@@ -3221,90 +3348,70 @@ export function EditorWorkspace({
                   </div>
                 </>
               ) : answer ? (
-                <div className="follow-up">
-                  {citations.length > 0 && (
-                    <div
-                      className="citation-chips"
-                      role="group"
-                      aria-label={t("editor.citations")}
-                    >
-                      {citations.map((citation) => (
-                        <AssistantCitationChip
-                          key={citation.id}
-                          citation={citation}
-                          onEdit={() => setEditingCitation(citation.id)}
-                          onRemove={() => {
-                            setCitations((current) =>
-                              current.filter((item) => item.id !== citation.id),
-                            );
-                            if (editingCitation === citation.id)
-                              setEditingCitation(undefined);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {editingCitationItem && (
-                    <AssistantCitationCommentEditor
-                      key={editingCitationItem.id}
-                      citation={editingCitationItem}
-                      inputRef={citationCommentRef}
-                      onSubmit={(comment) => {
-                        saveCitationComment(editingCitationItem.id, comment);
-                        return true;
-                      }}
-                      onSubmitAndSend={(comment) =>
-                        sendFollowUp(
-                          saveCitationComment(editingCitationItem.id, comment),
-                        )
-                      }
-                      onCancel={() => {
-                        setEditingCitation(undefined);
-                        followUpRef.current?.focus();
-                      }}
-                    />
-                  )}
-                  <div className="follow-up-row">
-                    <MarkdownInput
-                      className="follow-up-input"
-                      textareaRef={followUpRef}
-                      aria-label={t("editor.followUpAria")}
-                      placeholder={t("editor.followUpPlaceholder")}
-                      value={followUp}
-                      onChange={setFollowUp}
-                      rows={2}
-                      disabled={task.busy || locked}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Enter" &&
-                          !event.shiftKey &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          sendFollowUp();
+                <ChatComposer
+                  value={followUp}
+                  onChange={setFollowUp}
+                  textareaRef={followUpRef}
+                  placeholder={t("editor.followUpPlaceholder")}
+                  disabled={locked}
+                  running={task.busy}
+                  onStop={stopAnswer}
+                  canSend={
+                    !task.busy &&
+                    !locked &&
+                    !blocked &&
+                    consent &&
+                    connectionReady &&
+                    (!!followUp.trim() || citations.length > 0)
+                  }
+                  onSend={() => sendFollowUp()}
+                  chips={
+                    citations.length > 0 && (
+                      <div
+                        className="citation-chips"
+                        role="group"
+                        aria-label={t("editor.citations")}
+                      >
+                        {citations.map((citation) => (
+                          <AssistantCitationChip
+                            key={citation.id}
+                            citation={citation}
+                            onEdit={() => setEditingCitation(citation.id)}
+                            onRemove={() => {
+                              setCitations((current) =>
+                                current.filter((item) => item.id !== citation.id),
+                              );
+                              if (editingCitation === citation.id)
+                                setEditingCitation(undefined);
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )
+                  }
+                  editor={
+                    editingCitationItem && (
+                      <AssistantCitationCommentEditor
+                        key={editingCitationItem.id}
+                        citation={editingCitationItem}
+                        inputRef={citationCommentRef}
+                        onSubmit={(comment) => {
+                          saveCitationComment(editingCitationItem.id, comment);
+                          return true;
+                        }}
+                        onSubmitAndSend={(comment) =>
+                          sendFollowUp(
+                            saveCitationComment(editingCitationItem.id, comment),
+                          )
                         }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="icon-button follow-up-send"
-                      aria-label={t("editor.sendFollowUp")}
-                      title={t("editor.sendFollowUp")}
-                      disabled={
-                        task.busy ||
-                        locked ||
-                        !!blocked ||
-                        !consent ||
-                        !connectionReady ||
-                        (!followUp.trim() && citations.length === 0)
-                      }
-                      onClick={() => sendFollowUp()}
-                    >
-                      <IconSend />
-                    </button>
-                  </div>
-                </div>
+                        onCancel={() => {
+                          setEditingCitation(undefined);
+                          followUpRef.current?.focus();
+                        }}
+                      />
+                    )
+                  }
+                />
               ) : (
                 !answer && (
                   <div className="actions">

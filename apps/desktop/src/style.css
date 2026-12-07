@@ -4136,32 +4136,6 @@ body {
   color: var(--muted);
   font-style: italic;
 }
-.answer-turn + .answer-turn {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.answer-turn h3 {
-  margin: 0 0 6px;
-  font-size: 13px;
-}
-.answer-turn .copy-button,
-.answer-turn > button {
-  margin-top: 8px;
-}
-.answer-question {
-  margin-bottom: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: #eef4f2;
-}
-.answer-question > span {
-  display: block;
-  margin-bottom: 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-}
 ::highlight(docpilot-citation) {
   background-color: #f6d77a;
   color: inherit;
@@ -4190,38 +4164,6 @@ body {
 .citation-toolbar:disabled {
   cursor: default;
   opacity: 0.7;
-}
-.follow-up {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-.follow-up-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-}
-.follow-up-row .markdown-input {
-  flex: 1;
-}
-.app .follow-up-input textarea {
-  width: 100%;
-  min-height: 52px;
-  max-height: 180px;
-  background: var(--paper);
-}
-.follow-up-input .markdown-input-preview {
-  min-height: 52px;
-  max-height: 180px;
-}
-.app .follow-up-send {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  border-radius: 8px;
 }
 .citation-chips {
   display: flex;
@@ -4348,13 +4290,9 @@ body {
   color: #6bd0c2;
 }
 :root[data-theme="dark"] .markdown-input-preview,
-:root[data-theme="dark"] .app .follow-up-input textarea,
 :root[data-theme="dark"] .citation-comment-editor {
   background: #10171b;
   border-color: #2d3e47;
-}
-:root[data-theme="dark"] .answer-question {
-  background: #1f2c32;
 }
 :root[data-theme="dark"] .citation-chip {
   background: #1d2a30;
@@ -4459,4 +4397,295 @@ body {
 :root[data-theme="dark"] .agent-activity-more { background: #22363a; }
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="dark"] .agent-activity-stage { color: #e3ecee; background: none; }
+}
+
+/* AI answer as a conversation, after T3 Code's chat timeline: the reader's
+   messages sit right in bubbles, answers read as plain text with quiet meta. */
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.answer-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chat-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.chat-user-bubble {
+  max-width: 85%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: #e6efed;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.chat-user.pending .chat-user-bubble {
+  opacity: 0.75;
+}
+.chat-user-bubble .markdown-body blockquote {
+  margin: 0 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid #b9cbc6;
+  color: var(--muted);
+}
+/* The inline instruction editor takes the full width it needs. */
+.chat-user-bubble:has(.instruction-inline-editor) {
+  width: 100%;
+  max-width: 100%;
+}
+.chat-user-actions {
+  display: flex;
+  gap: 2px;
+  padding-right: 2px;
+}
+.app .chat-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.app .chat-icon-button:hover:not(:disabled) {
+  background: #e8efed;
+  color: var(--ink);
+}
+.chat-answer {
+  min-width: 0;
+}
+.chat-answer .citations {
+  margin-top: 8px;
+}
+.chat-answer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.app .chat-answer-meta .icon-button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+.app .chat-answer-meta .icon-button:hover:not(:disabled) {
+  background: #e8efed;
+  color: var(--ink);
+}
+.chat-answer-timing {
+  font-variant-numeric: tabular-nums;
+}
+.chat-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-working-stage {
+  color: var(--ink);
+}
+.chat-working-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+.chat-working-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.chat-working-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: chat-dot 1.2s ease-in-out infinite;
+}
+.chat-working-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.chat-working-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes chat-dot {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-working-dots span { animation: none; opacity: 0.7; }
+}
+/* Sticks to the bottom of the scrolling thread without taking layout space. */
+.chat-jump {
+  position: sticky;
+  bottom: 4px;
+  display: flex;
+  justify-content: center;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.app .chat-jump button {
+  position: relative;
+  top: -36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 4px 12px rgba(19, 45, 59, 0.16);
+  pointer-events: auto;
+}
+.popover-footer.chat-footer {
+  padding: 8px 12px 12px;
+  background: transparent;
+  border-top: 0;
+}
+.chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.chat-composer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 6px 10px;
+  border: 1px solid #cfdcd8;
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(19, 45, 59, 0.06);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.chat-composer-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #24685e22;
+}
+.chat-composer-card.disabled {
+  opacity: 0.7;
+}
+.app .chat-composer-input {
+  width: 100%;
+  min-height: 22px;
+  max-height: 160px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  resize: none;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.app .chat-composer-input:focus,
+.app .chat-composer-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.chat-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chat-composer-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .chat-composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+}
+.app .chat-composer-send.stop {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+:root[data-theme="dark"] .chat-user-bubble {
+  background: #233238;
+}
+:root[data-theme="dark"] .chat-user-bubble .markdown-body blockquote {
+  border-left-color: #3a5058;
+}
+:root[data-theme="dark"] .app .chat-icon-button:hover:not(:disabled),
+:root[data-theme="dark"] .app .chat-answer-meta .icon-button:hover:not(:disabled) {
+  background: #233238;
+}
+:root[data-theme="dark"] .chat-composer-card {
+  background: #10171b;
+  border-color: #2d3e47;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .chat-composer-card:focus-within {
+  border-color: #5bc2b4;
+  box-shadow: 0 0 0 3px #5bc2b422;
+}
+:root[data-theme="dark"] .app .chat-composer-send.stop {
+  background: #e3ecee;
+  border-color: #e3ecee;
+  color: #10171b;
+}
+:root[data-theme="dark"] .app .chat-jump button {
+  background: #1d2a30;
+  border-color: #2d3e47;
+}
+:root[data-theme="dark"] .popover-footer.chat-footer {
+  background: transparent;
+}
+/* The app's dark button and field rules would box these quiet controls. */
+:root[data-theme="dark"] .app .chat-answer-meta .icon-button,
+:root[data-theme="dark"] .app .chat-icon-button {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: #9fb1b7;
+}
+:root[data-theme="dark"] .app .chat-composer-input,
+:root[data-theme="dark"] .app .chat-composer-input:focus {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
