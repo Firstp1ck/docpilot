@@ -2535,3 +2535,183 @@ fn reference_sharing_consent_persists_per_folder_and_provider_across_restarts() 
     let unavailable = AppState::new(app_dir.path().to_path_buf()).unwrap();
     assert_eq!(unavailable.consented_reference_provider().unwrap(), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn cancelled_probe_clears_ready_status_when_restoration_fails() {
+    use docpilot_lib::{
+        providers::HealthState,
+        state::{AiRequest, AppState, lock},
+    };
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(directory) = std::env::var_os("DOCPILOT_CANCEL_RESTORE_SCENARIO") else {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("bin")).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cancelled_probe_clears_ready_status_when_restoration_fails",
+                "--nocapture",
+            ])
+            .env("DOCPILOT_CANCEL_RESTORE_SCENARIO", temp.path())
+            .env("HOME", temp.path())
+            .env("PATH", temp.path().join("bin"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+
+    let directory = PathBuf::from(directory);
+    let control = directory.join("claude-control.json");
+    let capture = directory.join("claude-capture.json");
+    let write_mode = |mode: &str, version: &str| {
+        fs::write(
+            &control,
+            serde_json::to_vec(&json!({ "mode": mode, "version": version })).unwrap(),
+        )
+        .unwrap();
+    };
+    write_mode("ready", "2");
+
+    let program = directory.join("bin/claude");
+    let script = format!(
+        r#"#!/usr/bin/python3
+import json, sys, time
+from pathlib import Path
+sys.path.insert(0, {fixture_dir:?})
+from fake_cli import FLAGS, emit
+control = json.loads(Path({control:?}).read_text())
+args = sys.argv[1:]
+if '--version' in args:
+    if control['mode'] == 'bad-version':
+        sys.exit(1)
+    print(control['version'])
+    sys.exit()
+if '--help' in args:
+    if control['mode'] == 'missing-isolation':
+        print(FLAGS.replace('--tools', ''))
+    elif control['mode'] == 'profile-changed':
+        print(FLAGS.replace('--restricted', '').replace('--safe-mode', ''))
+    else:
+        print(FLAGS)
+    sys.exit()
+if args[:2] == ['auth', 'status']:
+    print('{{"loggedIn":true}}')
+    sys.exit()
+envelope = json.loads(sys.stdin.read())
+Path({capture:?}).write_text(json.dumps(envelope))
+if control['mode'] == 'timeout':
+    time.sleep(60)
+    sys.exit()
+text = 'DOCPILOT_READY' if envelope['action'] == 'probe' else 'Company answer'
+emit('claude', {{'v': 1, 'snapshot': envelope['snapshot'], 'text': text, 'sources': []}})
+"#,
+        fixture_dir = root().join("tests/fixtures/fake-clis").to_str().unwrap(),
+        control = control.to_str().unwrap(),
+        capture = capture.to_str().unwrap(),
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let make_chat = || AiRequest {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        provider: Provider::Claude,
+        model: None,
+        thinking_effort: None,
+        action: Action::Chat,
+        doc_id: None,
+        snapshot: "writing-snapshot".into(),
+        context: json!({"company": "CONFIDENTIAL"}),
+        intent: "Write content".into(),
+        manual: true,
+        block_id: None,
+        offset: None,
+    };
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let state = AppState::new(directory.join("data")).unwrap();
+        lock(&state.skills)
+            .unwrap()
+            .activate(&skill_text("CONFIDENTIAL COMPANY GUIDANCE"), &[])
+            .unwrap();
+
+        for (post_cancel_mode, expected_health, expected_detail_fragment) in [
+            ("bad-version", HealthState::Incompatible, "Test connection"),
+            (
+                "profile-changed",
+                HealthState::Untested,
+                "restriction policy changed",
+            ),
+            ("missing-isolation", HealthState::Incompatible, "--tools"),
+        ] {
+            write_mode("ready", "2");
+            assert_eq!(
+                state
+                    .probe_provider(Provider::Claude, uuid::Uuid::new_v4().to_string())
+                    .await
+                    .unwrap()
+                    .health_state,
+                HealthState::Ready
+            );
+
+            write_mode("timeout", "2");
+            let _ = fs::remove_file(&capture);
+            let id = uuid::Uuid::new_v4().to_string();
+            let probe = state.probe_provider(Provider::Claude, id.clone());
+            let cancel = async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !capture.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                write_mode(post_cancel_mode, "2");
+                state.cancel(&id).unwrap();
+            };
+            let (result, ()) = tokio::join!(probe, cancel);
+            assert_eq!(result.unwrap_err().code, "cancelled");
+
+            let status = lock(&state.statuses).unwrap()[&Provider::Claude].clone();
+            assert_eq!(
+                status.health_state, expected_health,
+                "post_cancel_mode={post_cancel_mode}"
+            );
+            assert!(
+                status
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.contains(expected_detail_fragment)),
+                "unexpected detail for {post_cancel_mode}: {:?}",
+                status.detail
+            );
+
+            // A subsequent status inspection (even after the CLI returns to a healthy version)
+            // must not resurrect a stale Ready state while qualification is absent.
+            write_mode("ready", "2");
+            let reinspected = state
+                .inspect_providers()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|s| s.provider == Provider::Claude)
+                .unwrap();
+            assert_ne!(
+                reinspected.health_state,
+                HealthState::Ready,
+                "reconcile_status resurrected Ready after {post_cancel_mode}"
+            );
+            assert_eq!(
+                state.request(make_chat(), None).await.unwrap_err().code,
+                "incompatible"
+            );
+        }
+    });
+}
