@@ -216,6 +216,32 @@ export interface HistoryTurn {
   action: string;
 }
 export interface SessionHistory { turns: HistoryTurn[]; decisions: SessionDecision[] }
+/** A DOCX or PDF file attached to a document as read-only AI context. Its text stays native. */
+export interface ContextFile {
+  id: string;
+  name: string;
+  kind: "docx" | "pdf";
+  /** PDF page count; null for DOCX. */
+  pages: number | null;
+  /** Characters of extracted text. */
+  chars: number;
+}
+export interface ContextFileRejection {
+  name: string;
+  code: string;
+  message: string;
+}
+/** Outcome of one browse or drop: the document's complete list afterwards. */
+export interface AttachResult {
+  files: ContextFile[];
+  added: number;
+  rejected: ContextFileRejection[];
+}
+/** Files dragged over the window. Only names and a drop id, never paths. */
+export type FileDropEvent =
+  | { type: "enter"; files: number; supported: number }
+  | { type: "leave" }
+  | { type: "drop"; dropId: number; names: string[]; supported: number };
 export interface Commands {
   get_default_provider: [undefined, Provider];
   get_pi_models: [undefined, PiModels];
@@ -229,6 +255,11 @@ export interface Commands {
   scan_references: [undefined, ScanReport];
   clear_reference_root: [undefined, void];
   set_reference_consent: [{ provider: Provider | null }, void];
+  /** Opens a native multi-file picker; null when cancelled. */
+  attach_context_files: [{ docId: string }, AttachResult | null];
+  attach_dropped_context_files: [{ docId: string; dropId: number }, AttachResult];
+  remove_context_file: [{ docId: string; fileId: string }, ContextFile[]];
+  list_context_files: [{ docId: string }, ContextFile[]];
   get_skill_state: [undefined, SkillState];
   generate_skill_draft: [{ request: AiRequest }, AiResponse];
   validate_skill_draft: [{ content: string }, ApprovedSkill];
@@ -279,6 +310,8 @@ export interface Bridge {
     request: AiRequest,
     progress: (event: AiProgress) => void,
   ): Promise<AiResponse>;
+  /** Reports files dragged over the window until the returned function is called. */
+  watchFileDrops(handler: (event: FileDropEvent) => void): () => void;
 }
 export function requestId() {
   return crypto.randomUUID();

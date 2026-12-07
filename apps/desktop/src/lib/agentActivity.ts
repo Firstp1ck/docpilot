@@ -83,6 +83,7 @@ export function trackAgentBridge(bridge: Bridge): Bridge {
     get demo() { return bridge.demo; },
     call,
     install: (...args) => bridge.install(...args),
+    watchFileDrops: (handler) => bridge.watchFileDrops(handler),
     generateSkillDraft: (request, progress) => trackAgentRun(request, (tracked) => bridge.generateSkillDraft(request, (event) => { tracked(event); progress(event); })),
   };
 }

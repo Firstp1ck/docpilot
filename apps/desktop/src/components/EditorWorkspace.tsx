@@ -25,7 +25,9 @@ import {
   message,
   newRequest,
   providerNames,
+  type AttachResult,
   type Chunk,
+  type ContextFile,
   type OpenedDocument,
   type Provider,
   type Session,
@@ -93,6 +95,7 @@ import {
 } from "./ChatThread";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { DocumentSessionFooter } from "./DocumentSessionFooter";
+import { ContextFiles, FileDropOverlay } from "./ContextFiles";
 import {
   CopyButton,
   Feedback,
@@ -457,6 +460,100 @@ export function EditorWorkspace({
     aiProfile,
     continuationProfile,
   ]);
+  const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [attachingFiles, setAttachingFiles] = useState(false);
+  const [fileDrag, setFileDrag] = useState<{ files: number; supported: number }>();
+  const openedDocId = opened?.session.id;
+  useEffect(() => {
+    setContextFiles([]);
+    if (!openedDocId) return;
+    let live = true;
+    api
+      .call("list_context_files", { docId: openedDocId })
+      .then((files) => {
+        if (live) setContextFiles(files);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [openedDocId]);
+  /** Shows a browse or drop outcome, unless the user switched documents meanwhile. */
+  function reportAttached(docId: string, result: AttachResult) {
+    if (openedRef.current?.session.id !== docId) return;
+    setContextFiles(result.files);
+    setSessionRefresh((v) => v + 1);
+    const parts: string[] = [];
+    if (result.added)
+      parts.push(
+        t("contextFiles.added", {
+          names: result.files
+            .slice(result.files.length - result.added)
+            .map((file) => file.name)
+            .join(", "),
+        }),
+      );
+    if (result.rejected.length)
+      parts.push(
+        t("contextFiles.rejected", {
+          details: result.rejected
+            .map((item) => `${item.name} (${item.message})`)
+            .join("; "),
+        }),
+      );
+    if (parts.length) task.setNotice(parts.join(" "));
+  }
+  /** Opens the file picker, or attaches the files of a window drop when `dropId` is given. */
+  async function addContextFiles(dropId?: number) {
+    const docId = openedRef.current?.session.id;
+    if (!docId) {
+      task.setNotice(t("contextFiles.noDocument"));
+      return;
+    }
+    setAttachingFiles(true);
+    try {
+      const result =
+        dropId === undefined
+          ? await api.call("attach_context_files", { docId })
+          : await api.call("attach_dropped_context_files", { docId, dropId });
+      if (result) reportAttached(docId, result);
+    } catch (e) {
+      task.setNotice(message(e));
+    } finally {
+      setAttachingFiles(false);
+    }
+  }
+  async function removeContextFile(file: ContextFile) {
+    const docId = openedRef.current?.session.id;
+    if (!docId) return;
+    try {
+      const files = await api.call("remove_context_file", { docId, fileId: file.id });
+      if (openedRef.current?.session.id !== docId) return;
+      setContextFiles(files);
+      setSessionRefresh((v) => v + 1);
+    } catch (e) {
+      task.setNotice(message(e));
+    }
+  }
+  const addContextFilesRef = useRef(addContextFiles);
+  addContextFilesRef.current = addContextFiles;
+  useEffect(
+    () =>
+      api.watchFileDrops((event) => {
+        if (event.type === "enter")
+          setFileDrag(
+            openedRef.current
+              ? { files: event.files, supported: event.supported }
+              : undefined,
+          );
+        else if (event.type === "leave") setFileDrag(undefined);
+        else {
+          setFileDrag(undefined);
+          if (event.names.length) void addContextFilesRef.current(event.dropId);
+        }
+      }),
+    [],
+  );
   useEffect(() => {
     let live = true;
     api
@@ -2337,6 +2434,7 @@ export function EditorWorkspace({
   }
   return (
     <div ref={workspaceRef} className="workspace">
+      {fileDrag && <FileDropOverlay files={fileDrag.files} supported={fileDrag.supported} />}
       <header className="document-bar" aria-label="Document bar">
         <span className="desk-brand" title="DocPilot" aria-label="DocPilot">
           <IconDocBrand size={26} />
@@ -3001,6 +3099,16 @@ export function EditorWorkspace({
                         })}
                       </blockquote>
                     )}
+                    {opened && (
+                      <ContextFiles
+                        files={contextFiles}
+                        provider={provider}
+                        adding={attachingFiles}
+                        disabled={locked}
+                        onAdd={() => void addContextFiles()}
+                        onRemove={(file) => void removeContextFile(file)}
+                      />
+                    )}
                     <div className="instruction-field">
                       <div className="instruction-field-head">
                         <label htmlFor="ai-instruction-input">
@@ -3390,6 +3498,19 @@ export function EditorWorkspace({
                   value={followUp}
                   onChange={setFollowUp}
                   textareaRef={followUpRef}
+                  attachments={
+                    opened && (
+                      <ContextFiles
+                        compact
+                        files={contextFiles}
+                        provider={provider}
+                        adding={attachingFiles}
+                        disabled={locked}
+                        onAdd={() => void addContextFiles()}
+                        onRemove={(file) => void removeContextFile(file)}
+                      />
+                    )
+                  }
                   placeholder={t("editor.followUpPlaceholder")}
                   disabled={locked}
                   running={task.busy}

@@ -1554,6 +1554,32 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             assert_eq!(company["approvedSkill"], approved.content);
             assert_eq!(company["skillHash"], approved.skill_hash);
             assert_eq!(company["systemPrompt"], "STANDING SYSTEM PROMPT 314\nAnswer in Swiss German.");
+            // Context files reach document requests, replace whatever the webview sends under
+            // the same key, and stay out of continuations.
+            let attached = directory.join(format!("{}-context.docx", provider.name()));
+            let body = format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ATTACHED CONTEXT {}</w:t></w:r></w:p></w:body></w:document>"#, provider.name());
+            fs::write(&attached, zip(&[("word/document.xml", body.as_bytes())])).unwrap();
+            let result = state.attach_files(&session.id, vec![attached]).await.unwrap();
+            assert_eq!((result.added, result.files.len()), (1, 1), "{:?}", result.rejected);
+            let mut chat = make_request(provider, Action::Chat);
+            chat.doc_id = Some(session.id.clone());
+            chat.context = json!({"attachedFiles":"FORGED BY WEBVIEW"});
+            state.request(chat, None).await.unwrap();
+            let sent: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
+            let files = &sent["untrustedData"]["context"]["attachedFiles"];
+            assert_eq!(files[0]["name"], format!("{}-context.docx", provider.name()));
+            assert_eq!(files[0]["text"], format!("ATTACHED CONTEXT {}", provider.name()));
+            assert!(sent["instructions"].as_str().unwrap().contains("attachedFiles"));
+            let mut continuation = make_request(provider, Action::Autocomplete);
+            continuation.doc_id = Some(session.id.clone());
+            continuation.block_id = Some("block".into());
+            continuation.offset = Some(0);
+            continuation.context = json!({"preceding":"Before","following":"","attachedFiles":"FORGED"});
+            let _ = state.request(continuation, None).await;
+            let sent = fs::read_to_string(&capture).unwrap();
+            assert!(!sent.contains("ATTACHED CONTEXT") && !sent.contains("FORGED"));
+            let id = result.files[0].id.clone();
+            lock(&state.attachments).unwrap().remove(&session.id, &id).unwrap();
             // Reference excerpts reach a provider only with consent naming that provider.
             state.set_reference_root(Some(&reference)).unwrap();
             lock(&state.references).unwrap().as_mut().unwrap().scan().unwrap();

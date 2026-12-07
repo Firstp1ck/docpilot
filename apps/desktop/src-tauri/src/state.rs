@@ -66,6 +66,8 @@ pub struct AppState {
     pub root: PathBuf,
     pub documents: Mutex<Documents>,
     pub references: Mutex<Option<References>>,
+    pub attachments: Mutex<crate::attachments::Attachments>,
+    pub drops: Mutex<crate::attachments::FileDrops>,
     pub skills: Mutex<Skills>,
     pub statuses: Mutex<BTreeMap<Provider, ProviderStatus>>,
     pub cache: Mutex<CompletionCache>,
@@ -179,6 +181,8 @@ impl AppState {
         Ok(Self {
             documents: Mutex::new(Documents::load(root.join("sessions"))?),
             references: Mutex::new(references),
+            attachments: Mutex::new(Default::default()),
+            drops: Mutex::new(Default::default()),
             skills: Mutex::new(Skills::new(root.clone())?),
             statuses: Mutex::new(BTreeMap::new()),
             root,
@@ -279,6 +283,60 @@ impl AppState {
         }
         Ok(())
     }
+    /// Context files are owned here, not by the webview: any `attachedFiles` the webview
+    /// sent is replaced. Continuations stay without them to keep them fast.
+    fn inject_attachments(&self, doc_id: &str, action: Action, context: &mut Value) -> Result<()> {
+        let Some(object) = context.as_object_mut() else {
+            return Ok(());
+        };
+        object.remove("attachedFiles");
+        if matches!(
+            action,
+            Action::Chat | Action::Edit | Action::Formatting | Action::Research
+        ) && let Some(files) = lock(&self.attachments)?.context(doc_id)
+        {
+            object.insert("attachedFiles".into(), files);
+        }
+        Ok(())
+    }
+    /// Extracts and attaches files to an open document, one at a time so a bad file only
+    /// rejects itself. A PDF parse that hangs is abandoned after 20 seconds; its blocking
+    /// thread cannot be stopped and finishes in the background.
+    pub async fn attach_files(
+        &self,
+        doc_id: &str,
+        paths: Vec<PathBuf>,
+    ) -> Result<crate::attachments::AttachResult> {
+        use crate::attachments::{AttachResult, Rejected, display_name, extract_path};
+        lock(&self.documents)?.get(doc_id)?;
+        let mut added = 0;
+        let mut rejected = vec![];
+        for path in paths {
+            let name = display_name(&path);
+            let task = tokio::task::spawn_blocking(move || extract_path(&path));
+            let extracted = match tokio::time::timeout(Duration::from_secs(20), task).await {
+                Err(_) => Err(Error::new(
+                    "timeout",
+                    "Reading the file's text took longer than 20 seconds",
+                )),
+                Ok(Err(_)) => Err(Error::new("extraction", "Reading the file's text failed")),
+                Ok(Ok(result)) => result,
+            };
+            match extracted.and_then(|file| lock(&self.attachments)?.add(doc_id, file)) {
+                Ok(_) => added += 1,
+                Err(error) => rejected.push(Rejected {
+                    name,
+                    code: error.code,
+                    message: error.message,
+                }),
+            }
+        }
+        Ok(AttachResult {
+            files: lock(&self.attachments)?.list(doc_id),
+            added,
+            rejected,
+        })
+    }
     pub fn context_status(
         &self,
         doc_id: &str,
@@ -292,6 +350,7 @@ impl AppState {
             return Err(Error::new("context", "Document context must be an object"));
         }
         context["agentSession"] = transcript.context();
+        self.inject_attachments(doc_id, Action::Chat, &mut context)?;
         let (model, window) = crate::providers::context::resolve(provider, model);
         let last_usage = lock(&self.session_usage)?
             .get(&Self::usage_key(doc_id, provider, &model))
@@ -677,6 +736,11 @@ impl AppState {
                 request.doc_id.as_deref().unwrap(),
             )?
             .context();
+            self.inject_attachments(
+                request.doc_id.as_deref().unwrap(),
+                request.action,
+                &mut request.context,
+            )?;
         }
         let seconds = if request.doc_id.is_some() {
             300
