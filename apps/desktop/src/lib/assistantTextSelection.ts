@@ -9,6 +9,8 @@ import type { SelectionTarget, TextTarget } from "superdoc/ui";
 export const ASSISTANT_CITATION_CONTEXT_LENGTH = 32;
 export const ASSISTANT_CITATION_MAX_TEXT_LENGTH = 8_000;
 export const ASSISTANT_CITATION_MAX_COMMENT_LENGTH = 8_000;
+/** Characters of paragraph text shown on each side of a document quote in its preview. */
+export const DOCUMENT_CITATION_CONTEXT_LENGTH = 80;
 
 /** A quote the user cited from one AI answer, plus an optional comment. */
 export type AssistantCitation = AssistantTextSelector & {
@@ -34,6 +36,9 @@ export type DocumentCitation = {
   readonly documentTarget: SelectionTarget;
   /** Scrolls the editor to the quote, across blocks when it spans several. */
   readonly scrollTarget: TextTarget;
+  /** Paragraph text just before and after the quote, for the preview; empty when unknown. */
+  readonly prefix: string;
+  readonly suffix: string;
   readonly comment?: string;
 };
 

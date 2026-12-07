@@ -358,7 +358,11 @@ export function createDemoBridge(
               : request.action === "probe"
                 ? "DOCPILOT_READY"
                 : "Release approval requires the quality lead. Urgent safety corrections require two independent reviewers." +
-                  (attached.length ? ` Context files used: ${attached.join(", ")}.` : ""),
+                  (attached.length ? ` Context files used: ${attached.join(", ")}.` : "") +
+                  // Tests ask for "(detailed)" to get an answer taller than the chat bubble.
+                  (/\(detailed\)/.test(request.intent)
+                    ? Array.from({ length: 14 }, (_, i) => `\n\nDetail ${i + 1}: the quality lead records the decision.`).join("")
+                    : ""),
           sources: evidence.map((s) => s.id),
         };
       validate(

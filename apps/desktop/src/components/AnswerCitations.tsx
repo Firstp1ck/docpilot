@@ -9,6 +9,7 @@ import type { SuperDoc } from "superdoc";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  DOCUMENT_CITATION_CONTEXT_LENGTH,
   captureAssistantTextSelection,
   findAssistantCitationSourceAnchor,
   isDocumentCitation,
@@ -207,6 +208,8 @@ export function DocumentSelectionCite({
   const { t } = usePreferences();
   const [selection, setSelection] = useState<{
     text: string;
+    /** The selection as SuperDoc reports it, before trimming, to check offsets against. */
+    raw: string;
     target: DocumentCitation["documentTarget"];
     scrollTarget: DocumentCitation["scrollTarget"];
     left: number;
@@ -240,6 +243,7 @@ export function DocumentSelectionCite({
       const below = end.bottom + 38 <= window.innerHeight;
       setSelection({
         text,
+        raw: snapshot.quotedText,
         target,
         scrollTarget: snapshot.target,
         left: Math.max(8, Math.min(end.left, window.innerWidth - 120)),
@@ -269,13 +273,16 @@ export function DocumentSelectionCite({
       }
       style={{ left: selection.left, top: selection.top }}
       onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        if (tooLong) return;
+      onClick={async () => {
+        if (tooLong || !instance) return;
+        const current = selection;
+        const context = await documentQuoteContext(instance, current);
         const cited = onCite({
           id: crypto.randomUUID(),
-          text: selection.text,
-          documentTarget: selection.target,
-          scrollTarget: selection.scrollTarget,
+          text: current.text,
+          documentTarget: current.target,
+          scrollTarget: current.scrollTarget,
+          ...context,
         });
         if (cited) setSelection(null);
       }}
@@ -284,6 +291,63 @@ export function DocumentSelectionCite({
       {tooLong ? t("editor.shortenSelection") : t("editor.cite")}
     </button>,
     document.body,
+  );
+}
+
+/**
+ * Paragraph text around a document quote. The selection's segment offsets index the flattened
+ * block text; when that text does not hold the quote at those offsets (tracked deletions, for
+ * example), the preview shows the quote alone rather than the wrong neighbours.
+ */
+async function documentQuoteContext(
+  instance: SuperDoc,
+  selection: { raw: string; scrollTarget: DocumentCitation["scrollTarget"] },
+): Promise<{ prefix: string; suffix: string }> {
+  const none = { prefix: "", suffix: "" };
+  const segments = selection.scrollTarget.segments;
+  const first = segments[0],
+    last = segments[segments.length - 1];
+  try {
+    const listed = await instance.activeEditor?.doc?.blocks.list({
+      nodeIds: [...new Set([first.blockId, last.blockId])],
+      includeText: true,
+    });
+    const text = (id: string) =>
+      listed?.blocks.find((block) => block.nodeId === id)?.text ?? undefined;
+    const start = text(first.blockId),
+      end = text(last.blockId);
+    if (start === undefined || end === undefined) return none;
+    const opening = start.slice(first.range.start, first.range.end);
+    if (!opening || !selection.raw.startsWith(opening)) return none;
+    return {
+      prefix: start.slice(
+        Math.max(0, first.range.start - DOCUMENT_CITATION_CONTEXT_LENGTH),
+        first.range.start,
+      ),
+      suffix: end.slice(
+        last.range.end,
+        last.range.end + DOCUMENT_CITATION_CONTEXT_LENGTH,
+      ),
+    };
+  } catch {
+    return none;
+  }
+}
+
+/** The cited text highlighted within the words around it, so the reader sees what the comment is about. */
+function CitationPreview({ citation }: { citation: ChatCitation }) {
+  const { t } = usePreferences();
+  const prefix = citation.prefix.replace(/\s+/g, " ").trimStart();
+  const suffix = citation.suffix.replace(/\s+/g, " ").trimEnd();
+  return (
+    <blockquote
+      className="citation-preview"
+      aria-label={t("editor.citationPreview")}
+    >
+      {prefix && <span className="citation-preview-context">…{prefix}</span>}
+      <mark>{citation.text}</mark>
+      {suffix && <span className="citation-preview-context">{suffix}…</span>}
+    </blockquote>
   );
 }
 
@@ -325,6 +389,7 @@ export function AssistantCitationCommentEditor({
         }
       }}
     >
+      <CitationPreview citation={citation} />
       <textarea
         ref={inputRef}
         aria-label={t("editor.citationComment")}

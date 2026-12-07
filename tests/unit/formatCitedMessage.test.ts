@@ -32,6 +32,8 @@ describe("formatCitedMessage", () => {
         end: { kind: "text", blockId: "b1", offset: 24 },
       },
       scrollTarget: { kind: "text", segments: [{ blockId: "b1", range: { start: 0, end: 24 } }] },
+      prefix: "",
+      suffix: "",
     };
     expect(
       formatCitedMessage([fromDocument, citation("Earlier answer")], "", "Aus dem Dokument:"),

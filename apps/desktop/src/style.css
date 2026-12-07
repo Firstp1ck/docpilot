@@ -4357,6 +4357,27 @@ body {
   border-radius: 8px;
   background: var(--paper);
 }
+/* Long quotes scroll inside the preview, so the comment box stays in reach. */
+.citation-preview {
+  max-height: 7.5em;
+  margin: 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+  border-left: 2px solid #b9cbc6;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.citation-preview-context {
+  color: var(--muted);
+}
+.citation-preview mark {
+  border-radius: 2px;
+  background: #f6d77a;
+  color: inherit;
+}
 .app .citation-comment-editor textarea {
   width: 100%;
   min-height: 48px;
@@ -4439,6 +4460,12 @@ body {
   background: #1f2b31;
   border-color: #3a4d56;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="dark"] .citation-preview {
+  border-left-color: #3a5058;
+}
+:root[data-theme="dark"] .citation-preview mark {
+  background: #7a6220;
 }
 :root[data-theme="dark"] ::highlight(docpilot-citation) {
   background-color: #7a6220;

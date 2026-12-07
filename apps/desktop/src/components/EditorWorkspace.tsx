@@ -324,6 +324,8 @@ export function EditorWorkspace({
     promptRef = useRef<HTMLTextAreaElement>(null),
     followUpRef = useRef<HTMLTextAreaElement>(null),
     scrollToLatest = useRef(false),
+    resumedAnswerId = useRef<string | undefined>(undefined),
+    conversationKeyRef = useRef<string | undefined>(undefined),
     pendingFollowUpRef = useRef<PendingFollowUp | undefined>(undefined),
     citationCommentRef = useRef<HTMLTextAreaElement>(null),
     bubbleSizeRef = useRef(bubbleSize),
@@ -578,11 +580,24 @@ export function EditorWorkspace({
   }, []);
   useLayoutEffect(() => {
     switchEpoch.current++;
-    setReview(undefined);
-    setAnswer(undefined);
-    setCoverage(undefined);
+    const conversationKey = JSON.stringify([
+      provider,
+      skillHash,
+      opened?.session.id,
+      references.root,
+      references.consentedProvider,
+      aiProfile,
+    ]);
+    // The startup probe flips connectionReady after a resumed chat is already on screen. A
+    // finished connection check changes nothing the open answer or review was based on.
+    if (conversationKey !== conversationKeyRef.current) {
+      conversationKeyRef.current = conversationKey;
+      setReview(undefined);
+      setAnswer(undefined);
+      setCoverage(undefined);
+      recordUndoRevision(undefined);
+    }
     setSuggestion(undefined);
-    recordUndoRevision(undefined);
     setCompletionNotice("");
     setCompletionPending(false);
     manualRequest.current = undefined;
@@ -1217,10 +1232,33 @@ export function EditorWorkspace({
     // The popover body mounts in the same render as a resumed chat, so this waits for it.
     if (!scrollToLatest.current || !answer || !answerViewport) return;
     scrollToLatest.current = false;
-    answerViewport.scrollTop = answerViewport.scrollHeight;
+    const viewport = answerViewport;
+    const pin = () => {
+      viewport.scrollTop = viewport.scrollHeight;
+    };
+    pin();
+    // The bubble takes its saved size and the answers their final layout after this render,
+    // which would leave the reader at the top. Stay on the newest turn until that settles, unless
+    // the reader starts scrolling first.
+    const resize = new ResizeObserver(pin);
+    resize.observe(viewport);
+    const thread = viewport.querySelector(".chat-thread");
+    if (thread) resize.observe(thread);
+    const stop = () => {
+      resize.disconnect();
+      window.clearTimeout(timer);
+      for (const type of ["wheel", "pointerdown", "keydown", "touchstart"])
+        viewport.removeEventListener(type, stop);
+    };
+    const timer = window.setTimeout(stop, 1500);
+    for (const type of ["wheel", "pointerdown", "keydown", "touchstart"])
+      viewport.addEventListener(type, stop, { passive: true });
+    return stop;
   }, [answerViewport, answer?.id]);
   useEffect(() => {
-    if (!answer || !answerHistory.length) return;
+    // A resumed chat opens at its end instead; showing the start of a long newest answer would
+    // leave the reader above the follow-up box.
+    if (!answer || !answerHistory.length || answer.id === resumedAnswerId.current) return;
     answerViewport
       ?.querySelector(".answer-turn:last-of-type")
       ?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1736,6 +1774,7 @@ export function EditorWorkspace({
           setAnswerHistory(earlier.slice(0, -1));
           setAnswer(latest);
           scrollToLatest.current = true;
+          resumedAnswerId.current = latest.id;
           resumed = true;
         }
       }

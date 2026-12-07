@@ -1844,6 +1844,9 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
   await cite.click();
   const comment = answer.getByRole("textbox", { name: "Comment on selected text" });
   await expect(comment).toBeFocused();
+  await expect(
+    answer.getByRole("blockquote", { name: "Cited text in context" }).locator("mark"),
+  ).toHaveText("Quality lead");
   await comment.fill("Who backs up the lead?");
   await comment.press("Enter");
   await expect(
@@ -4313,7 +4316,7 @@ test("the AI button resumes the saved chat, and clearing it keeps applied edits 
   await page.getByRole("button", { name: "Ask", exact: true }).last().click();
   const chat = page.getByRole("dialog", { name: "AI response" });
   await expect(chat.locator(".answer-turn")).toHaveCount(1);
-  for (const question of ["And the tolerance?", "Which standard defines it?"]) {
+  for (const question of ["And the tolerance?", "Which standard defines it? (detailed)"]) {
     await page.getByRole("textbox", { name: "Follow-up question" }).fill(question);
     await page.keyboard.press("Enter");
     await expect(chat.locator(".answer-turn:not(.pending)")).toHaveCount(
@@ -4321,10 +4324,10 @@ test("the AI button resumes the saved chat, and clearing it keeps applied edits 
     );
   }
   // Leaving the thread drops it from the screen; the AI button must bring it back from the
-  // session. An emptied composer stands in for a restarted app, which has no instruction text.
+  // session, here into the composer that is still open. An emptied composer stands in for a
+  // restarted app, which has no instruction text.
   await chat.getByRole("button", { name: "Change instruction", exact: true }).click();
   await page.getByRole("textbox", { name: "AI instruction" }).fill("");
-  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
   await expect(chat).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 560 });
   await page.getByRole("button", { name: "AI", exact: true }).click();
@@ -4335,19 +4338,27 @@ test("the AI button resumes the saved chat, and clearing it keeps applied edits 
     "Which unit applies here?",
   );
   await expect(turns.nth(2).getByRole("group", { name: "Your follow-up" })).toHaveText(
-    "Which standard defines it?",
+    "Which standard defines it? (detailed)",
   );
   await expect(page.getByRole("textbox", { name: "Follow-up question" })).toBeFocused();
-  // The thread opens on its newest turn.
+  // The thread opens at its end, even when the newest answer alone is taller than the bubble.
   const body = chat.locator(".popover-body");
+  const lastAnswer = turns.nth(2).locator(".chat-answer");
+  expect(
+    await lastAnswer.evaluate(
+      (el) => el.getBoundingClientRect().height > el.closest(".popover-body")!.clientHeight,
+    ),
+  ).toBe(true);
   await expect
     .poll(() =>
-      body.evaluate((el) => ({
-        overflows: el.scrollHeight > el.clientHeight + 40,
-        atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 2,
-      })),
+      body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2),
     )
-    .toEqual({ overflows: true, atEnd: true });
+    .toBe(true);
+  // A smooth scroll toward the turn's start would land after the first check, so check again.
+  await page.waitForTimeout(800);
+  expect(
+    await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2),
+  ).toBe(true);
   // Copy and Edit instruction take no line of their own and show only under the pointer.
   const meta = turns.nth(2).locator(".chat-answer-meta");
   await page.mouse.move(0, 0);
@@ -4392,8 +4403,9 @@ test("with the chat open, selected document text can be cited into the follow-up
   const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
   const line = body.locator(".superdoc-text-run", { hasText: "Check the value" }).first();
   await line.click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
   await expect(chat).toBeVisible();
   const cite = page.getByRole("button", { name: "Cite document selection in follow-up", exact: true });
   await expect(cite).toBeVisible();
@@ -4404,6 +4416,11 @@ test("with the chat open, selected document text can be cited into the follow-up
   await cite.click();
   const comment = chat.getByRole("textbox", { name: "Comment on selected text" });
   await expect(comment).toBeFocused();
+  // The comment box shows the quote marked within its paragraph.
+  const preview = chat.getByRole("blockquote", { name: "Cited text in context" });
+  await expect(preview.locator("mark")).toHaveText("the value");
+  await expect(preview).toHaveText("…Check the value");
+  await shot(page, "chat-document-citation-preview", false);
   await comment.fill("Which value is meant?");
   await comment.press("Enter");
   const chip = chat.getByRole("button", { name: /^Show cited text: Which value is meant\?/ });
@@ -4428,7 +4445,7 @@ test("with the chat open, selected document text can be cited into the follow-up
   await page.keyboard.press("Enter");
   const followUp = chat.locator(".answer-turn").nth(1).getByRole("group", { name: "Your follow-up" });
   await expect(followUp).toContainText("From the document:");
-  await expect(followUp.locator("blockquote")).toHaveText("Check the value");
+  await expect(followUp.locator("blockquote")).toHaveText("the value");
   await expect(followUp).toContainText("Which value is meant?");
   await expect(followUp).toContainText("Please be specific.");
   await expect(chat.locator(".citation-chip")).toHaveCount(0);
