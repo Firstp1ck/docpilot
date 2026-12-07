@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { appEvidence } from "./app.config";
 const root = resolve(import.meta.dirname, "../..");
+// Vite serves files outside the app root through /@fs with their absolute path.
+const fixtureImports = `/@fs${root}/tests/fixtures/docx`;
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   // Local UI checks must not depend on the SDK's external telemetry service.
@@ -3049,15 +3051,15 @@ test("document session footer persists decisions and shows compaction at bottom 
 test("selective history restores qualified real-editor operations and preserves later blocks", async ({ page }) => {
   test.setTimeout(90000);
   await page.goto("/");
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (fixtures) => {
     const runtimePath = "/src/editor/SuperDocRuntime.ts", corePath = "/src/editor/EditorCore.ts", historyPath = "/src/editor/change-history.ts";
     const { mountSuperDocDirect } = await import(runtimePath);
     const { EditorCore } = await import(corePath);
     const { undoAppliedEdit, semanticNode, inspectUndo } = await import(historyPath);
-    const filePath = "/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/memo.docx?url";
+    const filePath = `${fixtures}/memo.docx?url`;
     const url = (await import(filePath)).default;
     const bytes = await (await fetch(url)).blob();
-    const listPath = "/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/nested-numbering.docx?url";
+    const listPath = `${fixtures}/nested-numbering.docx?url`;
     const listBytes = await (await fetch((await import(listPath)).default)).blob();
     const results: string[] = [];
     for (const tracked of [false, true]) {
@@ -3148,20 +3150,20 @@ test("selective history restores qualified real-editor operations and preserves 
       }
     }
     return results;
-  });
+  }, fixtureImports);
   expect(result).toHaveLength(14);
 });
 
 test("selective history redoes undone real-editor operations in place and can undo them again", async ({ page }) => {
   test.setTimeout(90000);
   await page.goto("/");
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (fixtures) => {
     const runtimePath = "/src/editor/SuperDocRuntime.ts", corePath = "/src/editor/EditorCore.ts", historyPath = "/src/editor/change-history.ts";
     const { mountSuperDocDirect } = await import(runtimePath);
     const { EditorCore } = await import(corePath);
     const { undoAppliedEdit, reapplyUndoneEdit, inspectRedo, inspectUndo, insertionAnchor, semanticNode } = await import(historyPath);
-    const memo = await (await fetch((await import("/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/memo.docx?url")).default)).blob();
-    const lists = await (await fetch((await import("/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/nested-numbering.docx?url")).default)).blob();
+    const memo = await (await fetch((await import(`${fixtures}/memo.docx?url`)).default)).blob();
+    const lists = await (await fetch((await import(`${fixtures}/nested-numbering.docx?url`)).default)).blob();
     const results: string[] = [];
     for (const operation of ["replaceText", "setParagraphStyle", "setList", "insertParagraphAfter", "replaceWithTable", "replaceListText", "rollback", "tracked"]) {
       const host = document.createElement("div"); document.body.append(host);
@@ -3238,7 +3240,7 @@ test("selective history redoes undone real-editor operations in place and can un
       finally { mounted!.destroy(); host.remove(); }
     }
     return results;
-  });
+  }, fixtureImports);
   expect(result).toEqual(["replaceText", "setParagraphStyle", "setList", "insertParagraphAfter", "replaceWithTable", "replaceListText", "rollback", "tracked"]);
 });
 

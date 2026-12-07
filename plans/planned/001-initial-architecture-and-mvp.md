@@ -1,11 +1,11 @@
 # Plan 001: DocPilot — AI-Native DOCX Editor for Non-Technical Company Users
 
 - **Status:** Approved Architecture (Milestone 0 ONLYOFFICE Gate Failed -> Fallback Activated: Unified Tauri v2 + Embedded SuperDoc)
-- **Repository:** `~/Github/docpilot` (`/mnt/SSD_NVME_4TB/GitHub/docpilot`)
+- **Repository:** `Firstp1ck/docpilot`
 - **Architecture Review Source:** `handoffs/astra-architecture-review.md` (Astra `gpt-6.2-astra`)
 - **Milestone 0 Host Qualification Evidence:** `handoffs/sol-wave-1-handoff.md` (Sol `gpt-6.1-sol`, commit `3b97d35`)
 - **Primary Target OS:** Windows 10/11 (company systems without Microsoft Word Add-ins)
-- **Development & Local Verification OS:** Linux (FirstpickEOS, Rust 1.100.0, Node 26.13.1, Chromium, Playwright)
+- **Development & Local Verification OS:** Linux (Rust 1.100.0, Node 26.13.1, Chromium, Playwright)
 
 ---
 
@@ -123,10 +123,10 @@ docpilot/
   1. Complete Rust Tauri v2 backend (`apps/desktop/src-tauri/`): `documents/`, `providers/`, `references/`, `skill.rs`, `prompt.rs`, narrow Tauri IPC commands, plus full Rust unit & integration test suite using synthetic `.docx` fixtures and deterministic fake CLI binaries (`claude`, `codex`, `agy`).
   2. SuperDoc Milestone 0 qualification & editor integration (`apps/desktop/src/editor/`): pin `superdoc@2.38.0` + `@superdoc/react@2.33.0`, verify real `.docx` loading, live editing + final-keystroke byte export, autocomplete popup/accept/dismiss/stale-invalidation, all 5 structured edit operations (`replaceText`, `setParagraphStyle`, `setList`, `insertParagraphAfter`, `replaceWithTable`), visual preview cards Accept/Reject preserving existing human `<w:del>`/`<w:ins>` & comments, and Rust OOXML semantic validation + atomic publish on our 8 synthetic `.docx` fixtures.
   3. Complete `protocol/` v1 schemas + Rust & TS validation parity.
-- **Required validation (via `t3-build`):**
-  - `t3-build npm run test:protocol`
-  - `t3-build cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`
-  - `t3-build npm run test:editor` (Playwright Chromium real SuperDoc DOCX qualification with screenshots + exported `.docx` OOXML integrity verification)
+- **Required validation:**
+  - `npm run test:protocol`
+  - `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`
+  - `npm run test:editor` (Playwright Chromium real SuperDoc DOCX qualification with screenshots + exported `.docx` OOXML integrity verification)
 
 ### Wave 2 — Complete Desktop Launcher UI, First-Run Skill Wizard, Full E2E & Polish (`sol-impl-superdoc-wave-2`)
 - **Write boundary:** `apps/desktop/src/**`, `apps/desktop/index.html`, `tests/e2e/**`, `README.md`, `package.json` scripts (plus minor Rust IPC glue if needed).

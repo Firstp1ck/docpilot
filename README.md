@@ -98,15 +98,19 @@ npm run test:editor   # real-editor DOCX qualification and independent OOXML che
 npm run test:e2e      # full app workflows, responsive checks and screenshots
 ```
 
-On FirstpickEOS, prefix all npm, Cargo and Playwright commands with `t3-build`, including installation and the development server. Keep that host launcher out of project scripts. Run only one heavy Rust invocation at a time, with at most four Cargo workers. Both browser suites build the Rust `docx-validate` oracle before running their downloaded DOCX checks.
+Both browser suites build the Rust `docx-validate` oracle before running their downloaded DOCX checks.
 
 For native development, run the pinned local Tauri CLI with `npx tauri dev` from `apps/desktop/` while the Vite server runs. A production frontend build alone does not create a desktop executable or an installer; use `npm run build:windows` on x64 Windows for NSIS packaging.
 
-The browser suites start their own server on port 1421, leaving the development server on port 1420 available. Evidence is written under the system temporary directory, in `docpilot-e2e/` for full-app tests and `docpilot-superdoc-qual/` for editor qualification. On FirstpickEOS, `t3-build` places these under `/mnt/SSD_NVME_4TB/Development/Build/tmp/`. Both suites use one Chromium worker and no retries. Full-app tests stub the SDK telemetry endpoint so an external telemetry timeout cannot fail a local UI check. They assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
+The browser suites start their own server on port 1421, leaving the development server on port 1420 available. Evidence is written under the system temporary directory, in `docpilot-e2e/` for full-app tests and `docpilot-superdoc-qual/` for editor qualification. Both suites use one Chromium worker and no retries. Full-app tests stub the SDK telemetry endpoint so an external telemetry timeout cannot fail a local UI check. They assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
 
 ## Dependencies and licensing
 
-The embedded engine is pinned to `superdoc@2.38.0` and `@superdoc/react@2.33.0`. SuperDoc is dual-licensed under AGPL-3.0 or a commercial license. Company distribution, hosted use and modification need a licensing decision before release. Consult the installed package's `LICENSE` and `NOTICE` and the vendor's commercial terms; this repository does not grant a commercial SuperDoc license. Preserve upstream dependency notices when packaging the app. React is MIT-licensed; Tauri is MIT/Apache-2.0 licensed. This repository has not yet declared a separate top-level DocPilot distribution license.
+DocPilot is licensed under the GNU Affero General Public License v3.0 only; see [LICENSE](LICENSE).
+
+The editor is pinned to `superdoc@2.38.0` and `@superdoc/react@2.33.0`, which are dual-licensed under AGPL-3.0 or a commercial license. SuperDoc depends on `@superdoc/docx-engine`, a proprietary component with its own license (`node_modules/@superdoc/docx-engine/DOCX-ENGINE-LICENSE.md`). That license allows development and evaluation, but it forbids making the engine available to third parties without a written agreement with SuperDoc. The packaged installers contain the engine, so publishing or handing them out requires a commercial SuperDoc agreement that covers it. This repository grants no rights to the engine.
+
+The Windows installer script is adapted from the Tauri NSIS template (MIT or Apache-2.0; see [third-party/tauri](third-party/tauri/)). The Pi prompt texts in [third-party/pi](third-party/pi/) are MIT-licensed. React is MIT-licensed; Tauri is MIT/Apache-2.0 licensed. Preserve upstream dependency notices when packaging the app.
 
 The pinned engine brings `pdfjs-dist@5.7.284` with the high-severity advisory **GHSA-hq66-cqwq-w95j** reported during dependency installation. DocPilot's native opening path is DOCX-only and PDF reference extraction is unavailable, but the dependency remains in the upstream bundle. Review or resolve the advisory before distribution. No unqualified engine upgrade or forced dependency override has been applied. Vite also reports the expected large engine bundle warning.
 
@@ -123,6 +127,6 @@ Before a Windows release, complete and record each of these gates:
 - [ ] Open original and exported copies in Microsoft Word. Compare layout, styles, numbering, tables/merges, headers/footers, sections, fields, images, human revisions and comments, including tracked AI edits. Check final unsaved keystrokes and unchanged source hashes independently.
 - [ ] Repeat with a representative, approved company corpus, large accumulated documents and the supported hardware limits. Record unsupported structures rather than weakening validation.
 - [ ] Verify keyboard navigation, screen-reader feedback, IME input, zoom and the supported screen sizes in the native Windows app.
-- [ ] Resolve the SuperDoc commercial/AGPL distribution decision, dependency advisory, product license and packaging notices before distribution.
+- [ ] Sign a commercial SuperDoc agreement that covers distributing the DOCX engine in the installers, and resolve the dependency advisory and packaging notices before distribution.
 
 No Windows installer execution, native WebView GUI launch, real CLI inference, Microsoft Word comparison or real-company corpus qualification has been performed in this Linux workstream.
