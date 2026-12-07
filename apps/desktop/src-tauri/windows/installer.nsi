@@ -630,8 +630,8 @@ Section "WebView2 runtime (required)" SEC_WEBVIEW
   SetDetailsView show
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File /oname=dependencies.ps1 "${DOCPILOT_SETUP_DIR}/dependencies.ps1"
-  File /oname=ProcessRunner.cs "${DOCPILOT_SETUP_DIR}/ProcessRunner.cs"
+  File /oname=dependencies.ps1 "${DOCPILOT_SETUP_DIR}\dependencies.ps1"
+  File /oname=ProcessRunner.cs "${DOCPILOT_SETUP_DIR}\ProcessRunner.cs"
   ; Check if Webview2 is already installed and skip this section
   ${If} ${RunningX64}
     ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"

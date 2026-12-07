@@ -23,6 +23,13 @@ export function checkInstaller() {
   assert.equal(config.bundle.windows.webviewInstallMode.silent, true);
   assert.equal(config.bundle.windows.allowDowngrades, false);
   assert.ok(source.includes('StrCpy $ReinstallPageCheck 2'), "Preserve the template's in-place upgrade default");
+  // Windows makensis splits a File path only at "\", so "dir/name" searches the
+  // parent directory for a pattern containing a slash and finds nothing. Linux
+  // makensis converts "\" itself, which is why only the Windows build fails.
+  const slashed = [read("apps/desktop/src-tauri/windows/hooks.nsh"), source]
+    .flatMap((text) => text.split("\n"))
+    .filter((line) => /^\s*File\b/.test(line) && line.match(/"([^"]*)"\s*$/)?.[1].includes("/"));
+  assert.deepEqual(slashed, [], "Use backslashes in NSIS File paths");
   console.log(`NSIS packaging configuration matches Tauri CLI ${version}.`);
 }
 
