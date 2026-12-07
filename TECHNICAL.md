@@ -210,6 +210,8 @@ Pi's model choices in Settings come from its agent directory's `settings.json` (
 
 When the transcript would exceed 95% of the window minus 16,384 reserved tokens, DocPilot summarizes older turns. It cuts only between complete turns, keeps about 20,000 tokens of recent history and sends the older part to the same provider with [Pi's](https://github.com/earendil-works/pi) compaction prompts from `third-party/pi/`. The summary is stored as a checkpoint in the transcript; the raw history stays on disk. Tokens are estimated as UTF-16 length divided by four.
 
+The **AI** button in the document bar reopens the document's saved chat: answered chat and research questions since the last clear, oldest first. It shows the composer instead when the chat is empty or AI cannot send (no approved skill, missing sharing consent or connection). **Clear chat** in the chat header stores a `chatStart` boundary in the transcript. Entries before it no longer reach the model, the chat thread or a compaction summary, but they stay in the change history with their undo data, so applied edits can still be undone and redone. Restored answers list their sources by file and section only; the excerpt text is not stored.
+
 If the CLI still reports a context overflow, DocPilot compacts once more and retries once. Requests that cannot fit fail with `context_limit`.
 
 ### Concurrency

@@ -29,7 +29,7 @@ import { providers } from "./types";
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
-  conversations?: Record<string, { savedEntries?: number; entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
+  conversations?: Record<string, { savedEntries?: number; chatStart?: number; entries: { id: string; instruction?: string; response?: unknown; provider?: Provider; action?: string; model?: string | null; inference?: HistoryTurn["inference"]; decision?: SessionDecision }[] }>;
   defaultProvider?: Provider;
   referenceRoot?: boolean;
   referenceConsentedProvider?: Provider | null;
@@ -149,7 +149,7 @@ export function createDemoBridge(
   const contextStatus = (docId: string, provider: Provider, model: string | null | undefined, context: Record<string, unknown>): ContextStatus => {
     const session = conversation(docId);
     return {
-      usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries.map((entry) => entry.decision ? { ...entry, decision: { eventId: entry.decision.eventId, requestId: entry.decision.requestId, outcome: entry.decision.outcome, targets: entry.decision.targets } } : entry) }).length / 4),
+      usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries.slice(session.chatStart ?? 0).map((entry) => entry.decision ? { ...entry, decision: { eventId: entry.decision.eventId, requestId: entry.decision.requestId, outcome: entry.decision.outcome, targets: entry.decision.targets } } : entry) }).length / 4),
       contextWindow: provider === "pi" ? null : !model || /^(opus|sonnet|haiku|fable|gpt-6|gemini-4)/.test(model) ? provider === "claude" ? 1000000 : provider === "codex" ? 872000 : 512000 : null,
       estimated: true, model: model || ({ claude: "sonnet", codex: "gpt-6.2-sol", agy: "gemini-4-neon", pi: "Provider default" }[provider]),
       entries: session.entries.length, compactions: 0, lastUsage: null,
@@ -685,6 +685,20 @@ export function createDemoBridge(
         decisions: session.entries.flatMap(e => e.decision ? [e.decision] : []),
       });
     },
+    get_session_chat: ({ docId }) => {
+      const session = conversation(docId);
+      return structuredClone(session.entries.slice(session.chatStart ?? 0).flatMap((e) => {
+        const text = (e.response as { text?: unknown } | undefined)?.text;
+        return !e.decision && (e.action === "chat" || e.action === "research") && typeof text === "string"
+          ? [{ requestId: e.id, action: e.action, question: e.instruction ?? "", text, sources: [] }]
+          : [];
+      }));
+    },
+    clear_session_chat: ({ docId }) => {
+      const session = conversation(docId);
+      session.chatStart = session.entries.length;
+      persist();
+    },
     record_session_decision: ({ docId, decision }) => {
       const session = conversation(docId);
       const existing = session.entries.find((e) => e.id === decision.eventId);
@@ -701,6 +715,7 @@ export function createDemoBridge(
       const target = Math.min(session.savedEntries ?? 0, session.entries.length);
       session.entries.length = target;
       session.savedEntries = target;
+      session.chatStart = Math.min(session.chatStart ?? 0, target);
       persist();
     },
     set_unsaved_changes: () => {},

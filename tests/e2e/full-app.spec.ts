@@ -939,7 +939,10 @@ test("research and questions: A+B cited answers, response copy, provider consent
   ).toBeVisible();
   await provider(page, "Claude Code");
   await compose(page);
-  await compose(page);
+  // With sharing allowed again, the AI button resumes the saved chat; go back to pick Edit.
+  const resumed = page.getByRole("dialog", { name: "AI response" });
+  await expect(resumed.locator(".answer-turn")).toHaveCount(2);
+  await resumed.getByRole("button", { name: "Change instruction", exact: true }).click();
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page
     .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
@@ -4281,4 +4284,55 @@ test("context files: browse several DOCX and PDF files, drop more, remove one an
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await expect(followUp).toContainText("appendix.pdf");
   await shot(page, "context-files-follow-up-dark", false);
+});
+
+test("the AI button resumes the saved chat, and clearing it keeps applied edits undoable", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await setTrackChanges(page, false);
+  const footer = page.getByRole("contentinfo", { name: "Document session" });
+  const history = footer.getByRole("button", { name: /^Document session/ });
+  await compose(page);
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Tighten the wording.");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).last().click();
+  await page.getByRole("button", { name: /^Accept all/ }).click();
+  await expect(history).toContainText("1 change");
+
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Which unit applies here?");
+  await page.getByRole("button", { name: "Ask", exact: true }).last().click();
+  const chat = page.getByRole("dialog", { name: "AI response" });
+  await expect(chat.locator(".answer-turn")).toHaveCount(1);
+  // Leaving the thread drops it from the screen; the AI button must bring it back from the session.
+  await chat.getByRole("button", { name: "Change instruction", exact: true }).click();
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await expect(chat).toHaveCount(0);
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await expect(chat).toBeVisible();
+  await expect(chat.locator(".answer-turn")).toHaveCount(1);
+  await expect(chat).toContainText("Which unit applies here?");
+  await expect(page.getByRole("textbox", { name: "Follow-up question" })).toBeFocused();
+  await shot(page, "chat-resumed-from-session");
+
+  let confirmText = "";
+  page.once("dialog", (dialog) => {
+    confirmText = dialog.message();
+    void dialog.accept();
+  });
+  await chat.getByRole("button", { name: "Clear chat", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Inline AI composer" })).toBeVisible();
+  expect(confirmText).toContain("can still be undone");
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Inline AI composer" })).toBeVisible();
+  await expect(chat).toHaveCount(0);
+
+  await expect(history).toContainText("1 change");
+  await history.click();
+  const panel = page.getByRole("region", { name: "Document changes", exact: true });
+  await panel.locator(".session-history-row").first().click();
+  await panel.getByRole("button", { name: "Undo this edit", exact: true }).click();
+  await expect(panel).toContainText("Undone");
 });

@@ -216,6 +216,14 @@ export interface HistoryTurn {
   action: string;
 }
 export interface SessionHistory { turns: HistoryTurn[]; decisions: SessionDecision[] }
+/** A stored chat or research answer. Sources keep their identity but not the excerpt text. */
+export interface ChatHistoryTurn {
+  requestId: string;
+  action: "chat" | "research";
+  question: string;
+  text: string;
+  sources: Pick<Chunk, "id" | "file" | "section">[];
+}
 /** A DOCX or PDF file attached to a document as read-only AI context. Its text stays native. */
 export interface ContextFile {
   id: string;
@@ -287,6 +295,8 @@ export interface Commands {
   get_context_status: [{ docId: string; provider: Provider; model?: string | null; context: Record<string, unknown> }, ContextStatus];
   record_session_decision: [{ docId: string; decision: SessionDecision }, void];
   get_session_history: [{ docId: string }, SessionHistory];
+  get_session_chat: [{ docId: string }, ChatHistoryTurn[]];
+  clear_session_chat: [{ docId: string }, void];
   discard_unsaved_session_changes: [{ docId: string }, void];
   set_unsaved_changes: [{ hasUnsaved: boolean }, void];
   confirm_app_close: [undefined, void];

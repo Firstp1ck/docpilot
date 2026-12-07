@@ -517,6 +517,10 @@ const en = {
   "editor.sendFollowUp": "Send follow-up",
   "editor.yourFollowUp": "Your follow-up",
   "editor.chatTitle": "Chat",
+  "editor.clearChat": "Clear chat",
+  "editor.clearChatConfirm":
+    "Clear this document's chat? The AI forgets the conversation. Document changes stay in the change list and can still be undone.",
+  "editor.chatHistoryUnavailable": "The earlier chat could not be loaded: {error}",
   "editor.aiAnswer": "AI answer",
   "editor.stopAnswer": "Stop",
   "editor.composerHint": "Enter to send · Shift+Enter for a new line",
@@ -1067,6 +1071,10 @@ const de: Record<TranslationKey, string> = {
   "editor.sendFollowUp": "Rückfrage senden",
   "editor.yourFollowUp": "Ihre Rückfrage",
   "editor.chatTitle": "Chat",
+  "editor.clearChat": "Chat leeren",
+  "editor.clearChatConfirm":
+    "Chat dieses Dokuments leeren? Die KI vergisst das Gespräch. Dokumentänderungen bleiben in der Änderungsliste und lassen sich weiterhin rückgängig machen.",
+  "editor.chatHistoryUnavailable": "Der bisherige Chat konnte nicht geladen werden: {error}",
   "editor.aiAnswer": "KI-Antwort",
   "editor.stopAnswer": "Stoppen",
   "editor.composerHint": "Eingabe zum Senden · Umschalt+Eingabe für neue Zeile",

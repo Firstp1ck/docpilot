@@ -114,6 +114,17 @@ pub struct HistoryTurn {
     pub provider: Provider,
     pub action: Action,
 }
+/// A question and answer from the document chat, as stored. Sources keep only their identity,
+/// not the excerpt text.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTurn {
+    pub request_id: String,
+    pub action: Action,
+    pub question: String,
+    pub text: String,
+    pub sources: Value,
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionHistory {
@@ -237,6 +248,13 @@ pub struct Transcript {
     pub checkpoints: Vec<Checkpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_entries: Option<usize>,
+    /// Entries before this index were cleared from the chat: they stay in the change history with
+    /// their undo data, but no longer reach the model or the chat thread.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub chat_start: usize,
+}
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 impl Transcript {
     pub fn recovered_for(&self, document_id: &str) -> Self {
@@ -258,6 +276,7 @@ impl Transcript {
                 entries: vec![],
                 checkpoints: vec![],
                 saved_entries: Some(0),
+                chat_start: 0,
             },
             Err(e) => return Err(e.into()),
         };
@@ -381,6 +400,7 @@ impl Transcript {
             covered = checkpoint.covered_entries;
         }
         valid &= self.saved_entries.is_none_or(|n| n <= self.entries.len());
+        valid &= self.chat_start <= self.entries.len();
         if !valid {
             return Err(Error::new(
                 "agent_session",
@@ -403,14 +423,50 @@ impl Transcript {
         }
         self.entries.truncate(target);
         self.checkpoints.retain(|c| c.covered_entries <= target);
+        self.chat_start = self.chat_start.min(target);
         self.saved_entries = Some(target);
         true
     }
     pub fn start(&self) -> usize {
-        self.checkpoints.last().map_or(0, |c| c.covered_entries)
+        self.checkpoints
+            .last()
+            .map_or(0, |c| c.covered_entries)
+            .max(self.chat_start)
     }
+    /// The latest compaction summary, unless the chat was cleared after it was written.
     pub fn summary(&self) -> Option<&str> {
-        self.checkpoints.last().map(|c| c.summary.as_str())
+        self.checkpoints
+            .last()
+            .filter(|c| c.covered_entries > self.chat_start)
+            .map(|c| c.summary.as_str())
+    }
+    /// Hides every entry so far from the model and the chat thread. The change history keeps them,
+    /// so applied edits can still be undone and redone.
+    pub fn clear_chat(&mut self) {
+        self.chat_start = self.entries.len();
+    }
+    /// Answered chat and research questions since the chat was last cleared, oldest first.
+    pub fn chat(&self) -> Vec<ChatTurn> {
+        self.entries[self.chat_start..]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Turn {
+                    id,
+                    action: action @ (Action::Chat | Action::Research),
+                    instruction,
+                    response,
+                    sources,
+                    ..
+                } => Some(ChatTurn {
+                    request_id: id.clone(),
+                    action: *action,
+                    question: instruction.clone(),
+                    text: response["text"].as_str()?.to_owned(),
+                    sources: sources.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
     pub fn context(&self) -> Value {
         json!({

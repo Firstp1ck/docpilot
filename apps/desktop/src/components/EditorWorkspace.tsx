@@ -76,6 +76,7 @@ import {
   IconSave,
   IconSettings,
   IconSparkles,
+  IconTrash,
   IconUndo,
 } from "./icons";
 import { Markdown, MarkdownInput } from "./Markdown";
@@ -109,11 +110,13 @@ interface Review {
   proposal: EditProposal;
   sources: Chunk[];
 }
+/** A cited source. Answers restored from the saved chat carry no excerpt text. */
+type AnswerSource = Pick<Chunk, "id" | "file" | "section"> & { text?: string };
 interface AnswerTurn {
   id: string;
   question: string;
   text: string;
-  sources: Chunk[];
+  sources: AnswerSource[];
   askedAt?: number;
   answeredAt?: number;
 }
@@ -1169,11 +1172,16 @@ export function EditorWorkspace({
           )
         )
           throw new Error("AI returned an unverified citation.");
+        const earlier = options?.followUp
+          ? undefined
+          : await savedChat(request.docId, request.requestId);
+        if (!valid() || epoch !== switchEpoch.current) return;
         if (options?.followUp && previousAnswer) {
           setAnswerHistory((turns) => [...turns, previousAnswer]);
           pendingFollowUpRef.current = undefined;
           setPendingFollowUp(undefined);
         }
+        if (earlier) setAnswerHistory(earlier);
         setAnswer({
           id: request.requestId,
           question: instructionText,
@@ -1641,12 +1649,32 @@ export function EditorWorkspace({
   }
   /** Opens the AI composer. The toolbar button starts in Document (bounded)
    *  scope; the inline pill keeps the current paragraph or selection. */
+  /** Saved chat answers for a document, oldest first. A read failure shows a notice and yields
+   *  none, so a lost history never blocks a new question. */
+  async function savedChat(docId: string, except?: string): Promise<AnswerTurn[]> {
+    try {
+      const turns = await api.call("get_session_chat", { docId });
+      return turns
+        .filter((turn) => turn.requestId !== except)
+        .map((turn) => ({
+          id: turn.requestId,
+          question: turn.question,
+          text: turn.text,
+          sources: turn.sources,
+        }));
+    } catch (error) {
+      task.setNotice(t("editor.chatHistoryUnavailable", { error: message(error) }));
+      return [];
+    }
+  }
+  /** Opens the AI popup. From the document bar it resumes the saved chat when there is one. */
   async function showComposer(documentScope = false) {
     const generation = ++overlayEpoch.current;
     completion.current?.invalidate();
     setPassive(false);
     setMenu(undefined);
     try {
+      let resumed = false;
       if (!review && !answer && !task.busy) {
         setScope(documentScope);
         await capture("explicit", documentScope);
@@ -1655,11 +1683,25 @@ export function EditorWorkspace({
           if (generation === overlayEpoch.current)
             setCoverage({ covered: blocks.blocks.length, total: blocks.total });
         }
+        // Without a usable provider the composer explains what is missing; a resumed thread would
+        // offer a follow-up box that cannot send.
+        const resumable = documentScope && opened && skill.active && consent && connectionReady;
+        const earlier = resumable ? await savedChat(opened.session.id) : [];
+        if (generation !== overlayEpoch.current) return;
+        const latest = earlier.at(-1);
+        if (latest) {
+          // A follow-up runs in the current mode, so a resumed chat must not continue as an edit.
+          setMode((current) => (current === "research" ? current : "chat"));
+          setAnswerHistory(earlier.slice(0, -1));
+          setAnswer(latest);
+          resumed = true;
+        }
       }
       if (generation !== overlayEpoch.current) return;
       setPopup(true);
       requestAnimationFrame(() => {
-        if (generation === overlayEpoch.current) promptRef.current?.focus();
+        if (generation !== overlayEpoch.current) return;
+        (resumed ? followUpRef : promptRef).current?.focus();
       });
     } catch (error) {
       if (generation === overlayEpoch.current) task.setNotice(message(error));
@@ -2425,6 +2467,18 @@ export function EditorWorkspace({
     </>
   );
   const answerTurns = answer ? [...answerHistory, answer] : [];
+  async function clearChat() {
+    if (!opened || task.busy || !window.confirm(t("editor.clearChatConfirm"))) return;
+    try {
+      // Decisions still queued for this chat belong before the boundary, not after it.
+      await flushDecisions();
+      await api.call("clear_session_chat", { docId: opened.session.id });
+      changeInstruction();
+      setSessionRefresh((v) => v + 1);
+    } catch (error) {
+      task.setNotice(message(error));
+    }
+  }
   function changeInstruction() {
     setEditingInstruction(false);
     setReview(undefined);
@@ -2991,15 +3045,29 @@ export function EditorWorkspace({
                     : t("editor.writeWithAi")}
               </strong>
             </div>
-            <button
-              type="button"
-              className="bar-button icon-button"
-              aria-label={t("editor.collapseAi")}
-              title={t("editor.collapseAi")}
-              onClick={collapse}
-            >
-              <IconClose />
-            </button>
+            <div className="popover-header-actions">
+              {answer && !review && (
+                <button
+                  type="button"
+                  className="bar-button icon-button"
+                  aria-label={t("editor.clearChat")}
+                  title={t("editor.clearChat")}
+                  disabled={locked || task.busy}
+                  onClick={() => void clearChat()}
+                >
+                  <IconTrash size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="bar-button icon-button"
+                aria-label={t("editor.collapseAi")}
+                title={t("editor.collapseAi")}
+                onClick={collapse}
+              >
+                <IconClose />
+              </button>
+            </div>
           </header>
           <div
             className="popover-body"
@@ -3842,7 +3910,7 @@ export function EditorWorkspace({
   );
 }
 
-function Citations({ sources }: { sources: Chunk[] }) {
+function Citations({ sources }: { sources: AnswerSource[] }) {
   const { t } = usePreferences();
   if (!sources.length) return null;
   return (
@@ -3853,7 +3921,7 @@ function Citations({ sources }: { sources: Chunk[] }) {
           <strong>
             {source.file} · {source.section}
           </strong>
-          <p>{source.text}</p>
+          {source.text && <p>{source.text}</p>}
         </div>
       ))}
     </details>

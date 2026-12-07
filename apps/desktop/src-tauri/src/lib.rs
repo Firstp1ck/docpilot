@@ -516,6 +516,17 @@ fn get_session_history(
     state.session_history(&doc_id)
 }
 #[tauri::command]
+fn get_session_chat(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Vec<agent_session::ChatTurn>> {
+    state.session_chat(&doc_id)
+}
+#[tauri::command]
+async fn clear_session_chat(state: State<'_, AppState>, doc_id: String) -> Result<()> {
+    state.clear_session_chat(&doc_id).await
+}
+#[tauri::command]
 async fn discard_unsaved_session_changes(state: State<'_, AppState>, doc_id: String) -> Result<()> {
     state.discard_unsaved_session(&doc_id).await?;
     state.unsaved_changes.store(false, Ordering::SeqCst);
@@ -611,6 +622,8 @@ pub fn run() {
             get_context_status,
             record_session_decision,
             get_session_history,
+            get_session_chat,
+            clear_session_chat,
             discard_unsaved_session_changes,
             set_unsaved_changes,
             confirm_app_close,

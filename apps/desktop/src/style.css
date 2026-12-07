@@ -2184,6 +2184,12 @@ body {
   border-bottom: 1px solid #e1e8e5;
   flex-shrink: 0;
 }
+.popover-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
 .popover-header-title {
   display: flex;
   align-items: center;

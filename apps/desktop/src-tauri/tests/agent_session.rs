@@ -647,3 +647,87 @@ fn discarding_unsaved_entries_reverts_journal_to_last_saved_checkpoint() {
     assert_eq!(reverted.history().decisions[0].event_id, "dec-0");
     assert!(!reverted.clone().discard_unsaved());
 }
+
+#[test]
+fn clearing_the_chat_hides_turns_from_the_model_but_keeps_undo_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("session.json");
+    let mut session = Transcript::load(&path, "doc").unwrap();
+    session.append_turn(turn(0, "before clear")).unwrap();
+    let mut edit = turn(1, "edit before clear");
+    if let Entry::Turn { action, .. } = &mut edit {
+        *action = Action::Edit;
+    }
+    session.append_turn(edit).unwrap();
+    session
+        .decide(
+            serde_json::from_value(json!({
+                "eventId": "accept-1",
+                "requestId": "turn-1",
+                "outcome": "accepted",
+                "targets": ["b1"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    session
+        .checkpoint(3, "summary of cleared talk".into(), 9)
+        .unwrap();
+    assert_eq!(session.chat().len(), 1);
+
+    session.clear_chat();
+    session.save(&path).unwrap();
+    let mut session = Transcript::load(&path, "doc").unwrap();
+    assert_eq!(session.chat_start, 3);
+    assert!(session.chat().is_empty());
+    assert_eq!(session.context(), json!({"summary": null, "entries": []}));
+    assert_eq!(session.history().turns.len(), 2);
+    assert_eq!(session.history().decisions.len(), 1);
+
+    // An undo of a change made before the clear is still accepted and recorded.
+    session
+        .decide(
+            serde_json::from_value(json!({
+                "eventId": "undo-1",
+                "requestId": "turn-1",
+                "outcome": "undone",
+                "targets": ["b1"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    session.append_turn(turn(2, "after clear")).unwrap();
+    let chat = session.chat();
+    assert_eq!(chat.len(), 1);
+    assert_eq!(chat[0].request_id, "turn-2");
+    assert_eq!(chat[0].question, "Preference 2: after clear");
+    let entries = session.context()["entries"].as_array().unwrap().clone();
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .all(|e| e["id"] != "turn-0" && e["id"] != "turn-1")
+    );
+    assert_eq!(session.cut_with_retention(0).unwrap(), 4);
+    session.save(&path).unwrap();
+}
+
+#[test]
+fn discarding_unsaved_entries_keeps_the_chat_boundary_inside_the_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("session.json");
+    let mut session = Transcript::load(&path, "doc").unwrap();
+    session.append_turn(turn(0, "saved")).unwrap();
+    session.mark_saved();
+    session.append_turn(turn(1, "unsaved")).unwrap();
+    session.clear_chat();
+    assert!(session.discard_unsaved());
+    assert_eq!(session.chat_start, 1);
+    session.save(&path).unwrap();
+    assert!(Transcript::load(&path, "doc").unwrap().chat().is_empty());
+
+    let mut raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    raw["chatStart"] = json!(5);
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    assert!(Transcript::load(&path, "doc").is_err());
+}

@@ -247,6 +247,20 @@ impl AppState {
     pub fn session_history(&self, doc_id: &str) -> Result<agent_session::SessionHistory> {
         Ok(Transcript::load(&self.session_path(doc_id)?, doc_id)?.history())
     }
+    pub fn session_chat(&self, doc_id: &str) -> Result<Vec<agent_session::ChatTurn>> {
+        Ok(Transcript::load(&self.session_path(doc_id)?, doc_id)?.chat())
+    }
+    /// Waits for a running request on this document, so its answer lands before the boundary.
+    pub async fn clear_session_chat(&self, doc_id: &str) -> Result<()> {
+        let _guard = self.session_gate(doc_id)?.lock_owned().await;
+        let path = self.session_path(doc_id)?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut transcript = Transcript::load(&path, doc_id)?;
+        transcript.clear_chat();
+        transcript.save(&path)
+    }
     pub async fn mark_session_saved(&self, doc_id: &str) -> Result<()> {
         let _guard = self.session_gate(doc_id)?.lock_owned().await;
         let path = self.session_path(doc_id)?;
