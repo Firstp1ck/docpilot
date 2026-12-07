@@ -48,6 +48,16 @@ jobs:
               exit 1
             fi
           done
+      # The notes file becomes the release body, so check it before the
+      # long installer builds start.
+      - name: Release notes exist
+        run: |
+          set -euo pipefail
+          notes="dev/RELEASES/RELEASE_${RELEASE_TAG}.md"
+          if [ ! -s "$notes" ]; then
+            echo "::error::Missing release notes $notes; write them before tagging"
+            exit 1
+          fi
 
   appimage:
     name: Linux AppImage
@@ -119,6 +129,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          sparse-checkout: dev/RELEASES
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -132,8 +146,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          notes="dev/RELEASES/RELEASE_${RELEASE_TAG}.md"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --notes-file "$notes"
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "DocPilot $RELEASE_TAG" --generate-notes --prerelease
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "DocPilot $RELEASE_TAG" --notes-file "$notes" --prerelease
           fi
