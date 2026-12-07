@@ -4378,3 +4378,58 @@ test("the AI button resumes the saved chat, and clearing it keeps applied edits 
   await panel.getByRole("button", { name: "Undo this edit", exact: true }).click();
   await expect(panel).toContainText("Undone");
 });
+
+test("with the chat open, selected document text can be cited into the follow-up", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await compose(page);
+  await page.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("Which unit applies here?");
+  await page.getByRole("button", { name: "Ask", exact: true }).last().click();
+  const chat = page.getByRole("dialog", { name: "AI response" });
+  await expect(chat.locator(".answer-turn")).toHaveCount(1);
+
+  const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
+  const line = body.locator(".superdoc-text-run", { hasText: "Check the value" }).first();
+  await line.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await expect(chat).toBeVisible();
+  const cite = page.getByRole("button", { name: "Cite document selection in follow-up", exact: true });
+  await expect(cite).toBeVisible();
+  // The action floats at the selection, not somewhere a reader would have to look for it.
+  const citeBox = (await cite.boundingBox())!;
+  const lineBox = (await line.boundingBox())!;
+  expect(Math.abs(citeBox.y - (lineBox.y + lineBox.height))).toBeLessThan(60);
+  await cite.click();
+  const comment = chat.getByRole("textbox", { name: "Comment on selected text" });
+  await expect(comment).toBeFocused();
+  await comment.fill("Which value is meant?");
+  await comment.press("Enter");
+  const chip = chat.getByRole("button", { name: /^Show cited text: Which value is meant\?/ });
+  await expect(chip).toBeVisible();
+  // A passage already in the follow-up is not offered again.
+  await expect(cite).toHaveCount(0);
+  await shot(page, "chat-document-citation", false);
+
+  // The chip selects its passage again; once the chip is gone, that passage can be cited anew.
+  await body.locator(".superdoc-text-run", { hasText: "Check the value" }).nth(1).click();
+  await chip.click();
+  await expect(cite).toHaveCount(0);
+  await expect(page.getByText("This passage can no longer be shown in the document.")).toHaveCount(0);
+  await chat.getByRole("button", { name: "Remove citation", exact: true }).click();
+  await expect(cite).toBeVisible();
+  await cite.click();
+  await chat.getByRole("textbox", { name: "Comment on selected text" }).fill("Which value is meant?");
+  await chat.getByRole("textbox", { name: "Comment on selected text" }).press("Enter");
+  await expect(chip).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Follow-up question" }).fill("Please be specific.");
+  await page.keyboard.press("Enter");
+  const followUp = chat.locator(".answer-turn").nth(1).getByRole("group", { name: "Your follow-up" });
+  await expect(followUp).toContainText("From the document:");
+  await expect(followUp.locator("blockquote")).toHaveText("Check the value");
+  await expect(followUp).toContainText("Which value is meant?");
+  await expect(followUp).toContainText("Please be specific.");
+  await expect(chat.locator(".citation-chip")).toHaveCount(0);
+});

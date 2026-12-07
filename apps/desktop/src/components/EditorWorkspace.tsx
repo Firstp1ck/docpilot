@@ -84,9 +84,10 @@ import {
   AssistantCitationChip,
   AssistantCitationCommentEditor,
   AssistantSelectionToolbar,
+  DocumentSelectionCite,
   formatCitedMessage,
 } from "./AnswerCitations";
-import type { AssistantCitation } from "../lib/assistantTextSelection";
+import type { ChatCitation, DocumentCitation } from "../lib/assistantTextSelection";
 import {
   AnswerMeta,
   ChatComposer,
@@ -128,7 +129,7 @@ interface AnswerTurn {
 interface PendingFollowUp {
   question: string;
   draft: string;
-  citations: AssistantCitation[];
+  citations: ChatCitation[];
   startedAt: number;
 }
 interface BubbleSize {
@@ -290,7 +291,7 @@ export function EditorWorkspace({
     [answerHistory, setAnswerHistory] = useState<AnswerTurn[]>([]),
     [pendingFollowUp, setPendingFollowUp] = useState<PendingFollowUp>(),
     [followUp, setFollowUp] = useState(""),
-    [citations, setCitations] = useState<AssistantCitation[]>([]),
+    [citations, setCitations] = useState<ChatCitation[]>([]),
     [editingCitation, setEditingCitation] = useState<string>(),
     [answerViewport, setAnswerViewport] = useState<HTMLDivElement | null>(null),
     [bubbleSize, setBubbleSize] = useState<BubbleSize | undefined>(readBubbleSize),
@@ -1228,6 +1229,31 @@ export function EditorWorkspace({
   const editingCitationItem = citations.find(
     (item) => item.id === editingCitation,
   );
+  /** Adds a quote from the answer or the document to the follow-up and opens its comment. */
+  function citeIntoFollowUp(citation: ChatCitation) {
+    if (task.busy || locked) return false;
+    setCitations((current) => [...current, citation]);
+    setEditingCitation(citation.id);
+    return true;
+  }
+  /** Scrolls the editor to a document quote and selects it again. */
+  async function revealDocumentCitation(citation: DocumentCitation) {
+    const instance = editor.current?.getInstance();
+    if (!instance) return;
+    try {
+      const shown = await instance.ui.viewport.scrollIntoView({
+        target: citation.scrollTarget,
+        block: "center",
+        behavior: "smooth",
+      });
+      const selected = shown.success
+        ? await instance.ui.selection.applyAndWait(citation.documentTarget)
+        : undefined;
+      if (!selected?.ok) task.setNotice(t("editor.documentQuoteUnavailable"));
+    } catch {
+      task.setNotice(t("editor.documentQuoteUnavailable"));
+    }
+  }
   function saveCitationComment(id: string, comment: string) {
     const trimmed = comment.trim();
     const next = citations.map((item) =>
@@ -1279,7 +1305,11 @@ export function EditorWorkspace({
     handle.addEventListener("pointercancel", end);
   }
   function sendFollowUp(pending = citations) {
-    const message = formatCitedMessage(pending, followUp);
+    const message = formatCitedMessage(
+      pending,
+      followUp,
+      t("editor.documentQuoteLabel"),
+    );
     if (!message.trim() || !answer || task.busy) return false;
     const entry: PendingFollowUp = {
       question: message,
@@ -3425,13 +3455,16 @@ export function EditorWorkspace({
                     {errorFeedback}
                     <AssistantSelectionToolbar
                       viewport={answerViewport}
-                      onCite={(citation) => {
-                        if (task.busy || locked) return false;
-                        setCitations((current) => [...current, citation]);
-                        setEditingCitation(citation.id);
-                        return true;
-                      }}
+                      onCite={citeIntoFollowUp}
                     />
+                    {!task.busy && !locked && (
+                      <DocumentSelectionCite
+                        instance={(ready && editor.current?.getInstance()) || undefined}
+                        scrollport={scrollportRef.current}
+                        citations={citations}
+                        onCite={citeIntoFollowUp}
+                      />
+                    )}
                     <JumpToLatest viewport={answerViewport} />
                   </section>
                 )}
@@ -3631,6 +3664,9 @@ export function EditorWorkspace({
                             key={citation.id}
                             citation={citation}
                             onEdit={() => setEditingCitation(citation.id)}
+                            onRevealDocument={(item) =>
+                              void revealDocumentCitation(item)
+                            }
                             onRemove={() => {
                               setCitations((current) =>
                                 current.filter((item) => item.id !== citation.id),

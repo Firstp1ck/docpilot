@@ -5,12 +5,16 @@
 // comment editor, because DocPilot cites into the AI bubble's follow-up box.
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
+import type { SuperDoc } from "superdoc";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   captureAssistantTextSelection,
   findAssistantCitationSourceAnchor,
+  isDocumentCitation,
   type AssistantCitation,
+  type ChatCitation,
+  type DocumentCitation,
 } from "../lib/assistantTextSelection";
 import {
   observeSelectionActions,
@@ -18,15 +22,18 @@ import {
   type SelectionActionPoint,
 } from "../lib/selectionActions";
 import { usePreferences } from "../preferences";
-import { IconClose, IconEdit, IconQuote } from "./icons";
+import { IconClose, IconEdit, IconFile, IconQuote } from "./icons";
 
 /**
  * Builds the follow-up message sent to the model: each cited quote as a
  * Markdown blockquote with its optional comment, then the typed question.
+ * Document quotes start with `documentLabel`, so the model can tell the user's
+ * document from its own earlier answers.
  */
 export function formatCitedMessage(
-  citations: readonly AssistantCitation[],
+  citations: readonly ChatCitation[],
   question: string,
+  documentLabel: string,
 ): string {
   const parts = citations.map((citation) => {
     const quote = citation.text
@@ -34,8 +41,11 @@ export function formatCitedMessage(
       .split(/\r?\n/)
       .map((line) => `> ${line}`)
       .join("\n");
+    const labelled = isDocumentCitation(citation)
+      ? `${documentLabel}\n${quote}`
+      : quote;
     const comment = citation.comment?.trim();
-    return comment ? `${quote}\n\n${comment}` : quote;
+    return comment ? `${labelled}\n\n${comment}` : labelled;
   });
   const trimmed = question.trim();
   if (trimmed) parts.push(trimmed);
@@ -176,6 +186,107 @@ export function AssistantSelectionToolbar({
   );
 }
 
+/**
+ * Offers Cite at the end of a document selection while the chat is open. It reads the selection
+ * through SuperDoc's UI handle, because the painted pages are not a DOM text selection the
+ * answer toolbar could capture.
+ */
+export function DocumentSelectionCite({
+  instance,
+  scrollport,
+  citations,
+  onCite,
+}: {
+  instance: SuperDoc | undefined;
+  /** The editor's scrolling element; the button follows the selection while it scrolls. */
+  scrollport: HTMLElement | null;
+  /** Quotes already in the follow-up; a selected passage among them is not offered again. */
+  citations: readonly ChatCitation[];
+  onCite: (citation: DocumentCitation) => boolean;
+}) {
+  const { t } = usePreferences();
+  const [selection, setSelection] = useState<{
+    text: string;
+    target: DocumentCitation["documentTarget"];
+    scrollTarget: DocumentCitation["scrollTarget"];
+    left: number;
+    top: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!instance) return;
+    const ui = instance.ui;
+    const update = () => {
+      const snapshot = ui.selection.getSnapshot();
+      const target = snapshot.selectionTarget;
+      const text = snapshot.quotedText.trim();
+      const end = ui.selection.getAnchorRect({ placement: "end" });
+      if (
+        snapshot.status !== "ready" ||
+        snapshot.empty ||
+        !target ||
+        !snapshot.target ||
+        !text ||
+        !end ||
+        citations.some(
+          (item) =>
+            isDocumentCitation(item) &&
+            JSON.stringify(item.documentTarget) === JSON.stringify(target),
+        )
+      ) {
+        setSelection(null);
+        return;
+      }
+      const below = end.bottom + 38 <= window.innerHeight;
+      setSelection({
+        text,
+        target,
+        scrollTarget: snapshot.target,
+        left: Math.max(8, Math.min(end.left, window.innerWidth - 120)),
+        top: below ? end.bottom + 6 : Math.max(8, end.top - 32),
+      });
+    };
+    update();
+    const unsubscribe = ui.selection.subscribe(update);
+    scrollport?.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      unsubscribe();
+      scrollport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [instance, scrollport, citations]);
+
+  if (!selection) return null;
+  const tooLong = selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  return createPortal(
+    <button
+      type="button"
+      className="citation-toolbar"
+      disabled={tooLong}
+      aria-label={
+        tooLong ? t("editor.citeTooLong") : t("editor.citeDocumentSelection")
+      }
+      style={{ left: selection.left, top: selection.top }}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => {
+        if (tooLong) return;
+        const cited = onCite({
+          id: crypto.randomUUID(),
+          text: selection.text,
+          documentTarget: selection.target,
+          scrollTarget: selection.scrollTarget,
+        });
+        if (cited) setSelection(null);
+      }}
+    >
+      <IconQuote size={13} />
+      {tooLong ? t("editor.shortenSelection") : t("editor.cite")}
+    </button>,
+    document.body,
+  );
+}
+
 export function AssistantCitationCommentEditor({
   citation,
   inputRef,
@@ -183,7 +294,7 @@ export function AssistantCitationCommentEditor({
   onSubmitAndSend,
   onCancel,
 }: {
-  citation: AssistantCitation;
+  citation: ChatCitation;
   inputRef?: Ref<HTMLTextAreaElement>;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
@@ -289,10 +400,13 @@ export function AssistantCitationChip({
   citation,
   onEdit,
   onRemove,
+  onRevealDocument,
 }: {
-  citation: AssistantCitation;
+  citation: ChatCitation;
   onEdit: () => void;
   onRemove: () => void;
+  /** Shows a document quote in the editor; answer quotes are found in the thread. */
+  onRevealDocument: (citation: DocumentCitation) => void;
 }) {
   const { t } = usePreferences();
   const preview = (citation.comment?.trim() || citation.text).replace(
@@ -307,9 +421,17 @@ export function AssistantCitationChip({
         className="citation-chip-source"
         aria-label={t("editor.viewCitation", { label })}
         title={citation.text}
-        onClick={() => revealCitationSource(citation)}
+        onClick={() =>
+          isDocumentCitation(citation)
+            ? onRevealDocument(citation)
+            : revealCitationSource(citation)
+        }
       >
-        <IconQuote size={12} />
+        {isDocumentCitation(citation) ? (
+          <IconFile size={12} />
+        ) : (
+          <IconQuote size={12} />
+        )}
         <span className="citation-chip-label">{label}</span>
       </button>
       <button

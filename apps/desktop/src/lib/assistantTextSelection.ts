@@ -1,6 +1,9 @@
 // Ported from T3 Code (apps/web/src/lib/assistantTextSelection.ts, MIT, T3 Tools Inc.).
 // Changes: contract types and limits are inlined, and a citation's source is
-// one answer turn (`sourceId`) instead of T3's environment/thread/message ids.
+// one answer turn (`sourceId`) instead of T3's environment/thread/message ids, and quotes
+// can also come from the open document (`DocumentCitation`).
+
+import type { SelectionTarget, TextTarget } from "superdoc/ui";
 
 /** Characters of surrounding context stored on each side of a quote. */
 export const ASSISTANT_CITATION_CONTEXT_LENGTH = 32;
@@ -21,6 +24,25 @@ export type AssistantTextSelector = {
   readonly prefix: string;
   readonly suffix: string;
 };
+
+/** A quote the user cited from the open document, plus an optional comment. The target only
+ *  finds the text again while the document is unchanged; any edit closes the chat that holds it. */
+export type DocumentCitation = {
+  readonly id: string;
+  readonly text: string;
+  /** Reselects the quote in the editor. */
+  readonly documentTarget: SelectionTarget;
+  /** Scrolls the editor to the quote, across blocks when it spans several. */
+  readonly scrollTarget: TextTarget;
+  readonly comment?: string;
+};
+
+/** Anything the follow-up box can carry as a quote. */
+export type ChatCitation = AssistantCitation | DocumentCitation;
+
+export function isDocumentCitation(citation: ChatCitation): citation is DocumentCitation {
+  return "documentTarget" in citation;
+}
 
 /** Live DOM state for an open comment, never part of a saved citation. */
 export type AssistantCitationSourceAnchor = {
