@@ -1425,6 +1425,9 @@ body {
   background: #e5ecef;
   color: #465a63;
 }
+.session-history-status-badge + .session-history-reason {
+  margin-top: 4px;
+}
 .session-history-bubble-actions {
   display: inline-flex;
   align-items: center;

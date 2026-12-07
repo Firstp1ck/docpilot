@@ -29,6 +29,7 @@ pub enum Outcome {
     Accepted,
     Rejected,
     Undone,
+    Redone,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,7 +43,18 @@ pub struct Decision {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undone_edit_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redone_edit_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remaps: Vec<BlockRemap>,
+    /// Where an undone insertion stood, so a redo can put it back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<EditAnchor>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditAnchor {
+    pub edit_id: String,
+    pub block_id: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -202,7 +214,9 @@ impl Entry {
         if let Some(decision) = value.get_mut("decision").and_then(Value::as_object_mut) {
             decision.remove("edits");
             decision.remove("undoneEditIds");
+            decision.remove("redoneEditIds");
             decision.remove("remaps");
+            decision.remove("anchors");
         }
         value
     }
@@ -267,10 +281,20 @@ impl Transcript {
                         *id == decision.event_id && turns.contains(decision.request_id.as_str());
                     valid &= decision.edits.len() <= 128
                         && decision.undone_edit_ids.len() <= 128
-                        && decision.remaps.len() <= 128;
-                    valid &= decision.edits.is_empty() || decision.outcome == Outcome::Accepted;
-                    valid &= (decision.undone_edit_ids.is_empty() && decision.remaps.is_empty())
+                        && decision.redone_edit_ids.len() <= 128
+                        && decision.remaps.len() <= 128
+                        && decision.anchors.len() <= 128;
+                    // A redo stores the edit as it was written again, one per redone edit.
+                    valid &= decision.edits.is_empty()
+                        || decision.outcome == Outcome::Accepted
+                        || (decision.outcome == Outcome::Redone
+                            && decision.edits.len() == decision.redone_edit_ids.len());
+                    valid &= (decision.undone_edit_ids.is_empty() && decision.anchors.is_empty())
                         || decision.outcome == Outcome::Undone;
+                    valid &=
+                        decision.redone_edit_ids.is_empty() || decision.outcome == Outcome::Redone;
+                    valid &= decision.remaps.is_empty()
+                        || matches!(decision.outcome, Outcome::Undone | Outcome::Redone);
                     for edit in &decision.edits {
                         valid &= valid_edit(edit)
                             && decision.targets.contains(&edit.target)
@@ -280,29 +304,53 @@ impl Transcript {
                             (
                                 decision.request_id.clone(),
                                 edit.before.as_ref().map(|b| b.node_id.clone()),
+                                edit.after
+                                    .iter()
+                                    .map(|b| b.node_id.clone())
+                                    .collect::<Vec<_>>(),
                             ),
                         );
                     }
-                    for edit_id in &decision.undone_edit_ids {
+                    for edit_id in decision
+                        .undone_edit_ids
+                        .iter()
+                        .chain(&decision.redone_edit_ids)
+                    {
                         valid &= edits
                             .get(edit_id)
-                            .is_some_and(|(request, _)| *request == decision.request_id);
+                            .is_some_and(|(request, _, _)| *request == decision.request_id);
+                    }
+                    for anchor in &decision.anchors {
+                        valid &= valid_id(&anchor.block_id)
+                            && decision.undone_edit_ids.contains(&anchor.edit_id);
+                    }
+                    // Undo restores the edit's original block; redo restores its
+                    // result blocks. Each may only re-point those identities.
+                    let mut owned_ids = Vec::new();
+                    for id in &decision.undone_edit_ids {
+                        if let Some((_, Some(before), _)) = edits.get(id) {
+                            owned_ids.push(before.clone());
+                        }
+                    }
+                    for id in &decision.redone_edit_ids {
+                        if let Some((_, before, after)) = edits.get(id) {
+                            owned_ids.extend(before.iter().cloned());
+                            owned_ids.extend(after.iter().cloned());
+                        }
                     }
                     let mut allowed_remaps = std::collections::BTreeSet::new();
-                    for id in &decision.undone_edit_ids {
-                        if let Some((_, Some(before))) = edits.get(id) {
-                            allowed_remaps.insert(before.clone());
-                            let mut current = before.clone();
-                            let mut seen = std::collections::BTreeSet::new();
-                            while let Some(next) = aliases.get(&current) {
-                                if !seen.insert(current.clone()) {
-                                    valid = false;
-                                    break;
-                                }
-                                current = next.clone();
+                    for owned in owned_ids {
+                        allowed_remaps.insert(owned.clone());
+                        let mut current = owned;
+                        let mut seen = std::collections::BTreeSet::new();
+                        while let Some(next) = aliases.get(&current) {
+                            if !seen.insert(current.clone()) {
+                                valid = false;
+                                break;
                             }
-                            allowed_remaps.insert(current);
+                            current = next.clone();
                         }
+                        allowed_remaps.insert(current);
                     }
                     for remap in &decision.remaps {
                         valid &= valid_id(&remap.from)

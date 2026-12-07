@@ -51,7 +51,9 @@ fn transcript_checkpoints_preserve_raw_entries_and_reject_invalid_identity() {
         targets: vec!["paragraph".into()],
         edits: vec![],
         undone_edit_ids: vec![],
+        redone_edit_ids: vec![],
         remaps: vec![],
+        anchors: vec![],
     };
     s.decide(decision.clone()).unwrap();
     s.decide(decision).unwrap();
@@ -81,7 +83,9 @@ fn transcript_checkpoints_preserve_raw_entries_and_reject_invalid_identity() {
             targets: vec![],
             edits: vec![],
             undone_edit_ids: vec![],
-            remaps: vec![]
+            redone_edit_ids: vec![],
+            remaps: vec![],
+            anchors: vec![],
         })
         .is_err()
     );
@@ -222,7 +226,9 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
                 targets: vec![],
                 edits: vec![],
                 undone_edit_ids: vec![],
+                redone_edit_ids: vec![],
                 remaps: vec![],
+                anchors: vec![],
             },
         )
         .await
@@ -493,11 +499,51 @@ fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
     let mut invalid = undo("bad-id", json!([]));
     invalid.undone_edit_ids = vec!["missing-edit".into()];
     assert!(session.decide(invalid).is_err());
+    let redo = |event: &str, remaps: Value| {
+        serde_json::from_value::<Decision>(json!({
+        "eventId":event, "requestId":"turn-0", "outcome":"redone", "targets":["b0"], "redoneEditIds":["edit-0"], "remaps":remaps
+    })).unwrap()
+    };
+    assert!(
+        session
+            .decide(redo(
+                "redo-unrelated",
+                json!([{"from":"unrelated","to":"p4"}])
+            ))
+            .is_err(),
+        "redo may only re-point the edit's own blocks"
+    );
+    let mut mislabelled = redo("redo-as-undo", json!([]));
+    mislabelled.outcome = Outcome::Undone;
+    assert!(session.decide(mislabelled).is_err());
+    let mut stray_anchor = undo("anchor-without-undo", json!([]));
+    stray_anchor.anchors =
+        serde_json::from_value(json!([{"editId":"other-edit","blockId":"p0"}])).unwrap();
+    assert!(session.decide(stray_anchor).is_err());
     assert_eq!(
         session.entries.len(),
         count,
         "invalid decisions must leave the journal unchanged"
     );
+    let mut redone = redo("redo-1", json!([{"from":"p2","to":"p5"}]));
+    redone.edits = serde_json::from_value(json!([{"id":"edit-0-redo", "target":"b0", "createdAt":1234, "operations":["replaceText"],
+        "before":{"nodeId":"p2", "nodeType":"paragraph", "text":"LOCAL_INVERSE_ONLY", "node":{"kind":"paragraph"}},
+        "after":[{"nodeId":"p5", "nodeType":"paragraph", "text":"After", "node":{"kind":"paragraph"}}]}])).unwrap();
+    let mut duplicate = redone.clone();
+    duplicate.event_id = "redo-duplicate-edit".into();
+    duplicate.edits[0].id = "edit-0".into();
+    assert!(
+        session.decide(duplicate).is_err(),
+        "a redo cannot reuse an edit id"
+    );
+    session.decide(redone).unwrap();
+    let mut anchored = undo("undo-3", json!([{"from":"p5","to":"p6"}]));
+    anchored.undone_edit_ids = vec!["edit-0-redo".into()];
+    anchored.anchors =
+        serde_json::from_value(json!([{"editId":"edit-0-redo","blockId":"p9"}])).unwrap();
+    session.decide(anchored).unwrap();
+    assert!(!session.context().to_string().contains("redoneEditIds"));
+    assert!(!session.context().to_string().contains("\"p9\""));
     session.save(&path).unwrap();
     let restored = Transcript::load(&path, "document").unwrap();
     let history = serde_json::to_value(restored.history()).unwrap();
@@ -505,7 +551,9 @@ fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
         history["decisions"][0]["edits"][0]["before"]["text"],
         "LOCAL_INVERSE_ONLY"
     );
-    assert_eq!(history["decisions"].as_array().unwrap().len(), 3);
+    assert_eq!(history["decisions"].as_array().unwrap().len(), 5);
+    assert_eq!(history["decisions"][3]["outcome"], "redone");
+    assert_eq!(history["decisions"][4]["anchors"][0]["blockId"], "p9");
     assert_eq!(
         history["turns"][0]["instruction"],
         "Preference 0: Edit paragraph"
@@ -538,7 +586,7 @@ fn selective_history_round_trips_without_leaking_inverse_data_into_context() {
             .history()
             .decisions
             .len(),
-        4
+        6
     );
 }
 

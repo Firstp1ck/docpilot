@@ -3095,6 +3095,96 @@ test("selective history restores qualified real-editor operations and preserves 
   expect(result).toHaveLength(14);
 });
 
+test("selective history redoes undone real-editor operations in place and can undo them again", async ({ page }) => {
+  test.setTimeout(90000);
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const runtimePath = "/src/editor/SuperDocRuntime.ts", corePath = "/src/editor/EditorCore.ts", historyPath = "/src/editor/change-history.ts";
+    const { mountSuperDocDirect } = await import(runtimePath);
+    const { EditorCore } = await import(corePath);
+    const { undoAppliedEdit, reapplyUndoneEdit, inspectRedo, inspectUndo, insertionAnchor, semanticNode } = await import(historyPath);
+    const memo = await (await fetch((await import("/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/memo.docx?url")).default)).blob();
+    const lists = await (await fetch((await import("/@fs/mnt/SSD_NVME_4TB/GitHub/docpilot/tests/fixtures/docx/nested-numbering.docx?url")).default)).blob();
+    const results: string[] = [];
+    for (const operation of ["replaceText", "setParagraphStyle", "setList", "insertParagraphAfter", "replaceWithTable", "replaceListText", "rollback", "tracked"]) {
+      const host = document.createElement("div"); document.body.append(host);
+      let mounted: ReturnType<typeof mountSuperDocDirect>;
+      await new Promise<void>((resolve, reject) => {
+        mounted = mountSuperDocDirect({ targetContainer: host, file: new File([operation === "replaceListText" ? lists : memo], "memo.docx"), config: { documentMode: "editing", user: { name: "History test", email: "history@example.invalid" } }, callbacks: { onReady: () => resolve(), onException: reject, onContentError: reject } });
+      });
+      const instance = mounted!.getInstance()!, core = new EditorCore(instance, "test", "skill"), doc = core.doc;
+      const projected = async () => {
+        const blocks = await doc.blocks.list({ includeText: true, limit: 128 });
+        return JSON.stringify(await Promise.all(blocks.blocks.map(async (b: { nodeId: string; nodeType: string }) => semanticNode((await doc.getNode({ kind: "block", nodeId: b.nodeId, nodeType: b.nodeType })).node))));
+      };
+      try {
+        const original = await projected(), snapshot = await core.snapshot();
+        const kind = operation === "rollback" || operation === "tracked" ? "replaceText" : operation;
+        const target = snapshot.targets.find((t: { text: string; nodeType: string; allowed: string[] }) => operation === "replaceListText" ? t.nodeType === "listItem" && t.allowed.includes("replaceText") : t.text === "Check the value" && t.allowed.includes(kind))!;
+        if (!target) throw new Error("No target");
+        const ops = kind === "replaceText" || kind === "replaceListText" ? [{ op: "replaceText", target: target.handle, text: "Earlier AI edit" }]
+          : kind === "setParagraphStyle" ? [{ op: kind, target: target.handle, style: "Heading1" }]
+          : kind === "setList" ? [{ op: kind, target: target.handle, kind: "bullet" }]
+          : kind === "insertParagraphAfter" ? [{ op: kind, target: target.handle, text: "Inserted AI paragraph", style: "Normal" }]
+          : [{ op: kind, target: target.handle, rows: [["A", "B"], ["C", "D"]] }];
+        let [edit] = await core.apply({ v: 1, snapshot: snapshot.id, sources: [], ops }, operation === "tracked");
+        const applied = await projected();
+        let remaps: { from: string; to: string }[] = [];
+        let anchor = await insertionAnchor(doc, edit, remaps);
+        if ((operation === "insertParagraphAfter") !== !!anchor) throw new Error(`Unexpected anchor ${JSON.stringify(anchor)}`);
+        remaps = [...remaps, ...await undoAppliedEdit(doc, edit, remaps)];
+        if (await projected() !== original) throw new Error("Undo did not restore the original");
+        if (operation === "tracked") {
+          if (await inspectRedo(doc, edit, undefined, remaps) !== "history.redoTracked") throw new Error("Tracked redo was offered");
+          results.push(operation);
+          continue;
+        }
+        const reason = await inspectRedo(doc, edit, anchor?.blockId, remaps);
+        if (reason) throw new Error(`Redo unavailable: ${reason}`);
+        if (operation === "rollback") {
+          const replace = doc.replace;
+          doc.replace = async (...args: Parameters<typeof replace>) => {
+            const written = await replace(...args);
+            if (!(args[1] as { dryRun?: boolean } | undefined)?.dryRun) throw new Error("Injected failure after the write");
+            return written;
+          };
+          try { await reapplyUndoneEdit(doc, edit, undefined, remaps); throw new Error("Failure was ignored"); }
+          catch (e) { if (!String(e).includes("Injected failure after the write")) throw e; }
+          finally { doc.replace = replace; }
+          if (await projected() !== original) throw new Error("Failed redo did not roll back");
+        }
+        const redone = await reapplyUndoneEdit(doc, edit, anchor?.blockId, remaps);
+        remaps = [...remaps, ...redone.remaps];
+        if (await projected() !== applied) throw new Error("Redo did not reproduce the applied edit");
+        if (redone.edit.id === edit.id || semanticNode(redone.edit.after[0].node) !== semanticNode(edit.after[0].node)) throw new Error("Redo did not record the rewritten edit");
+        edit = redone.edit;
+        const again = await inspectUndo(doc, edit, remaps);
+        if (again) throw new Error(`Undo after redo unavailable: ${again}`);
+        anchor = await insertionAnchor(doc, edit, remaps);
+        remaps = [...remaps, ...await undoAppliedEdit(doc, edit, remaps)];
+        if (await projected() !== original) throw new Error("Second undo did not restore the original");
+        if (operation === "replaceText") {
+          const restored = (await doc.blocks.list({ includeText: true, limit: 128 })).blocks.find((b: { text: string }) => b.text === "Check the value")!;
+          const comment = await doc.comments.create({ target: { kind: "text", blockId: restored.nodeId, range: { start: 0, end: 5 } }, text: "Human note" });
+          if (await inspectRedo(doc, edit, undefined, remaps) !== "history.redoCommented") throw new Error("Commented paragraph was not protected");
+          await doc.comments.delete({ commentId: comment.id });
+          const human = await doc.replace({ target: { kind: "selection", start: { kind: "text", blockId: restored.nodeId, offset: 0 }, end: { kind: "text", blockId: restored.nodeId, offset: 5 } }, text: "Verify" }, { changeMode: "direct" });
+          if (!human.success) throw new Error("Failed human edit setup");
+          const changed = await projected();
+          if (await inspectRedo(doc, edit, undefined, remaps) !== "history.redoConflict") throw new Error("Later human work did not block redo");
+          try { await reapplyUndoneEdit(doc, edit, undefined, remaps); throw new Error("Conflict was accepted"); }
+          catch (e) { if (!String(e).includes("history.redoConflict")) throw e; }
+          if (await projected() !== changed) throw new Error("Refused redo changed content");
+        }
+        results.push(operation);
+      } catch (e) { throw new Error(`${operation}: ${String(e)}`); }
+      finally { mounted!.destroy(); host.remove(); }
+    }
+    return results;
+  });
+  expect(result).toEqual(["replaceText", "setParagraphStyle", "setList", "insertParagraphAfter", "replaceWithTable", "replaceListText", "rollback", "tracked"]);
+});
+
 for (const tracked of [false, true]) {
  test(`history button undoes an older edit while preserving later work and survives ${tracked ? "tracked" : "direct"} checkpoints`, async ({ page }) => {
   await activate(page, true);
@@ -3171,10 +3261,25 @@ for (const tracked of [false, true]) {
   await expect(footer.getByRole("button", { name: "Retry saving decisions" })).toHaveCount(0);
   await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).toContainText("Undone");
   await expect(bubble).toContainText("Undone");
-  await expect(bubble.getByRole("button", { name: "Undo this edit", exact: true })).toBeDisabled();
+  await expect(bubble.getByRole("button", { name: "Undo this edit", exact: true })).toHaveCount(0);
+  const redo = bubble.getByRole("button", { name: "Redo this edit", exact: true });
   const body = page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true });
   await expect(body).toContainText("Check the value");
   await expect(body).toContainText("Review the released value");
+  if (tracked) {
+    await expect(redo).toBeDisabled();
+    await expect(bubble).toContainText("Tracked suggestions cannot be restored");
+  } else {
+    await expect(redo).toBeEnabled();
+    await shot(page, "document-change-history-redo", false);
+    await redo.click();
+    await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).not.toContainText("Undone");
+    await expect(bubble.getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
+    await expect(body).not.toContainText("Check the value");
+    await bubble.getByRole("button", { name: "Undo this edit", exact: true }).click();
+    await expect(panel.getByRole("article", { name: "Edit 1", exact: true })).toContainText("Undone");
+    await expect(body).toContainText("Check the value");
+  }
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(button).toBeFocused();
@@ -3234,6 +3339,17 @@ for (const tracked of [false, true]) {
     await expect(panel.locator(".session-history-summary")).toContainText("Continue carefully.");
     await expect(panel).not.toContainText("Continue at the caret");
     await expect(bubble.locator("ins")).toContainText("Continue carefully.");
+    await expect(bubble.getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
+    await bubble.getByRole("button", { name: "Undo this edit", exact: true }).click();
+    await expect(body).not.toContainText("Continue carefully.");
+    await expect(panel).toContainText("Undone");
+    const redo = bubble.getByRole("button", { name: "Redo this edit", exact: true });
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await expect(body).toContainText("Continue carefully.");
+    await expect(panel).not.toContainText("Undone");
+    // Accepting a continuation types it in plainly in either mode, and redo restores it the same way.
+    await expect(page.locator(".production-editor :is(.track-insert-dec, .track-insert)").filter({ hasText: "Continue carefully." })).toHaveCount(0);
     await expect(bubble.getByRole("button", { name: "Undo this edit", exact: true })).toBeEnabled();
     await bubble.getByRole("button", { name: "Undo this edit", exact: true }).click();
     await expect(body).not.toContainText("Continue carefully.");
@@ -3322,7 +3438,9 @@ test("German change history highlights edits, uses icon undo and retains histori
   await undo.click();
   await expect(panel).toContainText("Rückgängig gemacht");
   await expect(bubble).toContainText("Rückgängig gemacht");
-  await expect(undo).toBeDisabled();
+  await expect(undo).toHaveCount(0);
+  await expect(bubble.getByRole("button", { name: "Diese Änderung wiederherstellen", exact: true })).toBeVisible();
+  await shot(page, "document-change-history-redo-de-dark-narrow", false);
   await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).not.toContainText("Die Prüftemperatur muss übereinstimmen.");
 });
 

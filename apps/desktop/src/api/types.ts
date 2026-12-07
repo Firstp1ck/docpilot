@@ -160,12 +160,16 @@ export interface ContextStatus {
 export interface SessionDecision {
   eventId: string;
   requestId: string;
-  outcome: "accepted" | "rejected" | "undone";
+  outcome: "accepted" | "rejected" | "undone" | "redone";
   targets: string[];
   edits?: AppliedEdit[];
   undoneEditIds?: string[];
+  redoneEditIds?: string[];
   remaps?: BlockRemap[];
+  /** Where an undone insertion stood, so a redo can put it back. */
+  anchors?: EditAnchor[];
 }
+export interface EditAnchor { editId: string; blockId: string }
 export interface HistoryBlock {
   revisions?: string[];
   nodeId: string;

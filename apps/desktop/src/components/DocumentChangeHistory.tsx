@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { message, providerNames, type BlockRemap, type HistoryBlock } from "../api";
 import type { EditorCore } from "../editor/EditorCore";
-import { documentHistory, inspectUndo, type HistoryRow } from "../editor/change-history";
+import { documentHistory, inspectHistoryRow, type HistoryRow, type RowAvailability } from "../editor/change-history";
 import { usePreferences, type TranslationKey } from "../preferences";
-import { IconCheck, IconChevronRight, IconClose, IconLocate, IconUndo } from "./icons";
+import { IconCheck, IconChevronRight, IconClose, IconLocate, IconRedo, IconUndo } from "./icons";
 import { textDiff } from "../editor/text-diff";
 
 function blockFormat(block?: HistoryBlock | null) {
@@ -65,7 +65,7 @@ function HistoryDetails({ row }: { row: HistoryRow }) {
   );
 }
 
-export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo, onJumpTo, onFocusChange }: {
+export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo, onRedo, onJumpTo, onFocusChange }: {
   core?: EditorCore;
   refresh: number;
   model: ReturnType<typeof documentHistory>;
@@ -75,6 +75,7 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
   locked: boolean;
   close: () => void;
   onUndo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
+  onRedo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
   onJumpTo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
   /** Called with the open change's id, and with nothing once no change is open. */
   onFocusChange?: (rowId?: string) => void;
@@ -86,7 +87,7 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
   const [notice, setNotice] = useState("");
   const [limit, setLimit] = useState(50);
   const [expanded, setExpanded] = useState<string>();
-  const [availability, setAvailability] = useState<Record<string, string | null>>({});
+  const [availability, setAvailability] = useState<Record<string, RowAvailability>>({});
   const [bubbleAnchor, setBubbleAnchor] = useState<{ offset: number; tailTop: number | null }>({ offset: 0, tailTop: null });
 
   const panelRef = useRef<HTMLElement>(null);
@@ -108,7 +109,7 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
     setAvailability({});
     if (!core) return;
     const timer = setTimeout(() => {
-      void Promise.all(rows.map(async (row) => [row.id, await inspectUndo(core.doc, row.edit, model.remaps) ?? null] as const))
+      void Promise.all(rows.map(async (row) => [row.id, await inspectHistoryRow(core.doc, row, model.remaps)] as const))
         .then((entries) => { if (!disposed) { setAvailability(Object.fromEntries(entries)); setInspectError(""); } })
         .catch((e) => { if (!disposed) setInspectError(message(e)); });
     }, 150);
@@ -160,14 +161,15 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
     };
   }, [selected, updateBubbleAnchor]);
 
-  async function undo(row: HistoryRow) {
+  async function act(row: HistoryRow, action: RowAvailability["action"]) {
     if (pending || locked) return;
     setPending(row.id);
     setUndoError("");
     setNotice("");
     try {
-      await onUndo(row, model.remaps);
-      setNotice(t("history.undoSuccess"));
+      if (action === "redo") await onRedo(row, model.remaps);
+      else await onUndo(row, model.remaps);
+      setNotice(t(action === "redo" ? "history.redoSuccess" : "history.undoSuccess"));
     } catch (e) {
       const detail = message(e);
       setUndoError(detail.startsWith("history.") ? t(detail as TranslationKey) : detail);
@@ -197,9 +199,10 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
     return `${providerNames[row.turn.provider]} · ${modelName} · ${t("app.effort")}: ${effort}`;
   }
 
-  const selectedAvailable = selected ? availability[selected.id] === null : false;
-  const selectedReason = selected ? availability[selected.id] : undefined;
-  const selectedUndone = selected ? selected.undone && !selectedAvailable : false;
+  const isUndone = (row: HistoryRow) => (availability[row.id]?.action ?? (row.undone ? "redo" : "undo")) === "redo";
+  const selectedReason = selected ? availability[selected.id]?.reason : undefined;
+  const selectedAvailable = selected ? !!availability[selected.id] && !selectedReason : false;
+  const selectedUndone = selected ? isUndone(selected) : false;
   const selectedOperations = selected ? [...new Set(selected.edit.operations)].filter((op) => op !== "autocomplete") : [];
   const selectedNum = selected ? model.rows.length - selectedIndex : 0;
 
@@ -243,9 +246,8 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
             !loadError && !inspectError && <p className="session-history-empty">{t("history.empty")}</p>
           ) : (
             rows.map((row, index) => {
-              const available = availability[row.id] === null;
-              const reason = availability[row.id];
-              const undone = row.undone && !available;
+              const reason = availability[row.id]?.reason;
+              const undone = isUndone(row);
               const isSelected = selected?.id === row.id;
               const instruction = instructionFor(row);
               const editNumber = model.rows.length - index;
@@ -342,10 +344,13 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
           <div className="session-history-bubble-footer">
             <div className="session-history-bubble-status">
               {selectedUndone ? (
-                <span className="session-history-status-badge is-undone">
-                  <IconCheck size={13} />
-                  {t("history.undone")}
-                </span>
+                <>
+                  <span className="session-history-status-badge is-undone">
+                    <IconCheck size={13} />
+                    {t("history.undone")}
+                  </span>
+                  {selectedReason && <small className="session-history-reason">{t(selectedReason as TranslationKey)}</small>}
+                </>
               ) : selectedReason ? (
                 <small className="session-history-reason">{t(selectedReason as TranslationKey)}</small>
               ) : (
@@ -358,22 +363,36 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
                 className="session-history-action-btn icon-button"
                 aria-label={t("history.jumpTo")}
                 title={t("history.jumpTo")}
-                disabled={!core || locked || selectedReason === "history.missing"}
+                disabled={!core || locked || selectedReason === "history.missing" || selectedReason === "history.redoMissing"}
                 onClick={() => void onJumpTo(selected, model.remaps)}
               >
                 <IconLocate size={15} />
               </button>
-              <button
-                type="button"
-                className="session-history-undo-btn session-history-action-btn icon-button"
-                aria-label={t(pending === selected.id ? "history.undoing" : "history.undo")}
-                title={t(pending === selected.id ? "history.undoing" : "history.undo")}
-                aria-busy={pending === selected.id}
-                disabled={!selectedAvailable || locked || !!pending}
-                onClick={() => void undo(selected)}
-              >
-                {pending === selected.id ? <span className="session-spinner" aria-hidden="true" /> : <IconUndo size={15} />}
-              </button>
+              {selectedUndone ? (
+                <button
+                  type="button"
+                  className="session-history-redo-btn session-history-action-btn icon-button"
+                  aria-label={t(pending === selected.id ? "history.redoing" : "history.redo")}
+                  title={t(pending === selected.id ? "history.redoing" : "history.redo")}
+                  aria-busy={pending === selected.id}
+                  disabled={!selectedAvailable || locked || !!pending}
+                  onClick={() => void act(selected, "redo")}
+                >
+                  {pending === selected.id ? <span className="session-spinner" aria-hidden="true" /> : <IconRedo size={15} />}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="session-history-undo-btn session-history-action-btn icon-button"
+                  aria-label={t(pending === selected.id ? "history.undoing" : "history.undo")}
+                  title={t(pending === selected.id ? "history.undoing" : "history.undo")}
+                  aria-busy={pending === selected.id}
+                  disabled={!selectedAvailable || locked || !!pending}
+                  onClick={() => void act(selected, "undo")}
+                >
+                  {pending === selected.id ? <span className="session-spinner" aria-hidden="true" /> : <IconUndo size={15} />}
+                </button>
+              )}
             </div>
           </div>
         </div>

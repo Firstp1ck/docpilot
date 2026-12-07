@@ -22,6 +22,26 @@ describe("applied document history", () => {
       { id: "edit-b", undone: false }, { id: "edit-a", undone: true },
     ]);
   });
+  it("restores an undone row on redo, keeps its anchor only while undone and collects both remaps", () => {
+    const history: SessionHistory = {
+      turns: [{ requestId: "r0", provider: "codex", instruction: "Insert", action: "edit" }],
+      decisions: [
+        { eventId: "accept", requestId: "r0", outcome: "accepted", targets: ["b0"], edits: [edit] },
+        { eventId: "undo", requestId: "r0", outcome: "undone", targets: ["b0"], undoneEditIds: ["edit-a"], anchors: [{ editId: "edit-a", blockId: "p9" }], remaps: [{ from: "p0", to: "p1" }] },
+      ],
+    };
+    const undone = documentHistory(history);
+    expect(undone.rows[0]).toMatchObject({ undone: true, anchor: "p9" });
+    const rewritten = { ...edit, id: "edit-a2", after: [{ ...edit.after[0], nodeId: "p2" }] };
+    const redo = { eventId: "redo", requestId: "r0", outcome: "redone" as const, targets: ["b0"], redoneEditIds: ["edit-a"], edits: [rewritten], remaps: [{ from: "p1", to: "p2" }] };
+    const redone = documentHistory(history, [redo]);
+    expect(redone.rows[0]).toMatchObject({ id: "edit-a", undone: false, anchor: undefined, edit: rewritten });
+    const undoAgain = { eventId: "undo-2", requestId: "r0", outcome: "undone" as const, targets: ["b0"], undoneEditIds: ["edit-a2"] };
+    expect(documentHistory(history, [redo, undoAgain]).rows[0]).toMatchObject({ id: "edit-a", undone: true });
+    expect(resolveBlockId("p0", redone.remaps)).toBe("p2");
+    const otherTurn = documentHistory(history, [{ ...redo, requestId: "r1" }]);
+    expect(otherTurn.rows[0].undone).toBe(true);
+  });
   it("excludes explanations, unaccepted previews, legacy decisions and operations that changed nothing", () => {
     const unchanged = { ...edit, before: edit.after[0] };
     const history: SessionHistory = {
