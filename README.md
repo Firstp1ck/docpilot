@@ -37,6 +37,9 @@ AI features work through a command-line tool you already have an account for:
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `claude` |
 | [OpenAI Codex](https://developers.openai.com/codex/cli) | `codex` |
 | [Antigravity](https://antigravity.google/) | `agy` |
+| [Pi](https://pi.dev/) | `pi` |
+
+Pi works with any model it is signed in for. Pick one in **Settings → AI provider**, for example `anthropic/claude-sonnet-5-5`, or leave it empty for Pi's default.
 
 ### Review an AI edit
 
@@ -206,13 +209,16 @@ The AI tools run with their own tools, plugins and web access turned off, in an 
 
 The setup file installs DocPilot for the current user and installs the bundled WebView2 runtime if it's missing. You don't need Word, Office, Python, Node.js or npm.
 
-**Choose components** lists **Codex CLI**, **Claude Code** and **Antigravity CLI**, all unticked by default. Setup checks what's already installed, installs the missing ones in the background and verifies each afterward. Optional downloads need internet access; DocPilot and WebView2 install offline.
+**Choose components** lists **Codex CLI**, **Claude Code**, **Antigravity CLI** and **Pi CLI**, all unticked by default. Setup checks what's already installed, installs the missing ones in the background and verifies each afterward. Optional downloads need internet access; DocPilot and WebView2 install offline.
 
 | AI tool | Installed from | Sign in with |
 |:---|:---|:---|
 | Claude Code (`claude`) | WinGet package `Anthropic.ClaudeCode` | `claude auth login` |
 | OpenAI Codex (`codex`) | `https://chatgpt.com/codex/install.ps1` | `codex login` |
 | Antigravity (`agy`) | `https://antigravity.google/cli/install.ps1` | `agy` |
+| Pi (`pi`) | `https://pi.dev/install.ps1` | `pi`, then `/login` |
+
+Pi needs Node.js 22.19 or newer. Its installer only offers to add Node.js in a terminal, so install Node.js first or run Pi's installer yourself.
 
 If an optional tool fails, choose **Retry**, **Ignore** to skip it or **Abort** to stop. Setup lists skipped tools before it closes; run it again to add them later. Company policies can block these installs, and setup reports that instead of claiming success.
 
@@ -234,7 +240,7 @@ Uninstalling DocPilot keeps the AI tools and your application data. For silent i
 Before a stable release, DocPilot needs:
 
 - Windows qualification: installer, upgrade and uninstall, native dialogs and file paths
-- tests with real Claude Code, Codex and Antigravity versions
+- tests with real Claude Code, Codex, Antigravity and Pi versions
 - comparison of exported documents in Microsoft Word
 - testing with a representative set of real company documents
 - accessibility checks: keyboard, screen reader, IME input and zoom

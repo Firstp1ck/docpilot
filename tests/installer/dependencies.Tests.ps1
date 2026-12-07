@@ -47,6 +47,30 @@ Case 'Codex uses standalone installer, then verifies the installed binary' {
     Assert ($script:calls[1][0] -eq '/installed/codex.exe') 'Missing post-install verification'
 }
 
+Case 'Pi uses its vendor installer once Node.js is available, then verifies the launcher' {
+    $script:lookups = 0
+    $script:calls = @()
+    function Find-SetupNode { return '/node.exe' }
+    function Find-SetupExecutable { $script:lookups++; if ($script:lookups -gt 1) { return '/installed/pi.cmd' } }
+    function Get-SetupDownload($Url, $Destination) {
+        Assert ($Url -eq 'https://pi.dev/install.ps1') 'Wrong vendor URL'
+        Set-Content -LiteralPath $Destination -Value '# fixture only'
+    }
+    function Invoke-HiddenProcess($Executable, $Arguments) { $script:calls += ,@($Executable, $Arguments) }
+    Invoke-SetupComponent 'pi' $Scratch ''
+    Assert ($script:calls.Count -eq 2) 'Expected installation and verification'
+    Assert ($script:calls[0][1] -contains '-NonInteractive') 'Vendor script could prompt'
+    Assert ($script:calls[1][0] -eq '/installed/pi.cmd') 'Missing post-install verification'
+}
+
+Case 'Pi without Node.js stops before downloading its installer' {
+    function Find-SetupNode { return $null }
+    function Find-SetupExecutable { return $null }
+    function Get-SetupDownload { throw 'Unexpected download' }
+    function Invoke-HiddenProcess { throw 'Unexpected script execution' }
+    Expect-Failure { Invoke-SetupComponent 'pi' $Scratch '' } 'Node.js 22.19'
+}
+
 Case 'Failed vendor download stops before script execution' {
     function Find-SetupExecutable { return $null }
     function Get-SetupDownload { throw 'HTTP 403' }

@@ -907,6 +907,7 @@ impl AppState {
             Provider::Claude => "Claude Code",
             Provider::Codex => "OpenAI Codex",
             Provider::Agy => "Antigravity",
+            Provider::Pi => "Pi",
         };
         if !matches!(request.action, Action::Scratch | Action::Probe)
             && lock(&self.skills)?

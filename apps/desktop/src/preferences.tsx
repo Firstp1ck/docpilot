@@ -1,4 +1,4 @@
-import type { Provider, ThinkingEffort } from "./api/types";
+import { providers, type Provider, type ThinkingEffort } from "./api/types";
 import {
   createContext,
   useContext,
@@ -1053,7 +1053,7 @@ export const thinkingEfforts: ThinkingEffort[] = [
 ];
 export function inferenceProfiles(value?: unknown): InferenceProfiles {
   const profiles = {} as InferenceProfiles;
-  for (const provider of ["claude", "codex", "agy"] as const) {
+  for (const provider of providers) {
     profiles[provider] = {} as Record<InferencePurpose, InferenceProfile>;
     for (const purpose of ["ai", "continuation"] as const) {
       const profile = (value as InferenceProfiles | undefined)?.[provider]?.[

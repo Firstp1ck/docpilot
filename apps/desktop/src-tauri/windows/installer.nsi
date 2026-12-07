@@ -838,6 +838,7 @@ SectionEnd
 !insertmacro DocPilotOptionalSection "Codex CLI (optional)" codex SEC_CODEX
 !insertmacro DocPilotOptionalSection "Claude Code (optional)" claude SEC_CLAUDE
 !insertmacro DocPilotOptionalSection "Antigravity CLI (optional)" agy SEC_AGY
+!insertmacro DocPilotOptionalSection "Pi CLI (optional)" pi SEC_PI
 
 Function .onInstSuccess
   ${If} $DocPilotSkipped != ""
@@ -1091,5 +1092,10 @@ Function DocPilotSelectComponents
   ${GetOptions} $CMDLINE "/ANTIGRAVITY" $R0
   ${IfNot} ${Errors}
     !insertmacro SelectSection ${SEC_AGY}
+  ${EndIf}
+  ; Not /PI: GetOptions matches prefixes, so the template's /P (passive) check would fire on it.
+  ${GetOptions} $CMDLINE "/INSTALLPI" $R0
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SEC_PI}
   ${EndIf}
 FunctionEnd

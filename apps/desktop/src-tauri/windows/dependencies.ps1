@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('codex', 'claude', 'agy', 'webview2')]
+    [ValidateSet('codex', 'claude', 'agy', 'pi', 'webview2')]
     [string] $Component,
     [string] $InstallerPath
 )
@@ -40,7 +40,10 @@ function Find-SetupExecutable([string] $Name) {
         (Join-Path $env:LOCALAPPDATA "agy\bin\$Name.exe"),
         (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$Name.exe"),
         (Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$Name.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\ClaudeCode\$Name.exe")
+        (Join-Path $env:LOCALAPPDATA "Programs\ClaudeCode\$Name.exe"),
+        # Pi ships .cmd launchers: a managed one by default, or npm's shim.
+        (Join-Path $env:USERPROFILE ".pi\agent\bin\$Name.cmd"),
+        (Join-Path $env:APPDATA "npm\$Name.cmd")
     )
     $command = Get-Command "$Name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) { $paths += $command.Source }
@@ -53,6 +56,15 @@ function Find-SetupExecutable([string] $Name) {
     foreach ($path in $paths) {
         if ([IO.Path]::IsPathRooted($path) -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
     }
+    return $null
+}
+
+function Find-SetupNode {
+    Update-SetupPath
+    $command = Get-Command 'node.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { return $command.Source }
+    $standalone = Join-Path $env:LOCALAPPDATA 'pi-node\current\node.exe'
+    if (Test-Path -LiteralPath $standalone -PathType Leaf) { return $standalone }
     return $null
 }
 
@@ -130,7 +142,11 @@ function Invoke-SetupComponent([string] $Name, [string] $Stage, [string] $Runtim
         Write-SetupStatus 'Installing Claude Code...'
         Invoke-HiddenProcess $winget @('install', '--exact', '--id', 'Anthropic.ClaudeCode', '--source', 'winget', '--scope', 'user', '--silent', '--disable-interactivity', '--accept-package-agreements', '--accept-source-agreements') $Stage 600
     } else {
-        $urls = @{ codex = 'https://chatgpt.com/codex/install.ps1'; agy = 'https://antigravity.google/cli/install.ps1' }
+        # Pi's installer only offers to add Node.js when a terminal can answer its prompt.
+        if ($Name -eq 'pi' -and -not (Find-SetupNode)) {
+            throw 'Pi needs Node.js 22.19 or newer, which setup cannot install without a terminal. Install Node.js, then retry.'
+        }
+        $urls = @{ codex = 'https://chatgpt.com/codex/install.ps1'; agy = 'https://antigravity.google/cli/install.ps1'; pi = 'https://pi.dev/install.ps1' }
         if (-not $urls.ContainsKey($Name)) { throw "Unknown optional component: $Name" }
         $script = Join-Path $Stage "$Name-installer.ps1"
         Get-SetupDownload $urls[$Name] $script

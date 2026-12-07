@@ -37,6 +37,7 @@ pub fn plan(provider: Provider, route: InstallRoute) -> Result<InstallPlan> {
         Provider::Claude => "https://claude.ai/install.ps1",
         Provider::Codex => "https://chatgpt.com/codex/install.ps1",
         Provider::Agy => "https://antigravity.google/cli/install.ps1",
+        Provider::Pi => "https://pi.dev/install.ps1",
     };
     let command = match (&route, provider) {
         (InstallRoute::Native, Provider::Claude) => [
@@ -222,7 +223,7 @@ pub fn open_auth_terminal(provider: Provider, app_data: &Path) -> Result<()> {
         let args = match provider {
             Provider::Claude => " auth login",
             Provider::Codex => " login",
-            Provider::Agy => "",
+            Provider::Agy | Provider::Pi => "",
         };
         atomic_write(&path, format!("& '{quoted}'{prefix}{args}\n").as_bytes())?;
         command = Command::new(system_program("powershell.exe")?);
@@ -254,7 +255,7 @@ pub fn open_auth_terminal(provider: Provider, app_data: &Path) -> Result<()> {
             Provider::Codex => {
                 command.arg("login");
             }
-            Provider::Agy => (),
+            Provider::Agy | Provider::Pi => (),
         }
     }
     command

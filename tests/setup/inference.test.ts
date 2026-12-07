@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { providers } from "../../apps/desktop/src/api/types";
 import {
   inferenceParams,
   inferenceProfiles,
@@ -26,7 +27,7 @@ describe("inference preferences", () => {
     });
     for (const saved of [undefined, null, {}]) {
       const defaults = inferenceProfiles(saved);
-      for (const provider of ["claude", "codex", "agy"] as const) {
+      for (const provider of providers) {
         for (const purpose of ["ai", "continuation"] as const) {
           expect(inferenceParams(defaults[provider][purpose])).toEqual({
             model: undefined,

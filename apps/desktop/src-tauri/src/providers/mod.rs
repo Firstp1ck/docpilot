@@ -42,14 +42,16 @@ pub enum Provider {
     Claude,
     Codex,
     Agy,
+    Pi,
 }
 impl Provider {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Agy, Self::Pi];
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Pi => "pi",
         }
     }
     pub fn auth_command(self) -> &'static str {
@@ -57,6 +59,8 @@ impl Provider {
             Self::Claude => "claude auth login",
             Self::Codex => "codex login",
             Self::Agy => "agy",
+            // Pi signs in per model provider, so the interactive session's /login is the entry point.
+            Self::Pi => "pi",
         }
     }
 }
@@ -111,6 +115,8 @@ pub fn candidates(
             home.join(".local/bin"),
             home.join(".cargo/bin"),
             home.join(".npm-global/bin"),
+            // Pi's installer keeps its managed launcher here.
+            home.join(".pi/agent/bin"),
         ]);
     }
     if let Some(local) = local {
@@ -174,12 +180,23 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
                 }
             }
         }
-        if provider == Provider::Codex {
-            if let Some(appdata) = std::env::var_os("APPDATA") {
-                paths.push(
-                    PathBuf::from(appdata).join("npm/node_modules/@openai/codex/bin/codex.js"),
-                );
+        // These CLIs are installed as .cmd shims; run their JavaScript entry point through Node instead.
+        if provider == Provider::Pi
+            && let Some(home) = &home
+        {
+            paths.push(home.join(".pi/agent/bin/pi-launcher.js"));
+        }
+        let npm_entry = match provider {
+            Provider::Codex => Some("npm/node_modules/@openai/codex/bin/codex.js"),
+            Provider::Pi => {
+                Some("npm/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
             }
+            Provider::Claude | Provider::Agy => None,
+        };
+        if let Some(entry) = npm_entry
+            && let Some(appdata) = std::env::var_os("APPDATA")
+        {
+            paths.push(PathBuf::from(appdata).join(entry));
         }
     }
     paths
@@ -224,7 +241,7 @@ pub fn parse_auth(provider: Provider, output: &str, success: bool) -> AuthState 
                 AuthState::Unknown
             }
         }
-        Provider::Agy => AuthState::Unknown,
+        Provider::Agy | Provider::Pi => AuthState::Unknown,
     }
 }
 pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
@@ -281,7 +298,8 @@ async fn inspect_status(status: &mut ProviderStatus, jobs: &Path) {
             return;
         }
     }
-    if provider != Provider::Agy {
+    // Antigravity and Pi have no account-wide status command; a probe confirms sign-in.
+    if matches!(provider, Provider::Claude | Provider::Codex) {
         let args = if provider == Provider::Claude {
             vec!["auth".into(), "status".into(), "--json".into()]
         } else {
@@ -508,7 +526,25 @@ impl Adapter {
                 "--settings",
                 "--print-timeout",
             ],
+            Provider::Pi => &[
+                "--mode",
+                "--no-session",
+                "--no-tools",
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-context-files",
+                "--system-prompt",
+                "--append-system-prompt",
+            ],
         };
+        // A Pi build that knows MCP must also be able to switch it off.
+        if provider == Provider::Pi && help.contains("mcp") && !help.contains("--no-mcp") {
+            return Err(Error::new(
+                "incompatible",
+                "pi cannot demonstrate required isolation flag --no-mcp; use a qualified CLI version/profile",
+            ));
+        }
         for flag in required {
             if !help.contains(flag) {
                 return Err(Error::new(
@@ -599,6 +635,22 @@ impl Adapter {
                 "--print-timeout",
                 "90s",
             ]),
+            // Explicit system prompts replace Pi's coding-agent prompt and stop it from loading the
+            // user's SYSTEM.md and APPEND_SYSTEM.md, so no personal agent policy reaches the model.
+            Provider::Pi => s(&[
+                "--mode",
+                "json",
+                "--no-session",
+                "--no-tools",
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-context-files",
+                "--system-prompt",
+                PI_SYSTEM_PROMPT,
+                "--append-system-prompt",
+                PI_APPEND_PROMPT,
+            ]),
         };
         if provider == Provider::Claude {
             for flag in ["--restricted", "--safe-mode"] {
@@ -614,6 +666,14 @@ impl Adapter {
                 }
             }
         }
+        if provider == Provider::Pi {
+            // --no-approve ignores project files and --offline skips startup update checks.
+            for flag in ["--no-mcp", "--no-themes", "--no-approve", "--offline"] {
+                if help.contains(flag) {
+                    args.push(flag.into());
+                }
+            }
+        }
         Ok(Self {
             provider,
             executable,
@@ -621,7 +681,11 @@ impl Adapter {
             controls,
             codex_wire_schema: (provider == Provider::Codex).then_some(wire_schema),
             unwrap_response,
-            supports_effort: help.contains("--effort"),
+            supports_effort: help.contains(if provider == Provider::Pi {
+                "--thinking"
+            } else {
+                "--effort"
+            }),
             supports_autocompact: help.contains("--autocompact"),
             context_args: 0,
             context_window: None,
@@ -642,8 +706,12 @@ impl Adapter {
                     format!("model_reasoning_effort=\"{}\"", effort.as_str()),
                 ]);
             } else if self.supports_effort {
-                self.args
-                    .extend(["--effort".into(), effort.as_str().into()]);
+                let flag = if self.provider == Provider::Pi {
+                    "--thinking"
+                } else {
+                    "--effort"
+                };
+                self.args.extend([flag.into(), effort.as_str().into()]);
             } else {
                 return Err(Error::new(
                     "incompatible",
@@ -730,7 +798,7 @@ impl Adapter {
         let context = self.context_window.and_then(|window| match self.provider {
             Provider::Claude => Some(runner::ContextWindow::Claude(window)),
             Provider::Agy => Some(runner::ContextWindow::Antigravity(window)),
-            Provider::Codex => None,
+            Provider::Codex | Provider::Pi => None,
         });
         let out = runner::run_with_context(
             &self.executable,
@@ -739,7 +807,14 @@ impl Adapter {
             jobs,
             deadline,
             cancel,
-            context,
+            runner::RunOptions {
+                context,
+                stdout: if self.provider == Provider::Pi {
+                    runner::Stdout::PiEvents
+                } else {
+                    runner::Stdout::Text
+                },
+            },
         )
         .await?;
         if context::overflow(&out.stdout)
@@ -755,6 +830,12 @@ impl Adapter {
                 "provider_output",
                 "Provider stopped at its output token limit; incomplete output was discarded",
             ));
+        }
+        // Pi's JSON mode exits 0 even when the model request failed, so check its final message.
+        if self.provider == Provider::Pi
+            && let Some(error) = pi_failure(&out.stdout)
+        {
+            return Err(error);
         }
         if !out.success {
             if self.provider == Provider::Claude
@@ -818,8 +899,10 @@ impl Adapter {
                 }
             }
             let lower_out = out.stdout.to_ascii_lowercase();
-            if lower_out.contains("authentication required")
-                || lower_out.contains("please visit the url to log in")
+            // Pi's stdout holds the model's answer, which may quote the document.
+            if self.provider != Provider::Pi
+                && (lower_out.contains("authentication required")
+                    || lower_out.contains("please visit the url to log in"))
             {
                 return Err(Error::new(
                     "signed_out",
@@ -845,6 +928,57 @@ impl Adapter {
         Ok((value, usage))
     }
 }
+const PI_SYSTEM_PROMPT: &str = "You are the writing assistant inside DocPilot. You have no tools. Follow the instructions in the user message exactly.";
+const PI_APPEND_PROMPT: &str =
+    "Reply with only the JSON value that the user message requests, without commentary.";
+
+/// Classifies a failed final assistant message in Pi's JSON event stream.
+///
+/// Pi reports model-provider failures as an assistant message with `stopReason: "error"` and
+/// still exits 0. Returns `None` when the last assistant message did not fail this way. The raw
+/// `errorMessage` can quote provider responses, so only the classification is returned.
+fn pi_failure(stdout: &str) -> Option<Error> {
+    let mut event = stdout
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|event| event["type"] == "message_end" && event["message"]["role"] == "assistant")?;
+    let message = event["message"].take();
+    if message["stopReason"] != "error" {
+        return None;
+    }
+    let detail = message["errorMessage"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    Some(match runner::classify(&detail) {
+        "context_overflow" => Error::new(
+            "context_overflow",
+            "Provider context limit exceeded; select a larger context window if compaction cannot fit the request",
+        ),
+        "quota" => Error::new(
+            "quota",
+            "The model provider behind Pi reported a usage or rate limit; retry after your limit resets",
+        ),
+        _ if detail.contains("oauth")
+            || detail.contains("api key")
+            || detail.contains("credential")
+            || detail.contains("unauthorized")
+            || detail.contains("401")
+            || detail.contains("login") =>
+        {
+            Error::new(
+                "signed_out",
+                "Pi has no usable sign-in for the selected model; run `pi`, use /login, then retry Test connection",
+            )
+        }
+        code @ ("offline" | "policy_blocked") => {
+            Error::new(code, "The model provider behind Pi could not be reached")
+        }
+        _ => Error::new("provider_denied", "Pi's model request failed"),
+    })
+}
+
 pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
     let parse_wire = |raw: &str| -> Result<Value> {
         serde_json::from_str(raw).map_err(|_| {
@@ -950,6 +1084,63 @@ pub fn decode(provider: Provider, stdout: &str) -> Result<Value> {
             result.ok_or_else(|| {
                 Error::new("provider_output", "Antigravity has no terminal result")
             })?
+        }
+        Provider::Pi => {
+            let mut text = None;
+            let mut settled = false;
+            for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+                let event = parse_wire(line)?;
+                let tool_call = || {
+                    Error::new(
+                        "incompatible",
+                        "Pi reported a tool call or tool execution under a restricted profile",
+                    )
+                };
+                match event["type"].as_str() {
+                    Some(
+                        "tool_execution_start" | "tool_execution_update" | "tool_execution_end",
+                    ) => return Err(tool_call()),
+                    Some("message_update")
+                        if event["assistantMessageEvent"]["type"]
+                            .as_str()
+                            .is_some_and(|t| t.starts_with("toolcall")) =>
+                    {
+                        return Err(tool_call());
+                    }
+                    Some("message_end") if event["message"]["role"] == "assistant" => {
+                        let content = event["message"]["content"].as_array();
+                        if content
+                            .is_some_and(|c| c.iter().any(|block| block["type"] == "toolCall"))
+                        {
+                            return Err(tool_call());
+                        }
+                        if event["message"]["stopReason"] != "stop" {
+                            return Err(Error::new(
+                                "provider_denied",
+                                "Pi did not finish its answer normally",
+                            ));
+                        }
+                        text = content.map(|blocks| {
+                            blocks
+                                .iter()
+                                .filter(|block| block["type"] == "text")
+                                .filter_map(|block| block["text"].as_str())
+                                .collect::<String>()
+                        });
+                    }
+                    Some("agent_settled") => {
+                        if event["aborted"] == true {
+                            return Err(Error::new("provider_denied", "Pi aborted the request"));
+                        }
+                        settled = true;
+                    }
+                    _ => (),
+                }
+            }
+            if !settled {
+                return Err(Error::new("provider_output", "Pi run did not settle"));
+            }
+            text.ok_or_else(|| Error::new("provider_output", "Pi has no final assistant message"))?
         }
     };
     let trimmed = text.trim();

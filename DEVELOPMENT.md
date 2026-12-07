@@ -56,7 +56,7 @@ Full-app tests stub the SDK telemetry endpoint, so an external telemetry timeout
 Native backend tests separately cover:
 
 - skill activation and rollback across restart
-- hash injection across the Claude, Codex and Antigravity fake adapters
+- hash injection across the Claude, Codex, Antigravity and Pi fake adapters
 - reference research that includes folders A and B but excludes C
 - symlink, path escape and broker-scope rejection
 - cancellation, recovery and publication collisions
@@ -81,7 +81,7 @@ The NSIS template comes from `TEMPLATE-TauriDjangoReactTailwind`, matches Tauri 
 
 ### Silent install
 
-`/S` installs only the required app and runtime components. Add `/CODEX`, `/CLAUDE` or `/ANTIGRAVITY` to request optional tools:
+`/S` installs only the required app and runtime components. Add `/CODEX`, `/CLAUDE`, `/ANTIGRAVITY` or `/INSTALLPI` to request optional tools. Pi's switch is not `/PI` because NSIS option matching would also read it as `/P` (passive mode):
 
 ```powershell
 DocPilot_0.1.1_x64-setup.exe /S /CODEX /CLAUDE
@@ -136,7 +136,7 @@ Before a stable Windows release, complete and record each gate:
 
 - [ ] Build and package on supported Windows 10/11 x64 versions. Test WebView2, application-data permissions, CSP, native open/save dialogs and paths with spaces or non-ASCII characters.
 - [ ] Qualify NSIS fresh install, upgrade and uninstall, missing WebView2 and WinGet, each optional CLI, background progress with no consoles, retry/skip/abort, silent exit codes, policy denial and neutral-directory authentication.
-- [ ] Qualify the supported Claude, Codex and Antigravity versions: required restriction flags, no tool, hook, plugin or MCP access, separate auth and health errors, Unicode wire formats, timeouts and Windows Job Object process-tree cleanup.
+- [ ] Qualify the supported Claude, Codex, Antigravity and Pi versions: required restriction flags, no tool, hook, plugin or MCP access, separate auth and health errors, Unicode wire formats, timeouts and Windows Job Object process-tree cleanup.
 - [ ] Exercise no-replace publication, collisions, interruption at every publication stage, checkpoint recovery, external file changes and blocked-publication recovery on Windows filesystems.
 - [ ] Open original and exported copies in Microsoft Word. Compare layout, styles, numbering, tables and merges, headers and footers, sections, fields, images, human revisions and comments, including tracked AI edits. Check final unsaved keystrokes and unchanged source hashes independently.
 - [ ] Repeat with a representative, approved company corpus, large accumulated documents and the supported hardware limits. Record unsupported structures instead of weakening validation.

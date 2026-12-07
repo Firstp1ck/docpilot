@@ -8,6 +8,12 @@ import {
 import { usePreferences, type TranslationKey } from "../preferences";
 import { IconRefresh, IconTerminal } from "./icons";
 import { CopyButton, Feedback, SectionHeading, useTask } from "./shared";
+const providerIcons: Record<Provider, string> = {
+  claude: "C",
+  codex: "O",
+  agy: "A",
+  pi: "P",
+};
 export function ProviderPanel({
   statuses,
   onStatus,
@@ -121,7 +127,7 @@ function ProviderCard({
     <article className="provider-card" aria-label={providerNames[provider]}>
       <div className="provider-title">
         <span className="provider-icon" aria-hidden="true">
-          {provider === "claude" ? "C" : provider === "codex" ? "O" : "A"}
+          {providerIcons[provider]}
         </span>
         <div>
           <h3>{providerNames[provider]}</h3>

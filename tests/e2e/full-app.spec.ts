@@ -294,7 +294,7 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   ).toBeVisible();
   await shot(page, "04-skill-active");
 });
-test("providers: setup guidance, copy authentication commands, updates and all three probes", async ({
+test("providers: setup guidance, copy authentication commands, updates and every provider probe", async ({
   page,
 }) => {
   await page.goto("/");
@@ -302,7 +302,7 @@ test("providers: setup guidance, copy authentication commands, updates and all t
   await expect(
     page.getByRole("heading", { name: "AI connections", exact: true }),
   ).toBeVisible();
-  for (const name of ["Claude Code", "OpenAI Codex", "Antigravity"]) {
+  for (const name of ["Claude Code", "OpenAI Codex", "Antigravity", "Pi"]) {
     const card = page.getByRole("article", { name, exact: true });
     await card.getByRole("button", { name: "Copy auth command" }).click();
     await expect(card.getByRole("button", { name: "Copied" })).toBeVisible();
@@ -310,7 +310,7 @@ test("providers: setup guidance, copy authentication commands, updates and all t
   await page
     .getByRole("button", { name: "Check connections", exact: true })
     .click();
-  for (const name of ["Claude Code", "OpenAI Codex", "Antigravity"]) {
+  for (const name of ["Claude Code", "OpenAI Codex", "Antigravity", "Pi"]) {
     const card = page.getByRole("article", { name, exact: true });
     await expect(card).toContainText("ready");
     await expect(

@@ -8,6 +8,7 @@ import {
 import {
   assertResponse,
   newRequest,
+  providers,
   type Provider,
 } from "../../apps/desktop/src/api/types";
 import {
@@ -79,7 +80,7 @@ describe("browser demo contracts, separately backed by the native backend suite"
     expect(skill.warnings.join(" ")).toMatch(/email/);
     expect(skill.warnings.join(" ")).toMatch(/identifier/);
   });
-  for (const provider of ["claude", "codex", "agy"] as Provider[]) {
+  for (const provider of providers) {
     it(`${provider}: propagates approved hash, rejects bootstrap document AI and cancels on activation`, async () => {
       const { bridge } = setup();
       const opened = (await bridge.call("open_document"))!;

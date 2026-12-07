@@ -262,7 +262,10 @@ fn formatting_prompt_limits_paragraph_styles_to_document_catalog() {
     )
     .unwrap();
     let schema = request["outputSchema"].to_string();
-    assert!(schema.contains(r#""enum":["Normal","berschrift1"]"#), "{schema}");
+    assert!(
+        schema.contains(r#""enum":["Normal","berschrift1"]"#),
+        "{schema}"
+    );
     assert!(
         request["instructions"]
             .as_str()
@@ -432,6 +435,10 @@ fn providers_detection_excludes_relative_paths_and_includes_windows_locations() 
     );
     assert_eq!(
         providers::parse_auth(Provider::Agy, "profile exists", true),
+        AuthState::Unknown
+    );
+    assert_eq!(
+        providers::parse_auth(Provider::Pi, "ready", true),
         AuthState::Unknown
     );
 }
@@ -1385,7 +1392,7 @@ fn provider_state_qualification_and_status_scenarios() {
 import json, sys, time
 from pathlib import Path
 sys.path.insert(0, {fixture_dir:?})
-from fake_cli import FLAGS, emit
+from fake_cli import FLAGS, PI_ISOLATION, emit
 provider = {provider:?}
 control = json.loads(Path({control:?}).read_text())
 args = sys.argv[1:]
@@ -1405,6 +1412,8 @@ if provider == 'claude':
 elif provider == 'codex':
     assert '--ignore-user-config' in args and '--ignore-rules' in args
     assert args[args.index('--sandbox')+1] == 'read-only'
+elif provider == 'pi':
+    assert all(flag in args for flag in PI_ISOLATION)
 else:
     policy = json.loads(Path(args[args.index('--settings')+1]).read_text())
     assert policy['toolPermission'] == 'strict' and len(policy['permissions']['deny']) == 6
@@ -1419,6 +1428,9 @@ if mode == 'tool-leak':
         print(json.dumps({{'type':'item.completed','item':{{'type':'command_execution','command':'ls'}}}}))
         print(json.dumps({{'type':'item.completed','item':{{'type':'agent_message','text':json.dumps({{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}})}}}}))
         print(json.dumps({{'type':'turn.completed'}}))
+    elif provider == 'pi':
+        print(json.dumps({{'type':'tool_execution_start','toolCallId':'call','toolName':'read','args':{{}}}}))
+        emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}})
     else:
         print(json.dumps({{'event':'tool_use','tool':'read_file'}}))
         print(json.dumps({{'event':'result','result':{{'status':'SUCCESS','response':json.dumps({{'v':1,'snapshot':envelope['snapshot'],'text':'DOCPILOT_READY','sources':[]}})}}}}))
@@ -1927,6 +1939,152 @@ fn decode_strips_markdown_code_fences() {
     assert_eq!(parsed["content"], "ok");
 }
 
+#[test]
+fn decode_pi_accepts_only_a_settled_tool_free_answer() {
+    let assistant = |content: Value, stop: &str| json!({"type":"message_end","message":{"role":"assistant","content":content,"stopReason":stop}});
+    let stream = |events: &[Value]| {
+        events
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let settled = json!({"type":"agent_settled","aborted":false});
+    let answer = assistant(
+        json!([
+            {"type":"thinking","thinking":"plan"},
+            {"type":"text","text":"{\"v\":1,"},
+            {"type":"text","text":"\"kind\":\"skill-draft\",\"content\":\"ok\"}"}
+        ]),
+        "stop",
+    );
+    let parsed =
+        docpilot_lib::providers::decode(Provider::Pi, &stream(&[answer.clone(), settled.clone()]))
+            .unwrap();
+    assert_eq!(parsed["content"], "ok");
+    let code = |events: &[Value]| {
+        docpilot_lib::providers::decode(Provider::Pi, &stream(events))
+            .unwrap_err()
+            .code
+    };
+    let tool_block = assistant(
+        json!([{"type":"toolCall","id":"c","name":"read"}]),
+        "toolUse",
+    );
+    assert_eq!(code(&[tool_block, settled.clone()]), "incompatible");
+    let tool_delta = json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","id":"c","toolName":"read"}});
+    assert_eq!(
+        code(&[tool_delta, answer.clone(), settled.clone()]),
+        "incompatible"
+    );
+    let tool_run = json!({"type":"tool_execution_end","toolCallId":"c","toolName":"read"});
+    assert_eq!(
+        code(&[tool_run, answer.clone(), settled.clone()]),
+        "incompatible"
+    );
+    assert_eq!(code(std::slice::from_ref(&answer)), "provider_output");
+    assert_eq!(
+        code(&[
+            answer.clone(),
+            json!({"type":"agent_settled","aborted":true})
+        ]),
+        "provider_denied"
+    );
+    assert_eq!(
+        code(&[
+            assistant(json!([{"type":"text","text":"{}"}]), "aborted"),
+            settled.clone()
+        ]),
+        "provider_denied"
+    );
+    assert_eq!(code(&[settled]), "provider_output");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pi_model_failures_are_classified_without_leaking_provider_text() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let approved = skill::validate(&skill_text("Write clearly."), &[]).unwrap();
+    let script = temp.path().join("pi");
+    let fixture_dir = root().join("tests/fixtures/fake-clis");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/usr/bin/python3
+import sys
+sys.path.insert(0, {fixture_dir:?})
+import json
+from fake_cli import FLAGS, pi_events, pi_message
+if '--help' in sys.argv: print(FLAGS); sys.exit()
+sys.stdin.read()
+detail = open({detail:?}).read()
+if detail.startswith('answer:'):
+    pi_events(pi_message(json.dumps({{'v': 1, 'snapshot': 's1', 'text': detail[7:], 'sources': []}})))
+else:
+    pi_events(pi_message(stop='error', error=detail))
+"#,
+            fixture_dir = fixture_dir.to_str().unwrap(),
+            detail = temp.path().join("detail").to_str().unwrap(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let envelope = prompt::build(
+        Action::Chat,
+        Some(&approved),
+        "s1",
+        json!({}),
+        "echo",
+        json!({}),
+        false,
+    )
+    .unwrap();
+    let adapter = Adapter::qualify(Provider::Pi, script, temp.path(), &envelope["outputSchema"])
+        .await
+        .unwrap();
+    for (detail, expected) in [
+        (
+            "OAuth refresh failed for openai: token request failed (400) sk-secret",
+            "signed_out",
+        ),
+        ("No API key found for anthropic", "signed_out"),
+        ("429 rate limit exceeded", "quota"),
+        (
+            "400 prompt is too long: 1200000 tokens > 1000000 maximum",
+            "context_overflow",
+        ),
+        ("fetch failed: network unreachable", "offline"),
+        ("500 internal server error", "provider_denied"),
+    ] {
+        std::fs::write(temp.path().join("detail"), detail).unwrap();
+        let error = adapter
+            .execute(
+                &envelope,
+                &temp.path().join("jobs"),
+                Duration::from_secs(5),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, expected, "{detail}");
+        assert!(!error.message.contains("sk-secret"));
+    }
+    // A document about sign-in leads the model to quote sign-in phrases in a successful answer.
+    let quoted = "The document repeats: authentication required. Please visit the URL to log in.";
+    std::fs::write(temp.path().join("detail"), format!("answer:{quoted}")).unwrap();
+    let output = adapter
+        .execute(
+            &envelope,
+            &temp.path().join("jobs"),
+            Duration::from_secs(5),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(output["text"], quoted);
+}
+
 #[tokio::test]
 async fn inference_options_reach_each_cli_and_validate_request_contract() {
     use providers::ThinkingEffort;
@@ -1968,10 +2126,10 @@ async fn inference_options_reach_each_cli_and_validate_request_contract() {
             args.windows(2)
                 .any(|pair| pair == ["--model", "test-model"])
         );
-        let expected = if provider == Provider::Codex {
-            ["-c", "model_reasoning_effort=\"low\""]
-        } else {
-            ["--effort", "low"]
+        let expected = match provider {
+            Provider::Codex => ["-c", "model_reasoning_effort=\"low\""],
+            Provider::Pi => ["--thinking", "low"],
+            Provider::Claude | Provider::Agy => ["--effort", "low"],
         };
         assert!(
             args.windows(2).any(|pair| pair == expected),
@@ -2011,7 +2169,10 @@ fn documents_binary_ipc_frame_omits_manifest_and_preserves_exact_bytes_and_tampe
     let header_len = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
     let header: Value = serde_json::from_slice(&frame[4..4 + header_len]).unwrap();
     assert_eq!(header["id"], session_id);
-    assert!(header.get("manifest").is_none(), "IPC wire session must omit manifest");
+    assert!(
+        header.get("manifest").is_none(),
+        "IPC wire session must omit manifest"
+    );
     assert_eq!(&frame[4 + header_len..], bytes.as_slice());
 
     // Reopening the unchanged original reuses the verified session without corrupting state.
@@ -2034,14 +2195,23 @@ fn references_scan_reports_per_file_and_overall_index_completeness() {
     // 1. Fully indexed folder (Office lock files do not count against document coverage).
     let full = tempfile::tempdir().unwrap();
     fs::write(full.path().join("sop-a.txt"), "First reference SOP text.").unwrap();
-    fs::write(full.path().join("sop-b.md"), "# Second SOP\nConsistent headings.").unwrap();
+    fs::write(
+        full.path().join("sop-b.md"),
+        "# Second SOP\nConsistent headings.",
+    )
+    .unwrap();
     fs::write(full.path().join("~$sop-a.docx"), "lock").unwrap();
     let mut refs = References::select(full.path()).unwrap();
     let report = refs.scan().unwrap();
     assert!(report.fully_indexed);
     assert_eq!(report.overall_percent, 100);
     assert_eq!(report.files.len(), 2);
-    assert!(report.files.iter().all(|f| f.complete && f.indexed_percent == 100));
+    assert!(
+        report
+            .files
+            .iter()
+            .all(|f| f.complete && f.indexed_percent == 100)
+    );
 
     // 2. Folder with an unindexed PDF reports partial overall percentage while valid files stay 100%.
     let mixed = tempfile::tempdir().unwrap();
@@ -2207,7 +2377,9 @@ fn reference_sharing_consent_persists_per_folder_and_provider_across_restarts() 
     // Selecting a different reference folder clears stored consent.
     restarted.set_reference_root(Some(folder_b.path())).unwrap();
     assert_eq!(restarted.consented_reference_provider().unwrap(), None);
-    restarted.set_reference_consent(Some(Provider::Claude)).unwrap();
+    restarted
+        .set_reference_consent(Some(Provider::Claude))
+        .unwrap();
     assert_eq!(
         restarted.consented_reference_provider().unwrap(),
         Some(Provider::Claude)

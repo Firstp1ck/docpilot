@@ -169,14 +169,14 @@ Before the first request, **Check connections** runs a probe. It reads the CLI's
 
 Each CLI runs with:
 
-- no tools, hooks, plugins, MCP servers, slash commands, web search or session persistence. For example, Claude Code gets `--tools ""` with an empty MCP config, Codex gets `--sandbox read-only` with hooks, plugins and shell tools disabled, and Antigravity gets `--mode=plan --sandbox` with a deny-all policy file. The exact arguments are in `Adapter::qualify` in `src-tauri/src/providers/mod.rs`.
+- no tools, hooks, plugins, MCP servers, slash commands, web search or session persistence. For example, Claude Code gets `--tools ""` with an empty MCP config, Codex gets `--sandbox read-only` with hooks, plugins and shell tools disabled, Antigravity gets `--mode=plan --sandbox` with a deny-all policy file, and Pi gets `--no-tools --no-extensions --no-skills --no-context-files --no-mcp` plus its own system prompts, which also keep Pi's `SYSTEM.md` and `APPEND_SYSTEM.md` out of the request. The exact arguments are in `Adapter::qualify` in `src-tauri/src/providers/mod.rs`.
 - an empty working directory under `jobs/`, deleted afterwards
-- a cleared environment with an allow-list: `PATH`, home and app-data variables, temp directories, proxy and certificate settings, plus `LANG=C.UTF-8` and `NO_COLOR=1`
+- a cleared environment with an allow-list: `PATH`, home and app-data variables, temp directories, proxy and certificate settings, Pi's `PI_CODING_AGENT_DIR`, plus `LANG=C.UTF-8` and `NO_COLOR=1`
 - its own process group on Unix or Job Object on Windows. On exit or cancellation DocPilot terminates the whole tree, waits 500 ms, then kills it.
 
 | Bound | Value |
 |:---|:---|
-| stdout | 2 MiB |
+| stdout | 2 MiB (Pi's copies of the prompt are dropped while reading and don't count) |
 | stderr | 8 KiB, never shown to the user |
 | One CLI turn | 90 s (continuation 4 s automatic, 15 s manual; probe 20 s) |
 | Whole request with a document | 300 s |
@@ -188,7 +188,7 @@ If the CLI asks for a sign-in, the request stops with `signed_out`. Errors reach
 
 AI output passes several checks before anything is shown:
 
-1. The provider's raw output is decoded. Claude must report a single successful turn with no tool use; Codex output may contain only messages and reasoning.
+1. The provider's raw output is decoded. Claude must report a single successful turn with no tool use; Codex output may contain only messages and reasoning; Pi must settle with a final answer that stopped normally and no tool call or tool execution event. Pi exits with 0 even when the model request failed, so DocPilot classifies its final message's error instead.
 2. Truncated output (`max_tokens`) is rejected.
 3. The answer must be at most 256 KiB and match the JSON schema.
 4. The snapshot id must match the request (`stale_snapshot`), every cited source must have been issued by the broker (`citation`) and every operation must target an allowed paragraph, at most once.
@@ -197,7 +197,7 @@ AI output passes several checks before anything is shown:
 
 ### Context window and compaction
 
-The context window comes from, in order: what the CLI reported for the last request, the Codex model catalog, a built-in table and the window learned during the probe. For Codex's default model, DocPilot reads `~/.codex/models_cache.json` and picks the visible model with the lowest priority, which is the one Codex itself chooses. The built-in table is a fallback that was last checked on 2026-12-06. An unknown model gets no window, and the footer shows it as unknown.
+The context window comes from, in order: what the CLI reported for the last request, the Codex model catalog, a built-in table and the window learned during the probe. For Codex's default model, DocPilot reads `~/.codex/models_cache.json` and picks the visible model with the lowest priority, which is the one Codex itself chooses. The built-in table is a fallback that was last checked on 2026-12-06. An unknown model gets no window, and the footer shows it as unknown. Pi's window stays unknown: the same model ID has different limits behind different Pi providers, and Pi's events don't report one. Pi requests are therefore not compacted ahead of time; a reported overflow still triggers the compaction retry below.
 
 When the transcript would exceed 95% of the window minus 16,384 reserved tokens, DocPilot summarizes older turns. It cuts only between complete turns, keeps about 20,000 tokens of recent history and sends the older part to the same provider with [Pi's](https://github.com/earendil-works/pi) compaction prompts from `third-party/pi/`. The summary is stored as a checkpoint in the transcript; the raw history stays on disk. Tokens are estimated as UTF-16 length divided by four.
 
@@ -259,13 +259,14 @@ Warnings don't block approval:
 
 ## Providers
 
-DocPilot looks for `claude`, `codex` and `agy` on `PATH`, in common user install folders and, on Windows, in the WinGet links folder and the registry `PATH`.
+DocPilot looks for `claude`, `codex`, `agy` and `pi` on `PATH`, in common user install folders and, on Windows, in the WinGet links folder and the registry `PATH`. On Windows, Pi is a Node script: DocPilot runs Pi's managed launcher (`%USERPROFILE%\.pi\agent\bin\pi-launcher.js`) or the npm package entry with `node.exe` from `PATH` or Pi's own Node in `%LOCALAPPDATA%\pi-node`.
 
 | Tool | Sign-in check |
 |:---|:---|
 | Claude Code | `claude auth status --json` |
 | Codex | `codex login status` |
 | Antigravity | none; status stays unknown until a probe succeeds |
+| Pi | none; Pi signs in per model provider, so status stays unknown until a probe succeeds |
 
 A connection is `Ready` only after a successful probe. A new executable or version drops the earlier probe result.
 
@@ -275,10 +276,10 @@ The in-app installer in **Settings** works on Windows only. It downloads the ven
 
 The installer is NSIS, built by Tauri with `installMode: currentUser`, so it needs no admin rights. WebView2 is bundled as the offline installer and downgrades are refused.
 
-`src-tauri/windows/installer.nsi` is a copy of Tauri's NSIS template. `npm run check:installer` makes sure its recorded version matches the pinned Tauri CLI. `src-tauri/windows/hooks.nsh` adds the three optional, unticked components. Each runs `dependencies.ps1 -Component <name>` with a 960 s limit:
+`src-tauri/windows/installer.nsi` is a copy of Tauri's NSIS template. `npm run check:installer` makes sure its recorded version matches the pinned Tauri CLI. `src-tauri/windows/hooks.nsh` adds the four optional, unticked components. Each runs `dependencies.ps1 -Component <name>` with a 960 s limit:
 
 - **Claude Code:** `winget install --exact --id Anthropic.ClaudeCode --scope user`. If WinGet is missing, the script installs Microsoft App Installer from the `microsoft/winget-cli` release first.
-- **Codex and Antigravity:** the vendor's `install.ps1`, downloaded over HTTPS with a 2 MiB limit.
+- **Codex, Antigravity and Pi:** the vendor's `install.ps1`, downloaded over HTTPS with a 2 MiB limit. Pi's script installs Node.js only when it can ask in a terminal, so setup stops early with a clear message when no `node.exe` is found.
 
 The scripts run with a process-only execution-policy bypass, so the machine's persistent policy is unchanged. A small C# process runner (`ProcessRunner.cs`) starts them without console windows. Exit codes 0, 1641 and 3010 count as success. Unlike the in-app installer, this path doesn't pin script digests. Microsoft App Installer packages go through Windows package-signature validation.
 

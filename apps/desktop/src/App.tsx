@@ -3,6 +3,7 @@ import {
   api,
   message,
   providerNames,
+  providers,
   type ApprovedSkill,
   type Provider,
   type ProviderStatus,
@@ -566,7 +567,7 @@ function AppShell() {
                                     void changeProvider(e.target.value as Provider)
                                   }
                                 >
-                                  {(["claude", "codex", "agy"] as Provider[]).map((p) => (
+                                  {providers.map((p) => (
                                     <option key={p} value={p}>
                                       {providerNames[p]}
                                     </option>

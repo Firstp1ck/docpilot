@@ -60,11 +60,72 @@ pub fn redact(stderr: &str) -> String {
         )
     }
 }
+/// JSONL records in which Pi repeats the system prompt and the user's envelope. Their key order
+/// comes from Pi's `JSON.stringify` of the session event.
+const PI_ECHO_PREFIXES: [&[u8]; 5] = [
+    br#"{"type":"agent_end""#,
+    br#"{"type":"message_start","message":{"role":"user""#,
+    br#"{"type":"message_end","message":{"role":"user""#,
+    br#"{"type":"message_start","message":{"role":"system""#,
+    br#"{"type":"message_end","message":{"role":"system""#,
+];
+
+/// Drops Pi's prompt-echo records from stdout as they stream in.
+///
+/// Pi's JSON mode prints the whole envelope several times. Keeping those copies would let a large
+/// document exceed the stdout cap and let document text trigger sign-in detection. Each record is
+/// classified from its first bytes, so an echoed multi-megabyte line is skipped without being held
+/// in memory. Records with any other prefix, including every tool and assistant event, are kept.
+#[derive(Default)]
+pub struct EchoFilter {
+    head: Vec<u8>,
+    decided: Option<bool>,
+}
+impl EchoFilter {
+    const DECISION_BYTES: usize = 64;
+    fn decide(&mut self, out: &mut Vec<u8>) {
+        let drop = PI_ECHO_PREFIXES.iter().any(|p| self.head.starts_with(p));
+        if !drop {
+            out.append(&mut self.head);
+        }
+        self.head.clear();
+        self.decided = Some(!drop);
+    }
+    /// Appends the kept bytes of `chunk` to `out`.
+    pub fn push(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
+        for &byte in chunk {
+            match self.decided {
+                Some(keep) => {
+                    if keep {
+                        out.push(byte);
+                    }
+                }
+                None => {
+                    self.head.push(byte);
+                    if byte == b'\n' || self.head.len() >= Self::DECISION_BYTES {
+                        self.decide(out);
+                    }
+                }
+            }
+            if byte == b'\n' {
+                self.decided = None;
+            }
+        }
+    }
+    /// Keeps a final record that ended before its prefix could be classified.
+    pub fn finish(&mut self, out: &mut Vec<u8>) {
+        if self.decided.is_none() && !self.head.is_empty() {
+            self.decide(out);
+        }
+    }
+}
+
 async fn bounded_read<R: AsyncRead + Unpin>(
     mut reader: R,
     cap: usize,
     overflow: mpsc::Sender<()>,
     auth_prompt: Option<mpsc::Sender<()>>,
+    mut filter: Option<EchoFilter>,
 ) -> std::io::Result<Vec<u8>> {
     let mut bytes = vec![];
     let mut buf = [0u8; 4096];
@@ -72,13 +133,19 @@ async fn bounded_read<R: AsyncRead + Unpin>(
     loop {
         let n = reader.read(&mut buf).await?;
         if n == 0 {
+            if let Some(filter) = &mut filter {
+                filter.finish(&mut bytes);
+            }
             break;
         }
-        if bytes.len() + n > cap {
+        match &mut filter {
+            Some(filter) => filter.push(&buf[..n], &mut bytes),
+            None => bytes.extend_from_slice(&buf[..n]),
+        }
+        if bytes.len() > cap {
             let _ = overflow.try_send(());
             return Err(std::io::Error::other("Provider output cap exceeded"));
         }
-        bytes.extend_from_slice(&buf[..n]);
         if !signaled_auth && let Some(tx) = &auth_prompt {
             let tail_start = bytes.len().saturating_sub(512);
             let sample = String::from_utf8_lossy(&bytes[tail_start..]).to_ascii_lowercase();
@@ -149,8 +216,20 @@ pub async fn run_help(
         .take()
         .ok_or_else(|| Error::new("spawn", "Provider stderr is unavailable"))?;
     let (overflow, mut exceeded) = mpsc::channel(2);
-    let stdout_task = tokio::spawn(bounded_read(output, 256 * 1024, overflow.clone(), None));
-    let stderr_task = tokio::spawn(bounded_read(stderr, 256 * 1024, overflow.clone(), None));
+    let stdout_task = tokio::spawn(bounded_read(
+        output,
+        256 * 1024,
+        overflow.clone(),
+        None,
+        None,
+    ));
+    let stderr_task = tokio::spawn(bounded_read(
+        stderr,
+        256 * 1024,
+        overflow.clone(),
+        None,
+        None,
+    ));
     let outcome = tokio::select! {
         status = child.wait() => status.map_err(Error::from),
         _ = tokio::time::sleep(deadline) => Err(Error::new("timeout", "Provider --help exceeded deadline")),
@@ -187,7 +266,35 @@ pub async fn run(
     deadline: Duration,
     cancel: CancellationToken,
 ) -> Result<RunOutput> {
-    run_with_context(executable, args, stdin, jobs, deadline, cancel, None).await
+    run_with_context(
+        executable,
+        args,
+        stdin,
+        jobs,
+        deadline,
+        cancel,
+        RunOptions::default(),
+    )
+    .await
+}
+
+/// Provider-specific settings for one run.
+#[derive(Default)]
+pub struct RunOptions {
+    pub context: Option<ContextWindow>,
+    pub stdout: Stdout,
+}
+
+/// How a provider's stdout is read.
+#[derive(Default)]
+pub enum Stdout {
+    /// Free-form output, which may contain an interactive sign-in prompt and is sniffed for one.
+    #[default]
+    Text,
+    /// Pi's JSON event stream. Prompt echoes are dropped as they arrive. Sign-in detection skips
+    /// stdout because Pi reports sign-in failures as structured assistant errors, and the
+    /// remaining records hold the model's own answer, which may quote the document's text.
+    PiEvents,
 }
 
 pub enum ContextWindow {
@@ -201,16 +308,24 @@ pub async fn run_with_context(
     jobs: &Path,
     deadline: Duration,
     cancel: CancellationToken,
-    context: Option<ContextWindow>,
+    RunOptions { context, stdout }: RunOptions,
 ) -> Result<RunOutput> {
+    let (stdout_filter, sniff_stdout) = match stdout {
+        Stdout::Text => (None, true),
+        Stdout::PiEvents => (Some(EchoFilter::default()), false),
+    };
     private_dir(jobs)?;
     let job = tempfile::Builder::new().prefix("job-").tempdir_in(jobs)?;
     let mut resolved = executable.to_path_buf();
     let mut prefix = vec![];
     if cfg!(windows) && executable.extension().is_some_and(|s| s == "js") {
         let path = std::env::var_os("PATH").unwrap_or_default();
+        // Pi's installer adds its private Node to the user PATH, which a running app has not seen yet.
+        let pi_node = std::env::var_os("LOCALAPPDATA")
+            .map(|local| PathBuf::from(local).join("pi-node/current"));
         resolved = std::env::split_paths(&path)
             .filter(|p| p.is_absolute())
+            .chain(pi_node)
             .map(|p| p.join("node.exe"))
             .find(|p| p.is_file())
             .ok_or_else(|| {
@@ -247,6 +362,7 @@ pub async fn run_with_context(
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
             "NODE_EXTRA_CA_CERTS",
+            "PI_CODING_AGENT_DIR",
         ] {
             if let Some(value) = std::env::var_os(key) {
                 cmd.env(key, value);
@@ -295,13 +411,15 @@ pub async fn run_with_context(
         output,
         2 * 1024 * 1024,
         overflow.clone(),
-        Some(auth_tx.clone()),
+        sniff_stdout.then(|| auth_tx.clone()),
+        stdout_filter,
     ));
     let stderr_task = tokio::spawn(bounded_read(
         stderr,
         8 * 1024,
         overflow.clone(),
         Some(auth_tx.clone()),
+        None,
     ));
     let outcome = tokio::select! {
         status = child.wait() => status.map_err(Error::from),
@@ -315,12 +433,17 @@ pub async fn run_with_context(
     if let Err(error) = outcome {
         writer.abort();
         let auth_prompted = if error.code == "timeout" {
-            let out = tokio::time::timeout(Duration::from_millis(200), stdout_task)
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-                .and_then(|r| r.ok())
-                .unwrap_or_default();
+            let out = if !sniff_stdout {
+                stdout_task.abort();
+                vec![]
+            } else {
+                tokio::time::timeout(Duration::from_millis(200), stdout_task)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default()
+            };
             let err = tokio::time::timeout(Duration::from_millis(200), stderr_task)
                 .await
                 .ok()
@@ -392,4 +515,43 @@ pub async fn run_with_context(
 
 pub fn neutral_root(app_data: &Path) -> PathBuf {
     app_data.join("jobs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EchoFilter;
+
+    fn filtered(chunks: &[&[u8]]) -> String {
+        let mut filter = EchoFilter::default();
+        let mut out = vec![];
+        for chunk in chunks {
+            filter.push(chunk, &mut out);
+        }
+        filter.finish(&mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn echo_filter_drops_prompt_copies_and_keeps_every_other_record() {
+        let huge = "x".repeat(100_000);
+        let user = format!(
+            "{{\"type\":\"message_end\",\"message\":{{\"role\":\"user\",\"content\":\"{huge}\"}}}}\n"
+        );
+        let stream = [
+            "{\"type\":\"session\",\"id\":\"s\"}\n",
+            "{\"type\":\"message_start\",\"message\":{\"role\":\"system\",\"content\":\"\"}}\n",
+            &user,
+            "{\"type\":\"tool_execution_start\",\"toolName\":\"bash\"}\n",
+            "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n",
+            &format!("{{\"type\":\"agent_end\",\"messages\":[\"{huge}\"]}}\n"),
+            "{\"type\":\"agent_settled\",\"aborted\":false}",
+        ]
+        .concat();
+        let expected = "{\"type\":\"session\",\"id\":\"s\"}\n{\"type\":\"tool_execution_start\",\"toolName\":\"bash\"}\n{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n{\"type\":\"agent_settled\",\"aborted\":false}";
+        assert_eq!(filtered(&[stream.as_bytes()]), expected);
+        // Record boundaries and prefixes split across reads give the same result.
+        let bytes = stream.as_bytes();
+        let pieces: Vec<&[u8]> = bytes.chunks(7).collect();
+        assert_eq!(filtered(&pieces), expected);
+    }
 }

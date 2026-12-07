@@ -98,6 +98,9 @@ pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize
             "gemini-4-neon" | "gemini-4-carbon" | "gemini-4-hydrogen" => Some(512_000),
             _ => None,
         },
+        // Pi routes one model ID to different services with different limits, and its JSON events
+        // carry no window, so the limit stays unknown rather than guessed.
+        Provider::Pi => None,
     };
     let id =
         if provider == Provider::Claude && matches!(id, "claude-opus-4-6" | "claude-sonnet-4-6") {
@@ -118,11 +121,15 @@ pub fn usage(provider: Provider, stdout: &str) -> Option<Usage> {
             .filter_map(|s| serde_json::from_str(s).ok())
             .collect()
     };
+    if provider == Provider::Pi {
+        return events.iter().rev().find_map(pi_usage);
+    }
     events.iter().rev().find_map(|event| {
         let final_event = match provider {
             Provider::Claude => event["type"] == "result",
             Provider::Codex => event["type"] == "turn.completed",
             Provider::Agy => event["event"] == "result" || event["type"] == "result",
+            Provider::Pi => false,
         };
         if !final_event {
             return None;
@@ -164,6 +171,33 @@ pub fn usage(provider: Provider, stdout: &str) -> Option<Usage> {
     })
 }
 
+/// Reads usage from Pi's final assistant `message_end`, whose input count excludes cache tokens.
+fn pi_usage(event: &Value) -> Option<Usage> {
+    if event["type"] != "message_end" || event["message"]["role"] != "assistant" {
+        return None;
+    }
+    let u = &event["message"]["usage"];
+    let count = |key: &str| {
+        u[key]
+            .as_u64()
+            .filter(|n| *n <= 32_000_000)
+            .map(|n| n as usize)
+    };
+    Some(Usage {
+        input_tokens: count("input")?
+            + count("cacheRead").unwrap_or(0)
+            + count("cacheWrite").unwrap_or(0),
+        output_tokens: count("output")?,
+        context_window: None,
+    })
+}
+
+/// Pi's final assistant message, which carries its stop reason and error text.
+fn pi_assistant(event: &Value) -> Option<&Value> {
+    (event["type"] == "message_end" && event["message"]["role"] == "assistant")
+        .then(|| &event["message"])
+}
+
 pub fn overflow(stdout: &str) -> bool {
     let events: Vec<Value> = serde_json::from_str(stdout)
         .map(|event| vec![event])
@@ -174,6 +208,11 @@ pub fn overflow(stdout: &str) -> bool {
                 .collect()
         });
     events.iter().any(|e| {
+        if let Some(message) = pi_assistant(e) {
+            return message["stopReason"] == "error"
+                && super::runner::classify(message["errorMessage"].as_str().unwrap_or_default())
+                    == "context_overflow";
+        }
         let failed = e["is_error"] == true
             || matches!(e["type"].as_str(), Some("error" | "turn.failed"))
             || e["result"]["status"]
@@ -192,6 +231,9 @@ pub fn truncated(stdout: &str) -> bool {
                 .collect()
         });
     events.iter().any(|e| {
+        if let Some(message) = pi_assistant(e) {
+            return message["stopReason"] == "length";
+        }
         [
             e.get("stop_reason"),
             e.get("stopReason"),
@@ -214,6 +256,33 @@ mod tests {
         let u = usage(Provider::Claude, r#"{"type":"result","usage":{"input_tokens":100,"cache_read_input_tokens":80,"cache_creation_input_tokens":5,"output_tokens":9},"modelUsage":{"sonnet":{"contextWindow":1000000}}}"#).unwrap();
         assert_eq!(u.total(), 194);
         assert_eq!(u.context_window, Some(1_000_000));
+    }
+    #[test]
+    fn pi_usage_counts_cache_tokens_and_reads_only_the_final_answer() {
+        let stream = [
+            r#"{"type":"message_end","message":{"role":"user","content":"prompt is too long"}}"#,
+            r#"{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":4,"output":9,"cacheRead":100,"cacheWrite":15}, "stopReason":"stop"}}"#,
+            r#"{"type":"agent_settled","aborted":false}"#,
+        ]
+        .join("\n");
+        let u = usage(Provider::Pi, &stream).unwrap();
+        assert_eq!(
+            (u.input_tokens, u.output_tokens, u.context_window),
+            (119, 9, None)
+        );
+        assert!(
+            !overflow(&stream),
+            "echoed user text is not a provider failure"
+        );
+        assert!(!truncated(&stream));
+        let failed = r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"prompt is too long"}}"#;
+        assert!(overflow(failed));
+        let cut = r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"length"}}"#;
+        assert!(truncated(cut));
+        assert_eq!(
+            resolve(Provider::Pi, Some("anthropic/claude-opus-5-5")).1,
+            None
+        );
     }
     #[test]
     fn maximum_catalog_window_wins_and_unknown_is_explicit() {

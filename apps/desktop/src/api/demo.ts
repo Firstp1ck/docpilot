@@ -21,6 +21,7 @@ import type {
   Session,
   SkillState,
 } from "./types";
+import { providers } from "./types";
 
 const key = "docpilot-browser-demo-v1";
 interface DemoData {
@@ -38,7 +39,12 @@ interface Storage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
-const auth = { claude: "claude auth login", codex: "codex login", agy: "agy" };
+const auth: Record<Provider, string> = {
+  claude: "claude auth login",
+  codex: "codex login",
+  agy: "agy",
+  pi: "pi",
+};
 const samples = [
   "# Release approval\nRelease approval requires review by the quality lead before publication.",
   "Release approval exception: urgent safety corrections require two independent reviewers.",
@@ -87,6 +93,7 @@ export function demoInstallPlan(
           claude: "https://claude.ai/install.ps1",
           codex: "https://chatgpt.com/codex/install.ps1",
           agy: "https://antigravity.google/cli/install.ps1",
+          pi: "https://pi.dev/install.ps1",
         }[provider]
       : null,
     requiresDigestApproval: script,
@@ -109,7 +116,7 @@ export function createDemoBridge(
         previous: null,
         documents: [],
         published: [],
-        providers: (["claude", "codex", "agy"] as Provider[]).map(
+        providers: providers.map(
           (provider) => ({
             provider,
             executable: `/demo/${provider}`,
@@ -139,8 +146,8 @@ export function createDemoBridge(
     const session = conversation(docId);
     return {
       usedTokens: Math.ceil(JSON.stringify({ context, approvedSkill: data.skill.active?.content, history: session.entries.map((entry) => entry.decision ? { ...entry, decision: { eventId: entry.decision.eventId, requestId: entry.decision.requestId, outcome: entry.decision.outcome, targets: entry.decision.targets } } : entry) }).length / 4),
-      contextWindow: !model || /^(opus|sonnet|haiku|fable|gpt-6|gemini-4)/.test(model) ? provider === "claude" ? 1000000 : provider === "codex" ? 872000 : 512000 : null,
-      estimated: true, model: model || ({ claude: "sonnet", codex: "gpt-6.2-sol", agy: "gemini-4-neon" }[provider]),
+      contextWindow: provider === "pi" ? null : !model || /^(opus|sonnet|haiku|fable|gpt-6|gemini-4)/.test(model) ? provider === "claude" ? 1000000 : provider === "codex" ? 872000 : 512000 : null,
+      estimated: true, model: model || ({ claude: "sonnet", codex: "gpt-6.2-sol", agy: "gemini-4-neon", pi: "Provider default" }[provider]),
       entries: session.entries.length, compactions: 0, lastUsage: null,
     };
   };
@@ -329,7 +336,7 @@ export function createDemoBridge(
   } = {
     get_default_provider: () => data.defaultProvider ?? "claude",
     set_default_provider: ({provider}) => {
-      if (!["claude", "codex", "agy"].includes(provider)) failure("provider", "Unknown provider");
+      if (!providers.includes(provider)) failure("provider", "Unknown provider");
       invalidate(); data.defaultProvider = provider; persist();
     },
     inspect_providers: () => structuredClone(data.providers),

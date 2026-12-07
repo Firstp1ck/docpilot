@@ -2,7 +2,8 @@ import type { Provider } from "./api/types";
 
 // Suggestions, not an account entitlement list. Custom IDs remain supported.
 // Sources: code.claude.com/docs/en/model-config, learn.chatgpt.com/docs/models,
-// antigravity.google/docs/models (checked 2026-12-06).
+// antigravity.google/docs/models (checked 2026-12-06), `pi --list-models` 1.8.0
+// (checked 2026-12-07). Pi accepts `provider/id`; any model Pi is signed in for works.
 export const modelOptions: Record<Provider, { id: string; label: string }[]> = {
   claude: [
     { id: "opus", label: "Claude Opus" },
@@ -22,5 +23,11 @@ export const modelOptions: Record<Provider, { id: string; label: string }[]> = {
     { id: "gemini-4-neon", label: "Gemini 4 Neon" },
     { id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
     { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+  ],
+  pi: [
+    { id: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5 (Anthropic)" },
+    { id: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5 (Anthropic)" },
+    { id: "openai-codex/gpt-6.2-sol", label: "GPT-6.2 Sol (ChatGPT)" },
+    { id: "openai-codex/gpt-6.2-astra", label: "GPT-6.2 Astra (ChatGPT)" },
   ],
 };

@@ -1,9 +1,12 @@
-export type Provider = "claude" | "codex" | "agy";
+export type Provider = "claude" | "codex" | "agy" | "pi";
 export const providerNames: Record<Provider, string> = {
   claude: "Claude Code",
   codex: "OpenAI Codex",
   agy: "Antigravity",
+  pi: "Pi",
 };
+/** Every supported provider, in display order. */
+export const providers = Object.keys(providerNames) as Provider[];
 export type InstallRoute = "native" | "script";
 export interface ProviderStatus {
   provider: Provider;

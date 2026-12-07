@@ -6,7 +6,30 @@ import subprocess
 import time
 import os
 
-FLAGS = '--output-format --tools --strict-mcp-config --permission-mode --disable-slash-commands --no-session-persistence --setting-sources --disable --sandbox --ephemeral --output-schema --ignore-user-config --ignore-rules --input-format --settings --print-timeout --disable-hooks --disable-plugins --disable-mcp --effort --model --restricted --safe-mode --autocompact'
+FLAGS = '--output-format --tools --strict-mcp-config --permission-mode --disable-slash-commands --no-session-persistence --setting-sources --disable --sandbox --ephemeral --output-schema --ignore-user-config --ignore-rules --input-format --settings --print-timeout --disable-hooks --disable-plugins --disable-mcp --effort --model --restricted --safe-mode --autocompact --mode --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --system-prompt --append-system-prompt --no-mcp --no-themes --no-approve --offline --thinking'
+PI_ISOLATION = ['--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-mcp', '--no-approve']
+
+# Pi repeats the prompt on stdout; the fixture does the same so DocPilot's echo filter is exercised.
+PI_PROMPT = {'text': ''}
+
+def pi_events(message, prompt=None):
+    prompt = PI_PROMPT['text'] if prompt is None else prompt
+    user = {'role': 'user', 'content': [{'type': 'text', 'text': prompt}], 'timestamp': 1}
+    system = {'role': 'system', 'content': '', 'sections': {'preamble': 'fixture'}}
+    events = [{'type': 'session', 'version': 3, 'id': 'fixture', 'cwd': str(Path.cwd())}, {'type': 'agent_start'}, {'type': 'turn_start'}]
+    for kind in ('message_start', 'message_end'):
+        events += [{'type': kind, 'message': system}]
+    for kind in ('message_start', 'message_end'):
+        events += [{'type': kind, 'message': user}]
+    events += [{'type': 'message_end', 'message': message}, {'type': 'turn_end', 'message': message, 'toolResults': []}, {'type': 'agent_end', 'messages': [system, user, message], 'willRetry': False}, {'type': 'agent_settled', 'aborted': False}]
+    for event in events:
+        print(json.dumps(event, separators=(',', ':')))
+
+def pi_message(text='', stop='stop', error=None, usage=None, content=None):
+    message = {'role': 'assistant', 'content': content if content is not None else [{'type': 'text', 'text': text}], 'provider': 'fixture', 'model': 'fixture', 'usage': usage or {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': 0}, 'stopReason': stop}
+    if error:
+        message['errorMessage'] = error
+    return message
 
 def emit(provider, payload, denied=False, usage=None):
     text = json.dumps(payload)
@@ -15,6 +38,9 @@ def emit(provider, payload, denied=False, usage=None):
     elif provider == 'codex':
         print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}}))
         print(json.dumps({'type': 'turn.failed' if denied else 'turn.completed', 'usage': usage}))
+    elif provider == 'pi':
+        pi_usage = usage and {'input': usage['input_tokens'], 'output': usage['output_tokens'], 'cacheRead': 0, 'cacheWrite': 0}
+        pi_events(pi_message(text, stop='error' if denied else 'stop', error='fixture denied' if denied else None, usage=pi_usage))
     else:
         print(json.dumps({'event': 'init', 'tools': []}))
         print(json.dumps({'event': 'result', 'result': {'status': 'DENIED' if denied else 'SUCCESS', 'response': text, 'usage': usage}}))
@@ -41,7 +67,13 @@ def main(provider):
         policy = json.loads(Path(argv[argv.index('--settings')+1]).read_text())
         assert policy['toolPermission'] == 'strict'
         assert len(policy['permissions']['deny']) == 6
+    if provider == 'pi':
+        assert all(flag in argv for flag in PI_ISOLATION), argv
+        assert argv[argv.index('--mode')+1] == 'json'
+        assert 'DocPilot' in argv[argv.index('--system-prompt')+1]
+        assert argv[argv.index('--append-system-prompt')+1]
     raw = sys.stdin.read()
+    PI_PROMPT['text'] = raw
     envelope = json.loads(raw)
     if provider == 'agy':
         assert envelope['event'] == 'user'
@@ -65,6 +97,8 @@ def main(provider):
             print(json.dumps({'type': 'turn.failed', 'error': {'message': 'context_length_exceeded'}}))
         elif provider == 'claude':
             print(json.dumps({'type': 'result', 'is_error': True, 'subtype': 'error', 'message': 'prompt is too long'}))
+        elif provider == 'pi':
+            pi_events(pi_message(stop='error', error='400 prompt is too long: 1200000 tokens > 1000000 maximum'))
         else:
             print(json.dumps({'event': 'result', 'result': {'status': 'ERROR', 'message': 'input is too long'}}))
         return
