@@ -1204,7 +1204,7 @@ impl AppState {
                         token.clone(),
                     )
                     .await;
-                let (output, usage) = match execution {
+                let (mut output, usage) = match execution {
                     Err(error)
                         if error.code == "context_overflow"
                             && request.doc_id.is_some()
@@ -1321,10 +1321,16 @@ impl AppState {
                         }
                     }
                 }
+                let mut warnings = vec![];
                 if matches!(request.action, Action::Edit | Action::Formatting) {
+                    let dropped = drop_unknown_style_ops(&request.context, &mut output);
+                    if dropped > 0 {
+                        warnings.push(format!(
+                            "Skipped {dropped} style change(s) that named a style this document does not define."
+                        ));
+                    }
                     validate_targets(&request.context, &output)?;
                 }
-                let mut warnings = vec![];
                 if request.action == Action::SkillDraft {
                     let content = output["content"].as_str().unwrap();
                     warnings = crate::skill::validate(
@@ -1382,6 +1388,23 @@ impl AppState {
             })?
     }
 }
+/// Removes `setParagraphStyle` ops whose style is not in the document's
+/// catalog. Models sometimes name a style by its display name; dropping only
+/// those ops keeps the remaining text edits reviewable instead of failing the
+/// whole proposal. Returns how many ops were removed.
+fn drop_unknown_style_ops(context: &Value, proposal: &mut Value) -> usize {
+    let Some(styles) = context["styles"].as_array() else {
+        return 0;
+    };
+    let Some(ops) = proposal["ops"].as_array_mut() else {
+        return 0;
+    };
+    let before = ops.len();
+    ops.retain(|op| {
+        op["op"] != "setParagraphStyle" || op.get("style").is_some_and(|s| styles.contains(s))
+    });
+    before - ops.len()
+}
 fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {
     let targets = context["targets"]
         .as_array()
@@ -1418,6 +1441,24 @@ fn validate_targets(context: &Value, proposal: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unknown_style_ops_are_dropped_but_text_edits_survive() {
+        let context = json!({
+            "styles": ["Normal", "Heading1"],
+            "targets": [{"handle": "b0", "allowed": ["replaceText", "setParagraphStyle"]}]
+        });
+        let mut proposal = json!({"ops": [
+            {"op": "setParagraphStyle", "target": "b0", "style": "Überschrift 1"},
+            {"op": "replaceText", "target": "b0", "text": "Edited"}
+        ]});
+        assert_eq!(drop_unknown_style_ops(&context, &mut proposal), 1);
+        assert_eq!(proposal["ops"].as_array().unwrap().len(), 1);
+        assert!(validate_targets(&context, &proposal).is_ok());
+        let mut known = json!({"ops": [
+            {"op": "setParagraphStyle", "target": "b0", "style": "Heading1"}
+        ]});
+        assert_eq!(drop_unknown_style_ops(&context, &mut known), 0);
+    }
     #[test]
     fn full_document_context_does_not_authorize_additional_edit_targets() {
         let context = json!({

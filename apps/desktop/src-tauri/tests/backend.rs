@@ -249,6 +249,28 @@ fn prompt_requires_and_injects_entire_skill_for_every_writing_action() {
     }
 }
 #[test]
+fn formatting_prompt_limits_paragraph_styles_to_document_catalog() {
+    let approved = skill::validate(&skill_text("STYLE RULE"), &[]).unwrap();
+    let request = prompt::build(
+        Action::Formatting,
+        Some(&approved),
+        "s1",
+        json!({"styles":["Normal","berschrift1"]}),
+        "Format headings",
+        json!({}),
+        false,
+    )
+    .unwrap();
+    let schema = request["outputSchema"].to_string();
+    assert!(schema.contains(r#""enum":["Normal","berschrift1"]"#), "{schema}");
+    assert!(
+        request["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("copied exactly from context.styles")
+    );
+}
+#[test]
 fn prompt_canonical_rust_schemas_match_golden_protocol_fixtures() {
     let dir = root().join("protocol/fixtures");
     for entry in fs::read_dir(dir).unwrap() {

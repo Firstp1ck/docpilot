@@ -965,6 +965,7 @@ export function EditorWorkspace({
         setActiveCard(0);
         setAllChanges(false);
         setReview({ requestId: request.requestId, snapshot, proposal, sources: response.sources });
+        if (response.warnings?.length) task.setNotice(response.warnings.join(" "));
       } else {
         validate("answer", response.output);
         const output = response.output as Answer;
