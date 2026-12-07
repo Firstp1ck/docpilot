@@ -201,6 +201,7 @@ export function EditorWorkspace({
   const autoSaveAiRef = useRef(autoSaveAiChanges);
   autoSaveAiRef.current = autoSaveAiChanges;
   const autoSaveQueued = useRef(false);
+  const saveError = useRef("");
   const aiProfile = inference[provider].ai;
   const continuationProfile = inference[provider].continuation;
   const [sessionRefresh, setSessionRefresh] = useState(0);
@@ -818,9 +819,9 @@ export function EditorWorkspace({
       autoSaveQueued.current = true;
       return;
     }
-    void save(false);
+    void save(false, true);
   }
-  async function save(publish: boolean): Promise<boolean> {
+  async function save(publish: boolean, auto = false): Promise<boolean> {
     const current = openedRef.current;
     if (
       !current ||
@@ -834,7 +835,10 @@ export function EditorWorkspace({
       return false;
     savingRef.current = true;
     setSaving(true);
-    setError("");
+    // A background auto-save runs right after an accept, so it may only replace its own
+    // earlier failure; wiping other errors would hide why the accept stopped short.
+    if (auto) setError((shown) => (shown === saveError.current ? "" : shown));
+    else setError("");
     setDiskStatus(publish ? "Preparing reviewed copy…" : "Saving checkpoint…");
     completion.current?.invalidate();
     task.cancel();
@@ -877,9 +881,8 @@ export function EditorWorkspace({
       return true;
     } catch (e) {
       setDiskStatus("Not saved. Your edits are still open.");
-      setError(
-        `${message(e)}${String((e as { code?: string })?.code) === "collision" ? " Save Reviewed Copy again and choose a different filename." : ""}`,
-      );
+      saveError.current = `${message(e)}${String((e as { code?: string })?.code) === "collision" ? " Save Reviewed Copy again and choose a different filename." : ""}`;
+      setError(saveError.current);
       return false;
     } finally {
       savingRef.current = false;
@@ -887,7 +890,7 @@ export function EditorWorkspace({
       if (autoSaveQueued.current) {
         autoSaveQueued.current = false;
         if (autoSaveAiRef.current && unsavedRef.current && !core.current?.publicationBlocked) {
-          void save(false);
+          void save(false, true);
         }
       }
     }
