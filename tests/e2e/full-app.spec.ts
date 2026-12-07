@@ -93,7 +93,7 @@ async function open(page: Page) {
 }
 async function settings(
   page: Page,
-  tab: "AI provider" | "Writing skill" | "Reference sharing" | "Templates",
+  tab: "General" | "AI provider" | "Writing skill" | "Reference sharing" | "Templates",
 ) {
   if (
     await page
@@ -105,7 +105,7 @@ async function settings(
     !(await page.getByRole("tab", { name: tab, exact: true }).isVisible())
   )
     await page.goto(
-      `/#${tab === "Writing skill" ? "skill" : tab === "Reference sharing" ? "references" : tab === "Templates" ? "templates" : "providers"}`,
+      `/#${tab === "General" ? "general" : tab === "Writing skill" ? "skill" : tab === "Reference sharing" ? "references" : tab === "Templates" ? "templates" : "providers"}`,
     );
   await page.getByRole("tab", { name: tab, exact: true }).click();
 }
@@ -113,7 +113,7 @@ async function back(page: Page) {
   await page.getByRole("button", { name: "Back to document" }).click();
 }
 async function setTrackChanges(page: Page, enabled: boolean) {
-  await settings(page, "AI provider");
+  await settings(page, "General");
   const checkbox = page.getByRole("checkbox", {
     name: "Track AI Changes",
     exact: true,
@@ -2030,8 +2030,10 @@ test("appearance and language settings switch to dark mode and German and persis
   ).toHaveCount(0);
   await shot(page, "dark-de-editor");
   await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+  const settingsDialogDe = page.getByRole("dialog", { name: "Einstellungen", exact: true });
+  await expect(settingsDialogDe).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Einstellungen", exact: true }),
+    settingsDialogDe.getByRole("heading", { name: /^Einstellungen/ }),
   ).toBeVisible();
   const trackToggleDe = page.getByRole("checkbox", {
     name: "KI-Änderungen nachverfolgen",
@@ -2044,7 +2046,7 @@ test("appearance and language settings switch to dark mode and German and persis
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await expect(
-    page.getByRole("heading", { name: "Einstellungen", exact: true }),
+    page.getByRole("dialog", { name: "Einstellungen", exact: true }),
   ).toBeVisible();
   await expect(trackToggleDe).not.toBeChecked();
   await trackToggleDe.focus();
@@ -2057,12 +2059,16 @@ test("appearance and language settings switch to dark mode and German and persis
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(
-    page.getByRole("heading", { name: "Settings", exact: true }),
+    page.getByRole("dialog", { name: "Settings", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("checkbox", { name: "Track AI Changes", exact: true }),
   ).toBeChecked();
   await shot(page, "light-en-settings");
+  // Escape closes the Settings overlay modal back to the live document.
+  await page.getByRole("tab", { name: "General", exact: true }).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toHaveCount(0);
 });
 
 test("Show paragraph highlights and scrolls targeted paragraphs clear of the AI popover", async ({
@@ -2496,9 +2502,10 @@ test("inference settings remain usable in German dark mode on a narrow screen", 
   const cont = page.getByRole("group", { name: "Continuation", exact: true });
   await cont.getByRole("combobox", { name: "Model", exact: true }).selectOption("haiku");
   await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
-  await settings(page, "AI provider");
+  await settings(page, "General");
   await page.getByRole("combobox", { name: "Appearance", exact: true }).selectOption("dark");
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.getByRole("tab", { name: "KI-Anbieter", exact: true }).click();
   const germanContinuation = page.getByRole("group", { name: "Fortsetzung", exact: true });
   await expect(germanContinuation.getByRole("combobox", { name: "Modell", exact: true })).toHaveValue("haiku");
   await expect(germanContinuation.getByRole("combobox", { name: "Denkaufwand", exact: true })).toHaveValue("low");
@@ -2768,11 +2775,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 650, height: 800 }]) 
     const documentScroll = await editor.evaluate((el) => el.scrollTop);
 
     await settings(page, "AI provider");
-    await page.mouse.move(size.width / 2, 400);
+    const modalBody = page.locator(".settings-modal-body");
+    await modalBody.hover();
     await page.mouse.wheel(0, 1600);
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
-    const header = page.locator(".settings-bar");
-    await expect.poll(async () => (await header.boundingBox())?.y).toBe(0);
+    await expect.poll(() => modalBody.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+    const header = page.locator(".settings-modal-header");
     await expect(header.getByRole("button", { name: "Back to document" })).toBeInViewport();
     await shot(page, `sticky-settings-header-${size.width}`, false);
     await back(page);
@@ -3049,7 +3056,7 @@ for (const tracked of [false, true]) {
   await shot(page, "document-change-history-dark-narrow", false);
   await button.click();
   await expect(panel).toHaveCount(0);
-  await settings(page, "AI provider");
+  await settings(page, "General");
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
   await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
   await page.getByRole("contentinfo", { name: "Dokumentsitzung" }).getByRole("button", { name: /^Dokumentsitzung/ }).click();
@@ -3119,6 +3126,7 @@ test("German change history highlights edits, uses icon undo and retains histori
   await page.keyboard.press("Enter");
   await settings(page, "AI provider");
   await cont.getByRole("combobox", { name: "Thinking effort", exact: true }).selectOption("low");
+  await settings(page, "General");
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
   await page.getByRole("button", { name: "Zurück zum Dokument", exact: true }).click();
   await page.getByRole("contentinfo", { name: "Dokumentsitzung" }).getByRole("button", { name: /^Dokumentsitzung/ }).click();
@@ -3382,7 +3390,7 @@ test("AI assistant docks on the side without overlapping document text and suppo
 
   // Switch to dark mode + German + Left side in Settings and confirm persistence across reload.
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await settings(page, "AI provider");
+  await settings(page, "General");
   const sideSelect = page.getByRole("combobox", { name: "AI assistant position", exact: true });
   await expect(sideSelect).toHaveValue("right");
   await sideSelect.selectOption("left");
@@ -3491,7 +3499,7 @@ test("AI assistant hides clutter, shows citation-only excerpt, and applies custo
 
   // Switch to dark mode + German and verify German citation quotes, dropdown, and Settings -> Vorlagen.
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await settings(page, "AI provider");
+  await settings(page, "General");
   await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
   await page.getByRole("tab", { name: "Vorlagen", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Prompt-Vorlagen", exact: true })).toBeVisible();
@@ -3546,7 +3554,7 @@ test("reference scan shows green checkmarks for fully indexed documents and perc
 
   // 2. Simulated partial per-file truncation (1 complete + 1 truncated at 64%) in German dark mode.
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await page.getByRole("combobox", { name: "App language", exact: true }).selectOption("de");
+  await page.getByRole("button", { name: "Switch language to Deutsch" }).click();
   await page.evaluate(async () => {
     const path = "/src/api/index.ts";
     const { api } = await import(path);

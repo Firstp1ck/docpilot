@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
   message,
@@ -21,7 +21,16 @@ import {
   ReferencePicker,
   type ReferenceState,
 } from "./components/shared";
-import { IconArrowLeft, IconClose } from "./components/icons";
+import {
+  IconArrowLeft,
+  IconClose,
+  IconDocBrand,
+  IconEdit,
+  IconFolder,
+  IconSliders,
+  IconSparkles,
+  IconTemplate,
+} from "./components/icons";
 import {
   PreferencesProvider,
   usePreferences,
@@ -29,8 +38,16 @@ import {
   type Locale,
   type ThemeMode,
 } from "./preferences";
-type View = "documents" | "skill" | "providers" | "references" | "templates" | "setup";
-const tabs = ["providers", "skill", "references", "templates"] as const;
+type View =
+  | "documents"
+  | "general"
+  | "providers"
+  | "skill"
+  | "references"
+  | "templates"
+  | "setup";
+const tabs = ["general", "providers", "skill", "references", "templates"] as const;
+type SettingsTab = (typeof tabs)[number];
 function hashView(): View | undefined {
   const value = location.hash.slice(1) as View;
   return ["documents", ...tabs, "setup"].includes(value) ? value : undefined;
@@ -54,11 +71,19 @@ function AppShell() {
     setAiPanelSide,
     t,
   } = usePreferences();
-  const labels = {
+  const labels: Record<SettingsTab, string> = {
+    general: t("app.tab.general"),
     providers: t("app.tab.providers"),
     skill: t("app.tab.skill"),
     references: t("app.tab.references"),
     templates: t("app.tab.templates"),
+  };
+  const tabIcons: Record<SettingsTab, ReactNode> = {
+    general: <IconSliders size={15} />,
+    providers: <IconSparkles size={15} />,
+    skill: <IconEdit size={15} />,
+    references: <IconFolder size={15} />,
+    templates: <IconTemplate size={15} />,
   };
   const [skill, setSkill] = useState<SkillState>(),
     [statuses, setStatuses] = useState<ProviderStatus[]>([]),
@@ -206,7 +231,32 @@ function AppShell() {
         statuses,
       }
     : undefined;
-  const settings = tabs.includes(view as (typeof tabs)[number]);
+  const settings = tabs.includes(view as SettingsTab);
+  const activeTab: SettingsTab = settings ? (view as SettingsTab) : "general";
+  useEffect(() => {
+    if (!settings) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ["SELECT", "INPUT", "TEXTAREA"].includes(target.tagName)) return;
+      e.preventDefault();
+      navigate("documents");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settings]);
+  // The workspace behind the modal is inert, so focus left on the gear button
+  // would be lost; move it into the dialog on open and hand it back on close.
+  useEffect(() => {
+    if (!settings) return;
+    if (!document.activeElement?.closest(".settings-modal"))
+      document.getElementById(`tab-${activeTab}`)?.focus();
+    return () => {
+      const active = document.activeElement;
+      if (!active || active === document.body)
+        document.querySelector<HTMLElement>(".settings-button")?.focus();
+    };
+  }, [settings]);
   return (
     <div className="app">
       <a href="#main-content" className="skip-link">
@@ -226,7 +276,7 @@ function AppShell() {
           <>
             <div
               className={
-                view !== "documents" ? "inactive-workspace" : undefined
+                view === "setup" ? "inactive-workspace" : undefined
               }
               aria-hidden={view !== "documents"}
               inert={view !== "documents"}
@@ -244,13 +294,13 @@ function AppShell() {
                   )
                 }
                 onSetup={() => navigate(skill?.active ? "skill" : "setup")}
-                onSettings={() => navigate("providers")}
+                onSettings={(tab = "general") => navigate(tab)}
                 onSharing={() => navigate("references")}
                 onShowDocuments={() => navigate("documents")}
                 visible={view === "documents"}
               />
             </div>
-            {view !== "documents" && (
+            {view === "setup" && (
               <header className="settings-bar">
                 <button
                   type="button"
@@ -263,182 +313,328 @@ function AppShell() {
                 </button>
                 <span className="bar-divider" aria-hidden="true" />
                 <strong>
-                  DocPilot · {settings ? t("app.settings") : t("app.setup")}
+                  DocPilot · {t("app.setup")}
                 </strong>
                 <HeaderPreferences />
               </header>
             )}
             {settings && (
-              <div className="settings-view">
-                <h1>{t("app.settings")}</h1>
-                <div className="app-preferences">
-                  <label>
-                    {t("app.appearance")}
-                    <select
-                      aria-label={t("app.appearance")}
-                      value={theme}
-                      onChange={(e) => setTheme(e.target.value as ThemeMode)}
-                    >
-                      <option value="light">{t("app.theme.light")}</option>
-                      <option value="dark">{t("app.theme.dark")}</option>
-                      <option value="system">{t("app.theme.system")}</option>
-                    </select>
-                  </label>
-                  <label>
-                    {t("app.language")}
-                    <select
-                      aria-label={t("app.language")}
-                      value={locale}
-                      onChange={(e) => setLocale(e.target.value as Locale)}
-                    >
-                      <option value="en">{t("app.lang.en")}</option>
-                      <option value="de">{t("app.lang.de")}</option>
-                    </select>
-                  </label>
-                  <label>
-                    {t("app.aiPanelSide")}
-                    <select
-                      aria-label={t("app.aiPanelSide")}
-                      value={aiPanelSide}
-                      onChange={(e) =>
-                        setAiPanelSide(e.target.value as AiPanelSide)
-                      }
-                    >
-                      <option value="right">{t("app.side.right")}</option>
-                      <option value="left">{t("app.side.left")}</option>
-                    </select>
-                  </label>
-                  <div className="app-preference-toggle">
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        aria-describedby="track-ai-changes-description"
-                        checked={trackAiChanges}
-                        onChange={(e) => setTrackAiChanges(e.target.checked)}
-                      />
-                      {t("editor.trackChanges")}
-                    </label>
-                    <small id="track-ai-changes-description">
-                      {t("app.trackAiChangesDesc")}
-                    </small>
-                  </div>
-                </div>
+              <div
+                className="settings-overlay"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) navigate("documents");
+                }}
+              >
                 <div
-                  role="tablist"
+                  className="settings-modal"
+                  role="dialog"
+                  aria-modal="true"
                   aria-label={t("app.settings")}
-                  className="settings-tabs"
-                  onKeyDown={(e) => {
-                    const index = tabs.indexOf(view as (typeof tabs)[number]);
-                    const next =
-                      e.key === "ArrowRight"
-                        ? (index + 1) % tabs.length
-                        : e.key === "ArrowLeft"
-                          ? (index + tabs.length - 1) % tabs.length
-                          : e.key === "Home"
-                            ? 0
-                            : e.key === "End"
-                              ? tabs.length - 1
-                              : -1;
-                    if (next >= 0) {
-                      e.preventDefault();
-                      navigate(tabs[next]);
-                      document.getElementById(`tab-${tabs[next]}`)?.focus();
-                    }
-                  }}
                 >
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab}
-                      id={`tab-${tab}`}
-                      role="tab"
-                      aria-selected={view === tab}
-                      aria-controls={`panel-${tab}`}
-                      tabIndex={view === tab ? 0 : -1}
-                      onClick={() => navigate(tab)}
-                    >
-                      {labels[tab]}
-                    </button>
-                  ))}
-                </div>
-                <section
-                  role="tabpanel"
-                  id="panel-providers"
-                  aria-labelledby="tab-providers"
-                  hidden={view !== "providers"}
-                >
-                  <div className="default-provider">
-                    <label>
-                      {t("app.defaultProvider")}
-                      <select
-                        aria-label={t("app.defaultProvider")}
-                        value={provider}
-                        onChange={(e) =>
-                          void changeProvider(e.target.value as Provider)
-                        }
-                      >
-                        {(["claude", "codex", "agy"] as Provider[]).map((p) => (
-                          <option key={p} value={p}>
-                            {providerNames[p]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <InferenceSettings provider={provider} />
-                  <p className="automatic-disclosure">
-                    {t("app.autoDisclosure", {
-                      provider: providerNames[provider],
-                    })}
-                  </p>
-                  <ProviderPanel
-                    statuses={statuses}
-                    onStatus={onStatus}
-                    checkingProviders={checkingProviders}
-                  />
-                </section>
-                <section
-                  role="tabpanel"
-                  id="panel-skill"
-                  aria-labelledby="tab-skill"
-                  hidden={view !== "skill"}
-                >
-                  {skill?.active ? (
-                    <SkillManager
-                      key={skill.active.skillHash}
-                      {...props}
-                      onSetup={regenerate}
-                    />
-                  ) : (
-                    <div className="page">
-                      <h2>{t("app.createSkillHeading")}</h2>
-                      <p>{t("app.createSkillDesc")}</p>
-                      <button onClick={() => navigate("setup")}>
-                        {t("app.createSkillButton")}
-                      </button>
+                  <aside className="settings-sidebar">
+                    <div className="settings-sidebar-brand">
+                      <IconDocBrand size={18} />
+                      <span>DocPilot</span>
                     </div>
-                  )}
-                </section>
-                <section
-                  role="tabpanel"
-                  id="panel-references"
-                  aria-labelledby="tab-references"
-                  hidden={view !== "references"}
-                >
-                  <h2>{t("app.referenceSharing")}</h2>
-                  <ReferencePicker
-                    state={references}
-                    onChange={setReferences}
-                    provider={provider}
-                  />
-                </section>
-                <section
-                  role="tabpanel"
-                  id="panel-templates"
-                  aria-labelledby="tab-templates"
-                  hidden={view !== "templates"}
-                >
-                  <PromptTemplatesPanel />
-                </section>
+                    <div
+                      role="tablist"
+                      aria-label={t("app.settings")}
+                      aria-orientation="vertical"
+                      className="settings-nav"
+                      onKeyDown={(e) => {
+                        const index = tabs.indexOf(activeTab);
+                        const next =
+                          e.key === "ArrowDown" || e.key === "ArrowRight"
+                            ? (index + 1) % tabs.length
+                            : e.key === "ArrowUp" || e.key === "ArrowLeft"
+                              ? (index + tabs.length - 1) % tabs.length
+                              : e.key === "Home"
+                                ? 0
+                                : e.key === "End"
+                                  ? tabs.length - 1
+                                  : -1;
+                        if (next >= 0) {
+                          e.preventDefault();
+                          navigate(tabs[next]);
+                          document.getElementById(`tab-${tabs[next]}`)?.focus();
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        id="tab-general"
+                        role="tab"
+                        aria-selected={activeTab === "general"}
+                        aria-controls="panel-general"
+                        tabIndex={activeTab === "general" ? 0 : -1}
+                        className="settings-nav-item"
+                        onClick={() => navigate("general")}
+                      >
+                        {tabIcons.general}
+                        <span>{labels.general}</span>
+                      </button>
+                      <div className="settings-nav-group" aria-hidden="true">
+                        {t("app.settingsGroup.ai")}
+                      </div>
+                      {(["providers", "skill", "references", "templates"] as const).map(
+                        (tab) => (
+                          <button
+                            type="button"
+                            key={tab}
+                            id={`tab-${tab}`}
+                            role="tab"
+                            aria-selected={activeTab === tab}
+                            aria-controls={`panel-${tab}`}
+                            tabIndex={activeTab === tab ? 0 : -1}
+                            className="settings-nav-item"
+                            onClick={() => navigate(tab)}
+                          >
+                            {tabIcons[tab]}
+                            <span>{labels[tab]}</span>
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <div className="settings-sidebar-footer">
+                      <HeaderPreferences />
+                    </div>
+                  </aside>
+                  <div className="settings-main">
+                    <header className="settings-modal-header">
+                      <h1 className="settings-breadcrumb">
+                        <span className="settings-breadcrumb-root">
+                          {t("app.settings")}
+                        </span>
+                        <span className="settings-breadcrumb-sep" aria-hidden="true">
+                          /
+                        </span>
+                        <span className="settings-breadcrumb-current">
+                          {labels[activeTab]}
+                        </span>
+                      </h1>
+                      <div className="settings-modal-header-actions">
+                        <HeaderPreferences className="settings-header-prefs" />
+                        <button
+                          type="button"
+                          className="bar-button icon-button settings-close-btn"
+                          aria-label={t("app.backToDocument")}
+                          title={t("app.backToDocument")}
+                          onClick={() => navigate("documents")}
+                        >
+                          <IconClose size={15} />
+                        </button>
+                      </div>
+                    </header>
+                    <div className="settings-modal-body">
+                      <section
+                        role="tabpanel"
+                        id="panel-general"
+                        aria-labelledby="tab-general"
+                        hidden={activeTab !== "general"}
+                        className="settings-pane"
+                      >
+                        <div className="settings-group">
+                          <h2 className="settings-group-title">
+                            {t("app.settingsGroup.interface")}
+                          </h2>
+                          <div className="settings-card">
+                            <div className="settings-row">
+                              <div className="settings-row-copy">
+                                <label htmlFor="settings-appearance">
+                                  {t("app.appearance")}
+                                </label>
+                                <p>{t("app.appearanceDesc")}</p>
+                              </div>
+                              <div className="settings-row-control">
+                                <select
+                                  id="settings-appearance"
+                                  aria-label={t("app.appearance")}
+                                  value={theme}
+                                  onChange={(e) =>
+                                    setTheme(e.target.value as ThemeMode)
+                                  }
+                                >
+                                  <option value="light">{t("app.theme.light")}</option>
+                                  <option value="dark">{t("app.theme.dark")}</option>
+                                  <option value="system">{t("app.theme.system")}</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="settings-row">
+                              <div className="settings-row-copy">
+                                <label htmlFor="settings-language">
+                                  {t("app.language")}
+                                </label>
+                                <p>{t("app.languageDesc")}</p>
+                              </div>
+                              <div className="settings-row-control">
+                                <select
+                                  id="settings-language"
+                                  aria-label={t("app.language")}
+                                  value={locale}
+                                  onChange={(e) =>
+                                    setLocale(e.target.value as Locale)
+                                  }
+                                >
+                                  <option value="en">{t("app.lang.en")}</option>
+                                  <option value="de">{t("app.lang.de")}</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="settings-group">
+                          <h2 className="settings-group-title">
+                            {t("app.settingsGroup.editor")}
+                          </h2>
+                          <div className="settings-card">
+                            <div className="settings-row">
+                              <div className="settings-row-copy">
+                                <label htmlFor="settings-ai-side">
+                                  {t("app.aiPanelSide")}
+                                </label>
+                                <p>{t("app.aiPanelSideDesc")}</p>
+                              </div>
+                              <div className="settings-row-control">
+                                <select
+                                  id="settings-ai-side"
+                                  aria-label={t("app.aiPanelSide")}
+                                  value={aiPanelSide}
+                                  onChange={(e) =>
+                                    setAiPanelSide(e.target.value as AiPanelSide)
+                                  }
+                                >
+                                  <option value="right">{t("app.side.right")}</option>
+                                  <option value="left">{t("app.side.left")}</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="settings-row">
+                              <div className="settings-row-copy">
+                                <label htmlFor="settings-track-changes">
+                                  {t("editor.trackChanges")}
+                                </label>
+                                <p id="track-ai-changes-description">
+                                  {t("app.trackAiChangesDesc")}
+                                </p>
+                              </div>
+                              <div className="settings-row-control">
+                                <label className="settings-switch">
+                                  <input
+                                    id="settings-track-changes"
+                                    type="checkbox"
+                                    aria-label={t("editor.trackChanges")}
+                                    aria-describedby="track-ai-changes-description"
+                                    checked={trackAiChanges}
+                                    onChange={(e) =>
+                                      setTrackAiChanges(e.target.checked)
+                                    }
+                                  />
+                                  <span className="settings-switch-track" aria-hidden="true">
+                                    <span className="settings-switch-thumb" />
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+                      <section
+                        role="tabpanel"
+                        id="panel-providers"
+                        aria-labelledby="tab-providers"
+                        hidden={activeTab !== "providers"}
+                        className="settings-pane"
+                      >
+                        <div className="settings-group">
+                          <div className="settings-card">
+                            <div className="settings-row">
+                              <div className="settings-row-copy">
+                                <label htmlFor="settings-default-provider">
+                                  {t("app.defaultProvider")}
+                                </label>
+                                <p>{t("app.defaultProviderDesc")}</p>
+                              </div>
+                              <div className="settings-row-control">
+                                <select
+                                  id="settings-default-provider"
+                                  aria-label={t("app.defaultProvider")}
+                                  value={provider}
+                                  onChange={(e) =>
+                                    void changeProvider(e.target.value as Provider)
+                                  }
+                                >
+                                  {(["claude", "codex", "agy"] as Provider[]).map((p) => (
+                                    <option key={p} value={p}>
+                                      {providerNames[p]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <InferenceSettings provider={provider} />
+                        <p className="automatic-disclosure">
+                          {t("app.autoDisclosure", {
+                            provider: providerNames[provider],
+                          })}
+                        </p>
+                        <ProviderPanel
+                          statuses={statuses}
+                          onStatus={onStatus}
+                          checkingProviders={checkingProviders}
+                        />
+                      </section>
+                      <section
+                        role="tabpanel"
+                        id="panel-skill"
+                        aria-labelledby="tab-skill"
+                        hidden={activeTab !== "skill"}
+                        className="settings-pane"
+                      >
+                        {skill?.active ? (
+                          <SkillManager
+                            key={skill.active.skillHash}
+                            {...props}
+                            onSetup={regenerate}
+                          />
+                        ) : (
+                          <div className="page">
+                            <h2>{t("app.createSkillHeading")}</h2>
+                            <p>{t("app.createSkillDesc")}</p>
+                            <button onClick={() => navigate("setup")}>
+                              {t("app.createSkillButton")}
+                            </button>
+                          </div>
+                        )}
+                      </section>
+                      <section
+                        role="tabpanel"
+                        id="panel-references"
+                        aria-labelledby="tab-references"
+                        hidden={activeTab !== "references"}
+                        className="settings-pane"
+                      >
+                        <h2>{t("app.referenceSharing")}</h2>
+                        <ReferencePicker
+                          state={references}
+                          onChange={setReferences}
+                          provider={provider}
+                        />
+                      </section>
+                      <section
+                        role="tabpanel"
+                        id="panel-templates"
+                        aria-labelledby="tab-templates"
+                        hidden={activeTab !== "templates"}
+                        className="settings-pane"
+                      >
+                        <PromptTemplatesPanel />
+                      </section>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
             <div hidden={view !== "setup"}>

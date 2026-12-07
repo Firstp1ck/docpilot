@@ -113,7 +113,7 @@ export function EditorWorkspace({
 }: {
   skill: SkillState;
   provider: Provider;
-  onSettings: () => void;
+  onSettings: (tab?: "general" | "providers") => void;
   onSharing: () => void;
   onSetup: () => void;
   onShowDocuments: () => void;
@@ -2126,7 +2126,7 @@ export function EditorWorkspace({
               className="bar-button icon-button bar-utility settings-button"
               title={t("app.settings")}
               aria-label={t("app.settings")}
-              onClick={onSettings}
+              onClick={() => onSettings("general")}
             >
               <IconSettings />
             </button>
@@ -2584,7 +2584,7 @@ export function EditorWorkspace({
                         {t("editor.warnTestConnection", {
                           provider: providerNames[provider],
                         })}
-                        <button className="text-button" onClick={onSettings}>
+                        <button className="text-button" onClick={() => onSettings("providers")}>
                           {t("editor.aiConnectionSettings")}
                         </button>
                       </div>
@@ -2716,7 +2716,7 @@ export function EditorWorkspace({
                 )}
                 <Feedback error={task.error} />
                 {task.error && (
-                  <button className="text-button" onClick={onSettings}>
+                  <button className="text-button" onClick={() => onSettings("providers")}>
                     {t("editor.aiConnectionSettings")}
                   </button>
                 )}

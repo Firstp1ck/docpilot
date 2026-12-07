@@ -487,3 +487,75 @@ export function IconLocate({ size = 15, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconSliders({ size = 15, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M2.5 4h11M2.5 8h11M2.5 12h11"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+      <circle cx="5.5" cy="4" r="1.5" fill="var(--paper, #fff)" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="10.5" cy="8" r="1.5" fill="var(--paper, #fff)" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="6.5" cy="12" r="1.5" fill="var(--paper, #fff)" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+export function IconFolder({ size = 15, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.1l1.4 1.5h5.1A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function IconTemplate({ size = 15, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect
+        x="2.2"
+        y="2.5"
+        width="11.6"
+        height="11"
+        rx="1.6"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M5 6h6M5 9h4.5M5 11.5h3"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
