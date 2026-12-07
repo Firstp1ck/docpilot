@@ -1,4 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import * as compiled from './validators.generated';
 import answer from '../schemas/answer.json';
 import edit from '../schemas/edit-proposal.json';
 import completion from '../schemas/completion.json';
@@ -19,13 +19,16 @@ export type ResearchRequest={v:1;kind:'search';query:string;limit:number}|{v:1;k
 export interface SkillDraft {v:1;kind:'skill-draft';content:string}
 export interface Answer {v:1;snapshot:string;text:string;sources:string[]}
 export const schemas={answer,'edit-proposal':edit,completion,'research-request':research,search,read,'skill-draft':skill,'ws-messages':ws};
-const ajv=new Ajv2020({allErrors:true,strict:true,unicodeRegExp:true});
-const validators=Object.fromEntries(Object.entries(schemas).map(([name,schema])=>[name,ajv.compile(schema)]));
+// Precompiled by protocol/generate-validators.mjs: the app's CSP forbids the eval that Ajv's runtime compile() needs.
+interface SchemaError {instancePath:string;message?:string}
+type Validator=((value:unknown)=>boolean)&{errors?:SchemaError[]|null};
+const validators:Record<keyof typeof schemas,Validator>={answer:compiled.answer,'edit-proposal':compiled.editProposal,completion:compiled.completion,'research-request':compiled.researchRequest,search:compiled.search,read:compiled.read,'skill-draft':compiled.skillDraft,'ws-messages':compiled.wsMessages};
+const errorsText=(errors:SchemaError[]|null|undefined)=>(errors||[]).map(error=>`data${error.instancePath} ${error.message}`).join(', ')||'No errors';
 export function validate(kind:keyof typeof schemas,value:unknown):void {
  const bytes=JSON.stringify(value);
  if(!bytes||new TextEncoder().encode(bytes).length>256*1024)throw new Error('Payload exceeds 256 KiB');
  const validator=validators[kind];
- if(!validator(value))throw new Error(ajv.errorsText(validator.errors));
+ if(!validator(value))throw new Error(errorsText(validator.errors));
  // JSON permits lone surrogates; neither the editor nor XML does.
  function unicode(v:unknown):void {if(typeof v==='string'&&!v.isWellFormed())throw new Error('Unpaired Unicode surrogate');if(v&&typeof v==='object')Object.values(v).forEach(unicode);}
  unicode(value);

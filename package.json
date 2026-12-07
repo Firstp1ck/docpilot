@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test:protocol": "vitest run protocol",
+    "protocol:validators": "node protocol/generate-validators.mjs",
     "test:oracle": "python3 tests/e2e/test_docx_oracle.py",
     "fixtures": "python3 tests/fixtures/generate.py",
     "dev:editor": "vite --config apps/desktop/vite.config.ts",
