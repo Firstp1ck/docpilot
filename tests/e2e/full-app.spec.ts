@@ -3409,7 +3409,19 @@ test("history jump-to reveals the changed paragraph, auto-save is on by default,
   await expect(jumpBtn).toHaveText("");
   await jumpBtn.click();
   await expect(page.locator(".production-editor .docpilot-paragraph-highlight").first()).toBeVisible();
+  // Added words are painted green; the spot where words were removed gets a red edge.
+  const added = page.locator(".production-editor .docpilot-change-added");
+  await expect(added.first()).toBeVisible();
+  // The demo rewrites "Check the value" to "Review the released value".
+  expect((await added.allTextContents()).join("")).toBe("Review released");
+  const removedMark = page.locator(".production-editor :is(.docpilot-change-removed-before, .docpilot-change-removed-after)");
+  await expect(removedMark).toHaveCount(1);
+  await expect(removedMark).toHaveClass(/docpilot-change-removed-before/);
+  await expect(removedMark).toHaveText("R");
   await shot(page, "document-change-history-jump-to", false);
+  await bubble.getByRole("button", { name: "Close change details", exact: true }).click();
+  await expect(added).toHaveCount(0);
+  await expect(removedMark).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   // Reloading preserves the auto-saved edit and keeps it undoable.

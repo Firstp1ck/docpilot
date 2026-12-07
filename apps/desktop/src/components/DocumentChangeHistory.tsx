@@ -65,7 +65,7 @@ function HistoryDetails({ row }: { row: HistoryRow }) {
   );
 }
 
-export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo, onJumpTo }: {
+export function DocumentChangeHistory({ core, refresh, model, loading, loadError, retryHistory, locked, close, onUndo, onJumpTo, onFocusChange }: {
   core?: EditorCore;
   refresh: number;
   model: ReturnType<typeof documentHistory>;
@@ -76,6 +76,8 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
   close: () => void;
   onUndo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
   onJumpTo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
+  /** Called with the open change's id, and with nothing once no change is open. */
+  onFocusChange?: (rowId?: string) => void;
 }) {
   const { t, locale } = usePreferences();
   const [undoError, setUndoError] = useState("");
@@ -96,6 +98,10 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
   const rows = useMemo(() => model.rows.slice(0, limit), [model, limit]);
   const selectedIndex = rows.findIndex((row) => row.id === expanded);
   const selected = selectedIndex >= 0 ? rows[selectedIndex] : undefined;
+  const focusChange = useRef(onFocusChange);
+  focusChange.current = onFocusChange;
+  useEffect(() => { focusChange.current?.(selected?.id); }, [selected?.id]);
+  useEffect(() => () => focusChange.current?.(undefined), []);
 
   useEffect(() => {
     let disposed = false;

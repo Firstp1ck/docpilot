@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { textDiff } from "../../apps/desktop/src/editor/text-diff";
+import { changedRanges, textDiff } from "../../apps/desktop/src/editor/text-diff";
 
 const changed = (segments: ReturnType<typeof textDiff>["before"]) => segments.filter(s => s.changed).map(s => s.text).join("");
 it("highlights only added German text in a continuation", () => {
@@ -23,4 +23,21 @@ it.each([
   if (before === after) expect(changed(diff.before) + changed(diff.after)).toBe("");
   if (!after) expect(changed(diff.before)).toBe(before);
   if (!before) expect(changed(diff.after)).toBe(after);
+});
+it("locates added text and removal points in the new text's offsets", () => {
+  const after = "Die neue Probe ist warm.";
+  const { added, removed } = changedRanges("Die alte Probe ist kalt.", after);
+  expect(added.map(({ start, end }) => after.slice(start, end))).toEqual(["neue", "warm"]);
+  expect(removed).toEqual([{ offset: 4, text: "alte" }, { offset: 19, text: "kalt" }]);
+});
+it("reports a continuation as one added range and a pure deletion as one point", () => {
+  const base = "Die Prüfung ist abgeschlossen.";
+  expect(changedRanges(base, base + " Die Werte stimmen.")).toEqual({
+    added: [{ start: base.length, end: base.length + 19 }],
+    removed: [],
+  });
+  expect(changedRanges("Bitte 🙂 sofort prüfen.", "Bitte 🙂 prüfen.")).toEqual({
+    added: [],
+    removed: [{ offset: 9, text: "sofort " }],
+  });
 });

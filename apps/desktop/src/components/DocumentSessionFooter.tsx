@@ -7,7 +7,7 @@ import { documentHistory, type HistoryRow } from "../editor/change-history";
 import { IconChevronDown } from "./icons";
 import { DocumentChangeHistory } from "./DocumentChangeHistory";
 
-export function DocumentSessionFooter({ docId, provider, model, core, refresh, compacting, memoryError, retry, pendingDecisions, onUndo, onJumpTo, locked, visible, onExpand }: {
+export function DocumentSessionFooter({ docId, provider, model, core, refresh, compacting, memoryError, retry, pendingDecisions, onUndo, onJumpTo, onFocusChange, locked, visible, onExpand }: {
   docId: string;
   provider: Provider;
   model?: string;
@@ -19,6 +19,7 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
   pendingDecisions: SessionDecision[];
   onUndo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
   onJumpTo: (row: HistoryRow, remaps: BlockRemap[]) => Promise<void>;
+  onFocusChange?: (rowId?: string) => void;
   locked: boolean;
   visible: boolean;
   onExpand: () => void;
@@ -78,7 +79,7 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
     <button ref={historyButton} type="button" className="session-history" title={t("session.historyHelp")} aria-expanded={historyOpen} aria-controls="document-change-history" onClick={() => { if (historyOpen) closeHistory(); else { onExpand(); setHistoryOpen(true); } }}>
       {t("session.documentSession")}{history?.docId === docId ? ` · ${t(historyModel.rows.length === 1 ? "session.oneChange" : "session.entries", { count: historyModel.rows.length })}` : ""}<IconChevronDown className={historyOpen ? "history-chevron open" : "history-chevron"} />
     </button>
-    {historyOpen && <DocumentChangeHistory key={docId} core={core} refresh={refresh} model={historyModel} loading={historyLoading} loadError={historyError} retryHistory={() => setHistoryReload((value) => value + 1)} locked={locked} close={closeHistory} onUndo={onUndo} onJumpTo={onJumpTo} />}
+    {historyOpen && <DocumentChangeHistory key={docId} core={core} refresh={refresh} model={historyModel} loading={historyLoading} loadError={historyError} retryHistory={() => setHistoryReload((value) => value + 1)} locked={locked} close={closeHistory} onUndo={onUndo} onJumpTo={onJumpTo} onFocusChange={onFocusChange} />}
     <div className="session-context" aria-live="polite">
       {memoryError ? <button className="session-retry" title={memoryError} onClick={retry}>{t("session.retry")}</button> : null}
       <span title={detail} aria-label={t("session.usage")} aria-busy={updating}>

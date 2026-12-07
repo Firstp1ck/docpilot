@@ -37,6 +37,7 @@ import {
 import { EditorCore, type EditorSnapshot } from "../editor/EditorCore";
 import { computeNextZoom } from "../editor/zoom";
 import { readHistoryBlock, resolveBlockId, undoAppliedEdit, UndoRecoveryError, type HistoryRow } from "../editor/change-history";
+import { changedRanges } from "../editor/text-diff";
 import { uniqueDraftSessions } from "../editor/drafts";
 import {
   AutocompleteController,
@@ -318,6 +319,8 @@ export function EditorWorkspace({
     core = useRef<EditorCore | undefined>(undefined),
     completion = useRef<AutocompleteController | undefined>(undefined),
     paragraphHighlight = useRef<SuperDocVisualHandle | undefined>(undefined),
+    changeHighlight = useRef<SuperDocVisualHandle | undefined>(undefined),
+    changeHighlightRow = useRef<string | undefined>(undefined),
     pulseTimer = useRef<number | undefined>(undefined),
     pulseParity = useRef(0),
     highlightBlockIds = useRef<string[]>([]);
@@ -1256,6 +1259,7 @@ export function EditorWorkspace({
   async function undoHistory(row: HistoryRow, remaps: BlockRemap[]) {
     const activeCore = core.current;
     if (!opened || !activeCore || !row.edit || mutating.current || savingRef.current) return;
+    if (changeHighlightRow.current === row.id) clearChangeHighlight();
     mutating.current = true;
     setChanging(true);
     setError("");
@@ -1528,7 +1532,74 @@ export function EditorWorkspace({
       paragraphHighlight.current = undefined;
     }
   }
+  function clearChangeHighlight() {
+    changeHighlightRow.current = undefined;
+    try {
+      changeHighlight.current?.clear();
+    } catch {
+      changeHighlight.current = undefined;
+    }
+  }
+  /**
+   * Paints a history change's added text green and marks where removed text
+   * used to be. Removed text no longer exists in the document, so it cannot be
+   * painted itself; the edge of the neighbouring character carries a red bar
+   * and the history bubble shows the removed words.
+   */
+  function paintChangeHighlight(
+    rowId: string,
+    blocks: { blockId: string; added: { start: number; end: number }[]; removed: number[]; length: number }[],
+  ) {
+    clearChangeHighlight();
+    const instance = editor.current?.getInstance();
+    if (!instance || !readyRef.current) return;
+    const targets = blocks.flatMap(({ blockId, added, removed, length }) => [
+      ...added
+        .filter(({ start, end }) => end > start)
+        .map((range) => ({
+          target: { kind: "text" as const, blockId, range },
+          className: "docpilot-change-added",
+        })),
+      ...removed
+        .filter(() => length > 0)
+        .map((offset) =>
+          offset > 0
+            ? {
+                target: { kind: "text" as const, blockId, range: { start: offset - 1, end: offset } },
+                className: "docpilot-change-removed-after",
+              }
+            : {
+                target: { kind: "text" as const, blockId, range: { start: 0, end: 1 } },
+                className: "docpilot-change-removed-before",
+              },
+        ),
+    ]);
+    if (!targets.length) return;
+    try {
+      // Registering a decoration layer repaints the page and drops the block
+      // highlight painted just before, so the layer is created once and reused.
+      changeHighlight.current ??= instance.ui.decorations.highlight(
+        "docpilot-history-change",
+        { scope: "text" },
+      );
+      changeHighlight.current.replace(targets);
+      changeHighlightRow.current = rowId;
+    } catch {
+      changeHighlight.current = undefined;
+    }
+  }
+  function focusHistoryRow(rowId?: string) {
+    if (changeHighlightRow.current && changeHighlightRow.current !== rowId)
+      clearChangeHighlight();
+  }
   function disposeHighlight() {
+    changeHighlightRow.current = undefined;
+    try {
+      changeHighlight.current?.dispose();
+    } catch {
+      // Ignore cleanup failures after the underlying SuperDoc instance is torn down.
+    }
+    changeHighlight.current = undefined;
     window.clearTimeout(pulseTimer.current);
     pulseTimer.current = undefined;
     highlightBlockIds.current = [];
@@ -1719,9 +1790,27 @@ export function EditorWorkspace({
       const primary = found[0];
       const text = primary.text ?? primary.textPreview ?? "";
       const cont = !row.undone ? row.edit.continuation : undefined;
-      const range = cont && text.slice(cont.offset, cont.offset + cont.suffix.length) === cont.suffix
+      const continued = !!cont && text.slice(cont.offset, cont.offset + cont.suffix.length) === cont.suffix;
+      const range = continued
         ? { start: cont.offset, end: cont.offset + cont.suffix.length }
         : { start: 0, end: text.length };
+      const blockText = (block: (typeof found)[number]) => block.text ?? block.textPreview ?? "";
+      // A continuation records its exact suffix; other edits are diffed against
+      // the paragraph as it reads now, so later typing never shifts the marks.
+      const changed = continued
+        ? [{ blockId: primary.nodeId, added: [range], removed: [], length: text.length }]
+        : !row.edit.before
+          ? found
+              .filter((block) => afterIds.includes(block.nodeId))
+              .map((block) => ({ blockId: block.nodeId, added: [{ start: 0, end: blockText(block).length }], removed: [], length: blockText(block).length }))
+          : row.edit.after.length === 1 && afterIds.includes(primary.nodeId)
+            ? (() => {
+                const diff = changedRanges(row.edit.before!.text, text);
+                return [{ blockId: primary.nodeId, added: diff.added, removed: diff.removed.map((item) => item.offset), length: text.length }];
+              })()
+            : [];
+      if (row.undone) clearChangeHighlight();
+      else paintChangeHighlight(row.id, changed);
       await revealParagraphs(
         found.map((block) => block.nodeId),
         range,
@@ -2544,7 +2633,7 @@ export function EditorWorkspace({
           />
         </section>
       )}
-      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
+      {opened && <DocumentSessionFooter docId={opened.session.id} provider={provider} model={contextModel || undefined} core={ready ? core.current : undefined} refresh={sessionRefresh} compacting={compacting} memoryError={memoryError} retry={() => { void flushDecisions().catch(() => {}); }} pendingDecisions={pendingDecisions.current.filter((item) => item.docId === opened.session.id).map((item) => item.decision)} onUndo={undoHistory} onJumpTo={jumpToHistoryEdit} onFocusChange={focusHistoryRow} locked={locked || !!blocked} visible={visible} onExpand={() => { setPopup(false); setPassive(false); dismissContinuation(); setMenu(undefined); }} />}
       {visible && popup && (
         <aside
           ref={popupRef}
