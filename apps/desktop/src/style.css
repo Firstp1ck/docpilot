@@ -406,6 +406,45 @@ td {
   background: #e7f2eb;
   color: #286442;
 }
+.badge.bad {
+  background: #fbeceb;
+  color: #9a2f29;
+}
+.pi-logins {
+  border-top: 1px solid #e2e9ec;
+  padding-top: 10px;
+  margin-top: 4px;
+}
+.pi-logins h4 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.pi-logins ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.pi-logins li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.pi-logins li > span:first-child {
+  overflow-wrap: anywhere;
+}
+.pi-login-fix p {
+  font-size: 12px;
+  margin: 10px 0 6px;
+}
+.pi-login-fix .command {
+  margin-bottom: 6px;
+}
 .timestamp {
   font-size: 11px;
   color: var(--muted);
@@ -2912,6 +2951,13 @@ body {
 :root[data-theme="dark"] .badge.good {
   background: #183629;
   color: #8ce0b3;
+}
+:root[data-theme="dark"] .badge.bad {
+  background: #3a1f1d;
+  color: #f2a39d;
+}
+:root[data-theme="dark"] .pi-logins {
+  border-top-color: #2b3a42;
 }
 :root[data-theme="dark"] .error {
   background: #331c1a;

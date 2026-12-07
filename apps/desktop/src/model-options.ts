@@ -3,7 +3,8 @@ import type { Provider } from "./api/types";
 // Suggestions, not an account entitlement list. Custom IDs remain supported.
 // Sources: code.claude.com/docs/en/model-config, learn.chatgpt.com/docs/models,
 // antigravity.google/docs/models (checked 2026-12-06), `pi --list-models` 1.8.0
-// (checked 2026-12-07). Pi accepts `provider/id`; any model Pi is signed in for works.
+// (checked 2026-12-07). Pi's list is only a fallback: Settings shows the models from Pi's
+// own `enabledModels` when that setting names any.
 export const modelOptions: Record<Provider, { id: string; label: string }[]> = {
   claude: [
     { id: "opus", label: "Claude Opus" },

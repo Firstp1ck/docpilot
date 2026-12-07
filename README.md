@@ -39,7 +39,7 @@ AI features work through a command-line tool you already have an account for:
 | [Antigravity](https://antigravity.google/) | `agy` |
 | [Pi](https://pi.dev/) | `pi` |
 
-Pi works with any model it is signed in for. Pick one in **Settings → AI provider**, for example `anthropic/claude-sonnet-5-5`, or leave it empty for Pi's default.
+Pi works with any model it is signed in for. **Settings → AI provider** lists the models from `enabledModels` in Pi's `settings.json` (the set you cycle through in Pi) and names Pi's default model. Pick one, enter any other ID as a custom model, or leave it on the default. **Check connections** also lists each Pi login (Anthropic, OpenRouter and so on) as active or not; models whose login isn't active are greyed out, and the card shows the `pi auth login <provider>` command to fix them.
 
 ### Review an AI edit
 

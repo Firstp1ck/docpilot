@@ -55,6 +55,19 @@ def main(provider):
         print('{"loggedIn":true}'); return
     if argv[:2] == ['login', 'status']:
         print('Logged in using fixture account'); return
+    if provider == 'pi' and '--list-models' in argv:
+        assert '--no-extensions' in argv and '--offline' in argv, argv
+        print('provider     model      context  max-out  thinking  images')
+        print('fixture-ok   model-a    1M       128K     yes       yes')
+        print('fixture-ok   model-b    1M       128K     yes       yes')
+        print('fixture-bad  model-c    200K     64K      yes       no')
+        return
+    if provider == 'pi' and argv[:2] == ['auth', 'check']:
+        assert '--credentials' not in argv and '--json' in argv, argv
+        name = argv[argv.index('--provider')+1]
+        if name == 'fixture-ok':
+            print(json.dumps({'status': 'ready', 'provider': name, 'authType': 'oauth'})); return
+        print(json.dumps({'status': 'invalid', 'provider': name, 'reason': 'invalid_state'})); sys.exit(2)
     if '--test-tree' in argv:
         pidfile = Path(argv[argv.index('--test-tree')+1])
         child = subprocess.Popen(['/usr/bin/python3', '-c', 'import subprocess,time; p=subprocess.Popen(["/usr/bin/sleep","60"]); print(p.pid,flush=True); time.sleep(60)'], stdout=subprocess.PIPE)

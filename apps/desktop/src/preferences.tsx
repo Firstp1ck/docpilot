@@ -98,6 +98,11 @@ const en = {
   "app.customModelId": "Custom model ID",
   "app.effort": "Thinking effort",
   "app.providerDefault": "Provider default",
+  "app.providerDefaultNamed": "Provider default ({model})",
+  "app.modelUnavailable": "{model} — {reason}",
+  "app.loginInvalid": "sign-in invalid",
+  "app.loginMissing": "not signed in",
+  "app.piModelsError": "Pi's model settings could not be read, so suggested models are shown. {detail}",
   "app.modelHint":
     "Choose a suggested model or enter a custom ID. Availability depends on your account and CLI. Choices are saved separately for each provider.",
   "app.effortHint":
@@ -169,6 +174,13 @@ const en = {
   "providers.checkingShort": "checking…",
   "providers.checkingDetail": "Checking connection…",
   "providers.readyDetail": "Connection ready.",
+  "providers.piLogins": "Pi logins",
+  "providers.piNoLogins": "Pi has no logins. Run pi and use /login.",
+  "providers.login.ready": "active",
+  "providers.login.invalid": "sign-in invalid",
+  "providers.login.not_ready": "not ready",
+  "providers.piLoginFix": "Sign in again in a terminal:",
+  "providers.copyLoginFix": "Copy sign-in command for {provider}",
   "providers.untestedDetail":
     "Sign in, then click Check connections to qualify this CLI before sending company data.",
   "providers.lastChecked": "Last checked:",
@@ -601,6 +613,11 @@ const de: Record<TranslationKey, string> = {
   "app.customModelId": "Eigene Modell-ID",
   "app.effort": "Denkaufwand",
   "app.providerDefault": "Anbieterstandard",
+  "app.providerDefaultNamed": "Anbieterstandard ({model})",
+  "app.modelUnavailable": "{model} – {reason}",
+  "app.loginInvalid": "Anmeldung ungültig",
+  "app.loginMissing": "nicht angemeldet",
+  "app.piModelsError": "Pis Modelleinstellungen konnten nicht gelesen werden, daher werden vorgeschlagene Modelle angezeigt. {detail}",
   "app.modelHint":
     "Ein vorgeschlagenes Modell wählen oder eine eigene ID eingeben. Die Verfügbarkeit hängt von Ihrem Konto und CLI ab. Die Auswahl wird je Anbieter gespeichert.",
   "app.effortHint":
@@ -673,6 +690,13 @@ const de: Record<TranslationKey, string> = {
   "providers.checkingShort": "prüfe…",
   "providers.checkingDetail": "Verbindung wird geprüft…",
   "providers.readyDetail": "Verbindung bereit.",
+  "providers.piLogins": "Pi-Anmeldungen",
+  "providers.piNoLogins": "Pi hat keine Anmeldungen. Führen Sie pi aus und nutzen Sie /login.",
+  "providers.login.ready": "aktiv",
+  "providers.login.invalid": "Anmeldung ungültig",
+  "providers.login.not_ready": "nicht bereit",
+  "providers.piLoginFix": "Im Terminal erneut anmelden:",
+  "providers.copyLoginFix": "Anmeldebefehl für {provider} kopieren",
   "providers.untestedDetail":
     "Melden Sie sich an und klicken Sie auf „Verbindungen prüfen“, um diese CLI vor dem Senden von Firmendaten zu prüfen.",
   "providers.lastChecked": "Zuletzt geprüft:",

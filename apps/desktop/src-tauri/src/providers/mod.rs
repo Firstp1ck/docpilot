@@ -1,6 +1,8 @@
 pub mod cache;
 pub mod context;
 pub mod install;
+pub mod pi_logins;
+pub mod pi_settings;
 pub mod runner;
 use crate::{
     error::{Error, Result},
@@ -93,6 +95,8 @@ pub struct ProviderStatus {
     pub auth_command: String,
     pub detail: Option<String>,
     pub update_available: bool,
+    /// Pi's per-provider logins; `None` for other tools and when Pi's logins could not be read.
+    pub logins: Option<Vec<pi_logins::PiLogin>>,
 }
 pub fn timestamp() -> u64 {
     SystemTime::now()
@@ -255,6 +259,7 @@ pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
         auth_command: provider.auth_command().into(),
         detail: None,
         update_available: false,
+        logins: None,
     };
     if tokio::time::timeout(Duration::from_secs(5), inspect_status(&mut status, jobs))
         .await
@@ -262,6 +267,33 @@ pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
     {
         status.auth_state = AuthState::Unknown;
         status.detail=Some("Status inspection reached its five-second deadline; sign-in and connection readiness remain unconfirmed".into());
+    } else if provider == Provider::Pi
+        && status.installed_version.is_some()
+        && let Some(executable) = status.executable.clone()
+    {
+        // Separate budget: Pi starts one process per login, and a slow check must not discard
+        // the version information gathered above.
+        match tokio::time::timeout(Duration::from_secs(20), pi_logins::check(&executable, jobs))
+            .await
+        {
+            Ok(Some(logins)) => {
+                status.auth_state = if logins
+                    .iter()
+                    .any(|login| login.state == pi_logins::LoginState::Ready)
+                {
+                    AuthState::SignedIn
+                } else {
+                    AuthState::SignedOut
+                };
+                status.logins = Some(logins);
+            }
+            Ok(None) => {
+                status.detail = Some("Pi's logins could not be listed; Test connection still checks the default model".into());
+            }
+            Err(_) => {
+                status.detail = Some("Checking Pi's logins reached its 20-second deadline; Test connection still checks the default model".into());
+            }
+        }
     }
     status
 }
@@ -298,7 +330,7 @@ async fn inspect_status(status: &mut ProviderStatus, jobs: &Path) {
             return;
         }
     }
-    // Antigravity and Pi have no account-wide status command; a probe confirms sign-in.
+    // Antigravity has no status command; Pi's per-provider logins are checked in `inspect`.
     if matches!(provider, Provider::Claude | Provider::Codex) {
         let args = if provider == Provider::Claude {
             vec!["auth".into(), "status".into(), "--json".into()]

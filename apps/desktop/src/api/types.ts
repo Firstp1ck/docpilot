@@ -8,6 +8,18 @@ export const providerNames: Record<Provider, string> = {
 /** Every supported provider, in display order. */
 export const providers = Object.keys(providerNames) as Provider[];
 export type InstallRoute = "native" | "script";
+/** Models from Pi's own `settings.json`: single-model `enabledModels` entries and the startup default. */
+export interface PiModels {
+  models: string[];
+  defaultModel: string | null;
+}
+/** One Pi model-provider login, as `pi auth check` reports it. */
+export interface PiLogin {
+  provider: string;
+  state: "ready" | "not_ready" | "invalid";
+  authType: string | null;
+  reason: string | null;
+}
 export interface ProviderStatus {
   provider: Provider;
   executable: string | null;
@@ -24,6 +36,8 @@ export interface ProviderStatus {
   authCommand: string;
   detail: string | null;
   updateAvailable?: boolean;
+  /** Pi only; absent or null when the logins could not be read. */
+  logins?: PiLogin[] | null;
 }
 export interface InstallPlan {
   provider: Provider;
@@ -202,6 +216,7 @@ export interface HistoryTurn {
 export interface SessionHistory { turns: HistoryTurn[]; decisions: SessionDecision[] }
 export interface Commands {
   get_default_provider: [undefined, Provider];
+  get_pi_models: [undefined, PiModels];
   set_default_provider: [{ provider: Provider }, void];
   inspect_providers: [undefined, ProviderStatus[]];
   update_provider: [{ provider: Provider; requestId: string }, ProviderStatus];

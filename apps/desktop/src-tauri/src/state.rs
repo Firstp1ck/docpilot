@@ -499,7 +499,9 @@ impl AppState {
                 status.detail = None;
             }
             Err(e) => {
-                if e.code == "signed_out" {
+                // A Pi probe failure covers only its default model's login; the per-login check
+                // already decided whether Pi has any usable sign-in.
+                if e.code == "signed_out" && status.logins.is_none() {
                     status.auth_state = AuthState::SignedOut;
                 }
                 status.health_state = match e.code.as_str() {
@@ -785,7 +787,7 @@ impl AppState {
                         }
                         _ => HealthState::Offline,
                     };
-                    if e.code == "signed_out" {
+                    if e.code == "signed_out" && status.logins.is_none() {
                         status.auth_state = AuthState::SignedOut;
                     }
                     status.detail = Some(e.message.clone());

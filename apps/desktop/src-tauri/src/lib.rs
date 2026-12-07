@@ -28,6 +28,26 @@ fn set_default_provider(state: State<'_, AppState>, provider: Provider) -> Resul
     state.set_default_provider(provider)
 }
 
+/// Models from Pi's own settings, read on each call so edits to Pi's config show up without a
+/// restart.
+#[tauri::command]
+async fn get_pi_models() -> Result<providers::pi_settings::PiModels> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(std::path::PathBuf::from);
+    match providers::pi_settings::agent_dir(
+        std::env::var_os("PI_CODING_AGENT_DIR"),
+        home.as_deref(),
+    ) {
+        Some(dir) => {
+            tauri::async_runtime::spawn_blocking(move || providers::pi_settings::read(&dir))
+                .await
+                .map_err(|error| {
+                    Error::new("pi_settings", format!("Pi settings read failed: {error}"))
+                })?
+        }
+        None => Ok(Default::default()),
+    }
+}
 #[tauri::command]
 async fn inspect_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatus>> {
     state.inspect_providers().await
@@ -468,6 +488,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_default_provider,
             set_default_provider,
+            get_pi_models,
             inspect_providers,
             install_provider,
             update_provider,

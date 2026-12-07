@@ -335,6 +335,11 @@ export function createDemoBridge(
     ) => Commands[K][1] | Promise<Commands[K][1]>;
   } = {
     get_default_provider: () => data.defaultProvider ?? "claude",
+    get_pi_models: () => ({
+      models: ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.2-sol", "lmstudio/qwen4-35b-a3b", "openai/gpt-6-astra"],
+      // Pi starts with the first enabledModels entry, as the native reader reports.
+      defaultModel: "anthropic/claude-opus-5-5",
+    }),
     set_default_provider: ({provider}) => {
       if (!providers.includes(provider)) failure("provider", "Unknown provider");
       invalidate(); data.defaultProvider = provider; persist();
@@ -371,6 +376,15 @@ export function createDemoBridge(
           lastChecked: Math.floor(Date.now() / 1000),
           detail:
             "Demo connection ready. Real CLI qualification is required in the desktop app.",
+          // One expired login shows how the desktop app reports Pi's per-provider sign-ins.
+          ...(provider === "pi" && {
+            logins: [
+              { provider: "anthropic", state: "ready", authType: "oauth", reason: null },
+              { provider: "lmstudio", state: "ready", authType: "api_key", reason: null },
+              { provider: "openai", state: "invalid", authType: null, reason: "invalid_state" },
+              { provider: "openai-codex", state: "ready", authType: "oauth", reason: null },
+            ],
+          }),
         });
         persist();
         return structuredClone(status(provider));

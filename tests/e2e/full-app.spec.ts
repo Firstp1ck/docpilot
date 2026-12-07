@@ -2708,6 +2708,39 @@ test("inference settings persist separately by purpose and provider and reach wr
 
 });
 
+test("Pi model choices come from Pi's own enabledModels and name its default", async ({ page }) => {
+  await activate(page, true);
+  await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
+  await settings(page, "AI provider");
+  await page.getByRole("combobox", { name: "Default AI provider", exact: true }).selectOption("pi");
+  const ai = page.getByRole("group", { name: "AI edits & questions", exact: true });
+  const model = ai.getByRole("combobox", { name: "Model", exact: true });
+  await expect(model.locator("option")).toHaveText([
+    "Provider default (anthropic/claude-opus-5-5)",
+    "anthropic/claude-opus-5-5",
+    "openai-codex/gpt-6.2-sol",
+    "lmstudio/qwen4-35b-a3b",
+    "openai/gpt-6-astra — sign-in invalid",
+    "Custom model…",
+  ]);
+  await expect(model.locator('option[value="openai/gpt-6-astra"]')).toBeDisabled();
+  await expect(model.locator('option[value="anthropic/claude-opus-5-5"]')).toBeEnabled();
+  const card = page.getByRole("article", { name: "Pi", exact: true });
+  const logins = card.getByRole("region", { name: "Pi logins", exact: true });
+  await expect(logins.getByRole("listitem")).toHaveText([
+    /^anthropic\s*active$/,
+    /^lmstudio\s*active$/,
+    /^openai-codex\s*active$/,
+    /^openai\s*sign-in invalid$/,
+  ]);
+  await expect(card.locator("code", { hasText: "pi auth login openai" })).toBeVisible();
+  await card.getByRole("button", { name: "Copy sign-in command for openai" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("pi auth login openai");
+  await model.selectOption("lmstudio/qwen4-35b-a3b");
+  await expect(model).toHaveValue("lmstudio/qwen4-35b-a3b");
+  await expect(ai.getByRole("textbox", { name: "Custom model ID" })).toHaveCount(0);
+  await shot(page, "pi-config-models");
+});
 test("inference settings remain usable in German dark mode on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await activate(page, true);

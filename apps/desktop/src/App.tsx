@@ -577,7 +577,10 @@ function AppShell() {
                             </div>
                           </div>
                         </div>
-                        <InferenceSettings provider={provider} />
+                        <InferenceSettings
+                          provider={provider}
+                          logins={statuses.find((s) => s.provider === provider)?.logins}
+                        />
                         <p className="automatic-disclosure">
                           {t("app.autoDisclosure", {
                             provider: providerNames[provider],

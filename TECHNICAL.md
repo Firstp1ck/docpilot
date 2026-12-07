@@ -19,7 +19,7 @@ Paths below are relative to the repository root. `src-tauri/` means `apps/deskto
 
 ## Architecture
 
-DocPilot is a Tauri 2 app. The webview runs React and the SuperDoc editor. The Rust core owns every file on disk, every AI process and every check that decides whether AI output may reach the document. AI runs through the user's own command-line tools (Claude Code, Codex or Antigravity); DocPilot never calls a model API directly.
+DocPilot is a Tauri 2 app. The webview runs React and the SuperDoc editor. The Rust core owns every file on disk, every AI process and every check that decides whether AI output may reach the document. AI runs through the user's own command-line tools (Claude Code, Codex, Antigravity or Pi); DocPilot never calls a model API directly.
 
 ```text
 React + SuperDoc (webview)  --Tauri commands-->  Rust core  --stdin/stdout-->  provider CLI
@@ -199,6 +199,8 @@ AI output passes several checks before anything is shown:
 
 The context window comes from, in order: what the CLI reported for the last request, the Codex model catalog, a built-in table and the window learned during the probe. For Codex's default model, DocPilot reads `~/.codex/models_cache.json` and picks the visible model with the lowest priority, which is the one Codex itself chooses. The built-in table is a fallback that was last checked on 2026-12-06. An unknown model gets no window, and the footer shows it as unknown. Pi's window stays unknown: the same model ID has different limits behind different Pi providers, and Pi's events don't report one. Pi requests are therefore not compacted ahead of time; a reported overflow still triggers the compaction retry below.
 
+Pi's model choices in Settings come from its agent directory's `settings.json` (`PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`), read each time the settings open. Every `enabledModels` entry without glob characters is offered as is, minus any `:<thinking>` suffix, because `--model` accepts the same IDs and patterns. Glob entries such as `anthropic/*` cover several models and are skipped. The "Provider default" option names the model Pi starts with: the first `enabledModels` entry when that setting is present, otherwise `defaultProvider`/`defaultModel` (Pi 1.8.0 `findInitialModel`). The connection probe passes no model, so it tests that startup model. Project settings are ignored on purpose: DocPilot runs Pi in an empty job directory, where they never apply. When the file names no models, the built-in suggestions are shown instead.
+
 When the transcript would exceed 95% of the window minus 16,384 reserved tokens, DocPilot summarizes older turns. It cuts only between complete turns, keeps about 20,000 tokens of recent history and sends the older part to the same provider with [Pi's](https://github.com/earendil-works/pi) compaction prompts from `third-party/pi/`. The summary is stored as a checkpoint in the transcript; the raw history stays on disk. Tokens are estimated as UTF-16 length divided by four.
 
 If the CLI still reports a context overflow, DocPilot compacts once more and retries once. Requests that cannot fit fail with `context_limit`.
@@ -266,7 +268,7 @@ DocPilot looks for `claude`, `codex`, `agy` and `pi` on `PATH`, in common user i
 | Claude Code | `claude auth status --json` |
 | Codex | `codex login status` |
 | Antigravity | none; status stays unknown until a probe succeeds |
-| Pi | none; Pi signs in per model provider, so status stays unknown until a probe succeeds |
+| Pi | per provider: `pi --offline --no-extensions --list-models` names the providers Pi holds credentials for, then `pi auth check --provider <p> --json` reports each as ready, not ready or invalid (OAuth tokens are refreshed as a real request would). Pi counts as signed in when any login is ready. Both commands run in the isolated request environment, so keys that only exist in the shell environment are not counted, and `--credentials` is never passed. A failed probe of the default model does not mark the whole of Pi signed out |
 
 A connection is `Ready` only after a successful probe. A new executable or version drops the earlier probe result.
 

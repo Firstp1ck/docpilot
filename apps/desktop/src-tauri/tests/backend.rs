@@ -2086,6 +2086,35 @@ else:
 }
 
 #[tokio::test]
+async fn pi_logins_list_each_provider_with_its_checked_state() {
+    use providers::pi_logins::{LoginState, PiLogin, check};
+    let temp = tempfile::tempdir().unwrap();
+    let logins = check(
+        &root().join("tests/fixtures/fake-clis/pi"),
+        &temp.path().join("jobs"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        logins,
+        vec![
+            PiLogin {
+                provider: "fixture-ok".into(),
+                state: LoginState::Ready,
+                auth_type: Some("oauth".into()),
+                reason: None,
+            },
+            PiLogin {
+                provider: "fixture-bad".into(),
+                state: LoginState::Invalid,
+                auth_type: None,
+                reason: Some("invalid_state".into()),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
 async fn inference_options_reach_each_cli_and_validate_request_contract() {
     use providers::ThinkingEffort;
     let temp = tempfile::tempdir().unwrap();

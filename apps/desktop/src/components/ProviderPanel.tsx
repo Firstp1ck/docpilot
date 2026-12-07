@@ -3,6 +3,7 @@ import {
   api,
   providerNames,
   type Provider,
+  type PiLogin,
   type ProviderStatus,
 } from "../api";
 import { usePreferences, type TranslationKey } from "../preferences";
@@ -104,6 +105,57 @@ export function ProviderPanel({
     </section>
   );
 }
+function PiLogins({ logins }: { logins: PiLogin[] }) {
+  const { t } = usePreferences();
+  const ordered = [...logins].sort(
+    (a, b) => Number(b.state === "ready") - Number(a.state === "ready"),
+  );
+  const broken = ordered.filter((login) => login.state !== "ready");
+  return (
+    <section className="pi-logins" aria-label={t("providers.piLogins")}>
+      <h4>{t("providers.piLogins")}</h4>
+      {logins.length === 0 ? (
+        <p className="muted">{t("providers.piNoLogins")}</p>
+      ) : (
+        <ul>
+          {ordered.map((login) => (
+            <li key={login.provider}>
+              <span>{login.provider}</span>
+              <span
+                className={
+                  login.state === "ready"
+                    ? "badge good"
+                    : login.state === "invalid"
+                      ? "badge bad"
+                      : "badge"
+                }
+              >
+                {t(`providers.login.${login.state}` as TranslationKey)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {broken.length > 0 && (
+        <div className="pi-login-fix">
+          <p className="muted">{t("providers.piLoginFix")}</p>
+          {broken.map((login) => {
+            const command = `pi auth login ${login.provider}`;
+            return (
+              <div className="command" key={login.provider}>
+                <code>{command}</code>
+                <CopyButton
+                  text={command}
+                  label={t("providers.copyLoginFix", { provider: login.provider })}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 function ProviderCard({
   status,
   onStatus,
@@ -170,6 +222,7 @@ function ProviderCard({
               ? t("providers.readyDetail")
               : t("providers.untestedDetail")))}
       </p>
+      {!checking && status.logins && <PiLogins logins={status.logins} />}
       <p className="timestamp">
         {t("providers.lastChecked")}{" "}
         {status.lastChecked
