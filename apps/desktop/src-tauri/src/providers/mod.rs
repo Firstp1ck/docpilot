@@ -7,7 +7,7 @@ pub mod pi_settings;
 pub mod runner;
 use crate::{
     error::{Error, Result},
-    storage::{atomic_write, private_dir},
+    storage::private_dir,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -514,6 +514,20 @@ pub fn codex_compatible_schema(schema: &Value) -> (Value, bool) {
     }
 }
 
+/// Writes an ephemeral control file inside `Adapter::controls` via staged replacement
+/// (keeping private 0600 permissions and atomic rename) without fsync, because the
+/// directory is removed when the adapter drops and has no crash-recovery role.
+fn write_control_file(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing parent directory"))?;
+    let mut stage = tempfile::NamedTempFile::new_in(parent)?;
+    stage.write_all(data)?;
+    stage.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 impl Adapter {
     pub fn policy_fingerprint(&self) -> Result<String> {
         let root = self
@@ -637,16 +651,16 @@ impl Adapter {
         } else {
             (schema.clone(), false)
         };
-        atomic_write(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
+        write_control_file(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
         let policy = controls.path().join("deny-policy.json");
-        atomic_write(
+        write_control_file(
             &policy,
             &serde_json::to_vec(
                 &json!({"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]},"toolPermission":"strict"}),
             )?,
         )?;
         let instructions = controls.path().join("system-prompt.md");
-        atomic_write(&instructions, system_prompt().as_bytes())?;
+        write_control_file(&instructions, system_prompt().as_bytes())?;
         let instructions = instructions
             .to_str()
             .ok_or_else(|| Error::new("path", "Non-UTF-8 application path"))?;
@@ -836,7 +850,7 @@ impl Adapter {
         } else {
             (schema.clone(), false)
         };
-        atomic_write(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
+        write_control_file(&schema_path, &serde_json::to_vec(&wire_schema)?)?;
         self.codex_wire_schema = (self.provider == Provider::Codex).then_some(wire_schema);
         self.unwrap_response = unwrap_response;
         Ok(())
