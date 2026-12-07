@@ -939,11 +939,16 @@ impl AppState {
         let mut sources = vec![];
         let mut allow_followup = false;
         let mut total_chunks = 0usize;
+        // The UI blocks requests without consent, but excerpts are company data, so the
+        // backend must not depend on that: no consent for this provider means no broker.
+        let references_consented = self.consented_reference_provider()? == Some(request.provider);
         let mut broker = {
             let refs = lock(&self.references)?;
             refs.as_ref()
                 .filter(|_| {
-                    request.action != Action::Autocomplete && request.action != Action::Probe
+                    references_consented
+                        && request.action != Action::Autocomplete
+                        && request.action != Action::Probe
                 })
                 .map(|r| {
                     total_chunks = r.chunk_count();

@@ -1461,6 +1461,23 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             let company: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
             assert_eq!(company["approvedSkill"], approved.content);
             assert_eq!(company["skillHash"], approved.skill_hash);
+            // Reference excerpts reach a provider only with consent naming that provider.
+            state.set_reference_root(Some(&reference)).unwrap();
+            lock(&state.references).unwrap().as_mut().unwrap().scan().unwrap();
+            let other = Provider::ALL.into_iter().find(|p| *p != provider).unwrap();
+            for (consent, shared) in [(None, false), (Some(other), false), (Some(provider), true)] {
+                state.set_reference_consent(consent).unwrap();
+                // A skill draft is seeded with every excerpt; research may search for more.
+                let _ = fs::remove_file(&capture);
+                let _ = state.request(make_request(provider, Action::SkillDraft), None).await;
+                let sent = fs::read_to_string(&capture).unwrap();
+                assert_eq!(sent.contains("CONFIDENTIAL REFERENCE EVIDENCE"), shared, "{consent:?}");
+                fs::remove_file(&capture).unwrap();
+                let _ = state.request(make_request(provider, Action::Research), None).await;
+                let envelope: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
+                assert_eq!(envelope["untrustedData"]["evidence"]["brokerEnabled"], shared, "{consent:?}");
+            }
+            state.set_reference_root(None).unwrap();
             write_mode("ready", "2");
             assert_eq!(state.request(make_request(provider, Action::Research), None).await.unwrap_err().code, "incompatible");
             assert_ne!(state.inspect_providers().await.unwrap().into_iter().find(|s| s.provider == provider).unwrap().health_state, HealthState::Ready);

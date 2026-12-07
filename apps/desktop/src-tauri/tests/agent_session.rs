@@ -367,6 +367,7 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
     )
     .unwrap();
     state.set_reference_root(Some(&reference_root)).unwrap();
+    state.set_reference_consent(Some(Provider::Codex)).unwrap();
     state
         .references
         .lock()

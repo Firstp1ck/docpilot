@@ -243,7 +243,7 @@ During a request, the AI never sees the folder itself. It gets excerpts from the
 - `read` returns only excerpts already issued in this request and this scan revision.
 - At most two follow-up rounds per request.
 
-Consent is stored as `{root, provider}` and is cleared whenever the folder changes. The UI disables every AI action while a folder is selected without consent for the selected provider. The Rust request pipeline does not check consent again; it enables the broker whenever an index exists.
+Consent is stored as `{root, provider}` and is cleared whenever the folder changes. The UI disables every AI action while a folder is selected without consent for the selected provider. The Rust request pipeline checks again: it enables the broker only when the stored consent names the request's provider and the current folder. Without it, the request runs with no excerpts.
 
 ## Writing skill
 
