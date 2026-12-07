@@ -34,6 +34,7 @@ regex = "=1.13.2"
 cap-std = "=4.0.3"
 cap-fs-ext = "=4.0.3"
 process-wrap = { version = "=11.0.0", features = ["tokio1"] }
+pdf-extract = "=0.12.1"
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "stream"] }
 
 [target.'cfg(unix)'.dependencies]

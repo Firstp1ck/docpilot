@@ -1161,6 +1161,8 @@ test("native serialized ready checkpoint is visibly resumable after process rest
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        // The real runtime registers IPC callbacks (used by Channel); a stub id is enough here.
+        transformCallback: () => 0,
         invoke: async (command: string) => {
           switch (command) {
             case "get_default_provider":
@@ -1290,6 +1292,8 @@ test("switching resumed drafts retains prior sessions and damaged drafts direct 
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        // The real runtime registers IPC callbacks (used by Channel); a stub id is enough here.
+        transformCallback: () => 0,
         invoke: async (command: string, args?: { sessionId: string }) => {
           switch (command) {
             case "get_default_provider":
@@ -2581,6 +2585,8 @@ test("unavailable native reference directory displays its full path and disables
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        // The real runtime registers IPC callbacks (used by Channel); a stub id is enough here.
+        transformCallback: () => 0,
         invoke: async (command: string) => {
           switch (command) {
             case "get_default_provider": return "claude";
@@ -2674,6 +2680,8 @@ test("restored native reference scan warnings stay visible before sharing is app
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        // The real runtime registers IPC callbacks (used by Channel); a stub id is enough here.
+        transformCallback: () => 0,
         invoke: async (command: string) => {
           switch (command) {
             case "get_default_provider": return "claude";
@@ -4215,4 +4223,62 @@ test("agent activity pill shows what runs, its stage and elapsed time, and clear
   await pill.screenshot({ path: `${appEvidence}/agent-activity-pill-dark.png`, animations: "disabled" });
   await page.evaluate(() => (window as unknown as { releaseRuns: () => void }).releaseRuns());
   await expect(pill).toBeHidden();
+});
+
+test("context files: browse several DOCX and PDF files, drop more, remove one and send them with questions", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await compose(page);
+  const dialog = page.getByRole("dialog", { name: "Inline AI composer" });
+  const files = dialog.getByRole("group", { name: "Context files" });
+  await expect(files).toContainText("Add DOCX or PDF files as reference.");
+  const chooser = page.waitForEvent("filechooser");
+  await files.getByRole("button", { name: "Add DOCX or PDF files to the AI context" }).click();
+  await (await chooser).setFiles([
+    { name: "brief.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 brief") },
+    {
+      name: "policy.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("PK policy"),
+    },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
+  ]);
+  await expect(files.getByRole("listitem").filter({ hasText: "brief.pdf" })).toContainText("PDF · 1 p.");
+  await expect(files).toContainText("policy.docx");
+  await expect(files).not.toContainText("notes.txt");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Not added: notes.txt (Only DOCX and PDF files can be attached)" }),
+  ).toBeVisible();
+  await expect(files).toContainText("Their text is sent to Claude Code with each chat or edit.");
+
+  // Dropping a file anywhere on the window shows what will happen, then attaches it.
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["appendix"], "appendix.pdf", { type: "application/pdf" }));
+    return data;
+  });
+  await page.dispatchEvent("body", "dragenter", { dataTransfer: transfer });
+  await expect(page.locator(".file-drop-overlay")).toContainText("Add to the AI context");
+  await shot(page, "context-files-drop", false);
+  await page.dispatchEvent("body", "drop", { dataTransfer: transfer });
+  await expect(page.locator(".file-drop-overlay")).toBeHidden();
+  await expect(files).toContainText("appendix.pdf");
+
+  await files.getByRole("button", { name: "Remove policy.docx from the AI context" }).click();
+  await expect(files).not.toContainText("policy.docx");
+  await shot(page, "context-files-composer", false);
+
+  await dialog.getByRole("button", { name: "Ask", exact: true }).first().click();
+  await dialog.getByRole("textbox", { name: "AI instruction" }).fill("What do the attached files say?");
+  await dialog.locator(".popover-footer").getByRole("button", { name: "Ask", exact: true }).click();
+  const answer = page.getByRole("dialog", { name: "AI response" });
+  await expect(answer).toContainText("Context files used: brief.pdf, appendix.pdf.");
+  // The follow-up composer keeps the files and can add more.
+  const followUp = answer.getByRole("group", { name: "Context files" });
+  await expect(followUp).toContainText("brief.pdf");
+  await expect(followUp.getByRole("button", { name: "Add DOCX or PDF files to the AI context" })).toBeVisible();
+  await shot(page, "context-files-follow-up", false);
+  await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
+  await expect(followUp).toContainText("appendix.pdf");
+  await shot(page, "context-files-follow-up-dark", false);
 });

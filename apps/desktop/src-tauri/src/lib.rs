@@ -1,4 +1,5 @@
 pub mod agent_session;
+pub mod attachments;
 pub mod documents;
 pub mod error;
 pub mod prompt;
@@ -176,6 +177,75 @@ fn scan_references(state: State<'_, AppState>) -> Result<references::ScanReport>
         .as_mut()
         .ok_or_else(|| Error::new("references", "Choose a reference root first"))?
         .scan()
+}
+/// Opens a native multi-file picker for DOCX and PDF files; `None` when cancelled.
+#[tauri::command]
+async fn attach_context_files(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Option<attachments::AttachResult>> {
+    lock(&state.documents)?.get(&doc_id)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Add files to the AI context")
+            .add_filter("Word or PDF document", &["docx", "pdf"])
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|_| Error::new("dialog", "File dialog failed"))?;
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let paths = selected
+        .into_iter()
+        .map(|path| {
+            path.into_path()
+                .map_err(|_| Error::new("dialog", "Choose local files"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    state.attach_files(&doc_id, paths).await.map(Some)
+}
+/// Attaches the files of a window drop that Rust recorded, identified by the id it sent.
+#[tauri::command]
+async fn attach_dropped_context_files(
+    state: State<'_, AppState>,
+    doc_id: String,
+    drop_id: u64,
+) -> Result<attachments::AttachResult> {
+    lock(&state.documents)?.get(&doc_id)?;
+    let paths = lock(&state.drops)?.take(drop_id)?;
+    state.attach_files(&doc_id, paths).await
+}
+#[tauri::command]
+fn remove_context_file(
+    state: State<'_, AppState>,
+    doc_id: String,
+    file_id: String,
+) -> Result<Vec<attachments::AttachmentWire>> {
+    let mut attachments = lock(&state.attachments)?;
+    attachments.remove(&doc_id, &file_id)?;
+    Ok(attachments.list(&doc_id))
+}
+#[tauri::command]
+fn list_context_files(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> Result<Vec<attachments::AttachmentWire>> {
+    Ok(lock(&state.attachments)?.list(&doc_id))
+}
+/// Streams file-drag events to the webview. A channel needs no event-plugin permission, and
+/// the webview only ever learns names and a drop id.
+#[tauri::command]
+fn watch_file_drops(
+    state: State<'_, AppState>,
+    events: Channel<attachments::DropEvent>,
+) -> Result<()> {
+    lock(&state.drops)?.watch(std::sync::Arc::new(move |event| {
+        let _ = events.send(event);
+    }));
+    Ok(())
 }
 #[tauri::command]
 fn get_skill_state(state: State<'_, AppState>) -> Result<SkillState> {
@@ -478,7 +548,7 @@ fn get_diagnostics(state: State<'_, AppState>) -> Result<Value> {
     let consented_provider = state.consented_reference_provider()?;
     let references = lock(&state.references)?;
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":references.as_ref().map(|r|r.display_root.clone()).or_else(|| configured.map(|path| path.to_string_lossy().into_owned())),"referenceAvailable":references.is_some(),"referenceConsentedProvider":consented_provider,"referenceReport":references.as_ref().map(references::References::scan_report),"pdfExtraction":"unavailable","windowsQualification":"not executed on Linux"}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"sessionCount":lock(&state.documents)?.list().len(),"providers":lock(&state.statuses)?.values().cloned().collect::<Vec<_>>(),"hasApprovedSkill":lock(&state.skills)?.active()?.is_some(),"referenceRoot":references.as_ref().map(|r|r.display_root.clone()).or_else(|| configured.map(|path| path.to_string_lossy().into_owned())),"referenceAvailable":references.is_some(),"referenceConsentedProvider":consented_provider,"referenceReport":references.as_ref().map(references::References::scan_report),"pdfExtraction":"context files only","windowsQualification":"not executed on Linux"}),
     )
 }
 pub fn run() {
@@ -489,6 +559,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(drag) = event {
+                let state = window.state::<AppState>();
+                if let Ok(mut drops) = lock(&state.drops) {
+                    match drag {
+                        tauri::DragDropEvent::Enter { paths, .. } => drops.enter(paths),
+                        tauri::DragDropEvent::Drop { paths, .. } => drops.dropped(paths.clone()),
+                        tauri::DragDropEvent::Leave => drops.leave(),
+                        _ => {}
+                    }
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
                 if !state.allow_close.load(Ordering::SeqCst)
@@ -511,6 +592,11 @@ pub fn run() {
             open_auth_terminal,
             select_reference_root,
             scan_references,
+            attach_context_files,
+            attach_dropped_context_files,
+            remove_context_file,
+            list_context_files,
+            watch_file_drops,
             clear_reference_root,
             set_reference_consent,
             get_skill_state,

@@ -6,7 +6,11 @@ import type {
   AiRequest,
   AiResponse,
   AiProgress,
+  AttachResult,
+  ContextFile,
+  ContextFileRejection,
   ContextStatus,
+  FileDropEvent,
   HistoryTurn,
   SessionDecision,
   ApprovedSkill,
@@ -178,6 +182,60 @@ export function createDemoBridge(
     failure("session", "The document session is unavailable. Open it again.");
   const wait = (ms = 180) =>
     new Promise<void>((resolve) => setTimeout(resolve, ms));
+  // Context files live in memory only, as in the native app. Extraction is simulated.
+  const contextFiles = new Map<string, (ContextFile & { key: string })[]>();
+  const pendingDrops = new Map<number, File[]>();
+  let nextDrop = 0;
+  const contextKind = (name: string) =>
+    /\.docx$/i.test(name) ? "docx" : /\.pdf$/i.test(name) ? "pdf" : null;
+  const demoExtract = (name: string) => `Demo text extracted from ${name}.`;
+  const listContextFiles = (docId: string): ContextFile[] =>
+    (contextFiles.get(docId) ?? []).map(({ key: _key, ...file }) => file);
+  const attachDemoFiles = (docId: string, files: File[]): AttachResult => {
+    document(docId);
+    const list = contextFiles.get(docId) ?? [];
+    const rejected: ContextFileRejection[] = [];
+    let added = 0;
+    for (const file of files) {
+      const kind = contextKind(file.name);
+      const key = `${file.name}:${file.size}:${file.lastModified}`;
+      const reject = (code: string, message: string) =>
+        rejected.push({ name: file.name, code, message });
+      if (!kind) reject("unsupported_attachment", "Only DOCX and PDF files can be attached");
+      else if (file.size > 25 * 1024 * 1024) reject("file_limit", "Context files may be at most 25 MiB");
+      else if (list.some((item) => item.key === key)) reject("duplicate_attachment", "This file is already attached");
+      else if (list.length >= 20) reject("attachment_limit", "A document can have at most 20 context files");
+      else {
+        list.push({
+          id: crypto.randomUUID(),
+          name: file.name,
+          kind,
+          pages: kind === "pdf" ? 1 : null,
+          chars: demoExtract(file.name).length,
+          key,
+        });
+        added++;
+      }
+    }
+    contextFiles.set(docId, list);
+    return { files: listContextFiles(docId), added, rejected };
+  };
+  const pickFiles = () =>
+    new Promise<File[] | null>((resolve) => {
+      const input = globalThis.document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.accept = ".docx,.pdf";
+      input.hidden = true;
+      const settle = (files: File[] | null) => {
+        input.remove();
+        resolve(files);
+      };
+      input.addEventListener("change", () => settle(input.files?.length ? [...input.files] : null), { once: true });
+      input.addEventListener("cancel", () => settle(null), { once: true });
+      globalThis.document.body.append(input);
+      input.click();
+    });
   async function ai(request: AiRequest, draft?: string, onProgress?: (event: AiProgress) => void): Promise<AiResponse> {
     if (request.docId) document(request.docId);
     const approved = draft
@@ -212,6 +270,10 @@ export function createDemoBridge(
       const evidence =
         scanned && !["autocomplete", "probe"].includes(request.action)
           ? sources
+          : [];
+      const attached =
+        request.docId && ["chat", "edit", "formatting", "research"].includes(request.action)
+          ? listContextFiles(request.docId).map((file) => file.name)
           : [];
       let output: unknown;
       if (request.action === "skill_draft") {
@@ -295,7 +357,8 @@ export function createDemoBridge(
               ? "Review the result before release."
               : request.action === "probe"
                 ? "DOCPILOT_READY"
-                : "Release approval requires the quality lead. Urgent safety corrections require two independent reviewers.",
+                : "Release approval requires the quality lead. Urgent safety corrections require two independent reviewers." +
+                  (attached.length ? ` Context files used: ${attached.join(", ")}.` : ""),
           sources: evidence.map((s) => s.id),
         };
       validate(
@@ -460,6 +523,26 @@ export function createDemoBridge(
         notice: null,
       };
     },
+    attach_context_files: async ({ docId }) => {
+      document(docId);
+      const files = await pickFiles();
+      return files ? attachDemoFiles(docId, files) : null;
+    },
+    attach_dropped_context_files: ({ docId, dropId }) => {
+      const files = pendingDrops.get(dropId);
+      if (!files)
+        failure("drop_expired", "These dropped files are no longer available; drop them again");
+      pendingDrops.delete(dropId);
+      return attachDemoFiles(docId, files!);
+    },
+    remove_context_file: ({ docId, fileId }) => {
+      const list = contextFiles.get(docId) ?? [];
+      const index = list.findIndex((file) => file.id === fileId);
+      if (index < 0) failure("attachment", "This context file is no longer attached");
+      list.splice(index, 1);
+      return listContextFiles(docId);
+    },
+    list_context_files: ({ docId }) => listContextFiles(docId),
     get_skill_state: () =>
       structuredClone({ ...data.skill, systemPrompt: data.skill.systemPrompt ?? null }),
     save_system_prompt: ({ text }) => {
@@ -636,7 +719,7 @@ export function createDemoBridge(
       referenceConsentedProvider: rootSelected
         ? (data.referenceConsentedProvider ?? null)
         : null,
-      pdfExtraction: "unavailable",
+      pdfExtraction: "context files only",
       windowsQualification: "not executed on Linux",
     }),
   };
@@ -680,6 +763,57 @@ export function createDemoBridge(
       } finally {
         jobs.delete(requestId);
       }
+    },
+    watchFileDrops: (handler: (event: FileDropEvent) => void) => {
+      if (typeof window === "undefined") return () => {};
+      // Only drags that carry files are handled, so text dragged inside the editor is untouched.
+      const carriesFiles = (event: DragEvent) =>
+        !!event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+      let depth = 0;
+      const enter = (event: DragEvent) => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        if (depth++ > 0) return;
+        const items = [...event.dataTransfer!.items].filter((item) => item.kind === "file");
+        handler({
+          type: "enter",
+          files: items.length,
+          supported: items.filter((item) =>
+            ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(item.type),
+          ).length,
+        });
+      };
+      const over = (event: DragEvent) => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer!.dropEffect = "copy";
+      };
+      const leave = (event: DragEvent) => {
+        if (!carriesFiles(event) || --depth > 0) return;
+        depth = 0;
+        handler({ type: "leave" });
+      };
+      const drop = (event: DragEvent) => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        depth = 0;
+        const files = [...event.dataTransfer!.files];
+        const dropId = ++nextDrop;
+        pendingDrops.clear();
+        pendingDrops.set(dropId, files);
+        handler({
+          type: "drop",
+          dropId,
+          names: files.map((file) => file.name),
+          supported: files.filter((file) => contextKind(file.name)).length,
+        });
+      };
+      const listeners = [["dragenter", enter], ["dragover", over], ["dragleave", leave], ["drop", drop]] as const;
+      for (const [name, listener] of listeners) window.addEventListener(name, listener, true);
+      return () => {
+        for (const [name, listener] of listeners) window.removeEventListener(name, listener, true);
+      };
     },
     generateSkillDraft: async (request, progress) => {
       progress({

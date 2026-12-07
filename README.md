@@ -89,6 +89,7 @@ Pi works with any model it is signed in for. **Settings → AI provider** lists 
 - **Chat about the document.** Ask questions and get answers in a chat thread beside the text, with follow-ups and Markdown formatting.
 - **Change history with undo.** Every accepted AI edit is listed with its instruction, model and a before/after view. You can undo an older edit and keep the later ones.
 - **Continuation suggestions.** DocPilot can suggest how a sentence continues, shown in grey until you accept it.
+- **Context files.** Drag DOCX or PDF files onto the window, or press **+** to pick several, and the AI reads them alongside your document.
 - **Reference folders.** Point DocPilot at sample documents so the AI can match their style. Nothing is shared until you approve it for the selected AI tool.
 - **Prompt templates.** Save instructions you use often and insert them from a dropdown.
 - **Sessions survive restarts.** Reopening the same document brings back its working copy, conversation and edit history.
@@ -155,6 +156,17 @@ The **Templates** dropdown inserts saved instructions, including the built-in **
 
 Open the AI composer and choose **Ask**. The answer opens in a chat panel beside the document. Type follow-up questions at the bottom of the panel. Ask never changes the document.
 
+### Add context files
+
+Give the AI other documents to work from, such as a brief, a policy or last year's report:
+
+- Drag one or more `.docx` or `.pdf` files onto the window while a document is open, or
+- press **+** (**Add files**) above the instruction field, or next to the follow-up box in the chat panel, and pick several files at once.
+
+Each file appears as a chip with its name and type, plus the page count for PDFs. Choose **×** on a chip to remove it. The files go with every edit, question and formatting request for this document until you remove them; continuation suggestions don't use them. The AI treats them as read-only reference material and can't edit them.
+
+Limits: 20 files and 1,000,000 characters per document, 25 MiB and 512,000 characters per file. Scanned PDFs without a text layer, password-protected files and other file types are rejected with a reason, and a file you already added is skipped. Attached files are not saved with the session, so add them again after restarting DocPilot.
+
 ### Continue writing
 
 Press `Ctrl+Space` at the cursor, or use the arrow icon next to the **AI** button. The suggestion appears in grey inside the paragraph. Press `Enter` to accept it. Typing, `Escape` or moving the cursor dismisses it. Grey text is never saved.
@@ -198,6 +210,7 @@ Each AI request sends these to the AI service through the selected command-line 
 - the document's conversation history
 - your approved writing skill
 - your system prompt, if you set one
+- the text of any context files you attached to the document
 - your instruction
 
 The AI gets a text version of the document. It doesn't see images. The selected scope only limits which paragraphs an edit may change; the rest of the document is still sent as context.

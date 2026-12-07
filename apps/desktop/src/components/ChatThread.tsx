@@ -134,6 +134,7 @@ export function ChatComposer({
   onChange,
   textareaRef,
   chips,
+  attachments,
   editor,
   placeholder,
   disabled,
@@ -147,6 +148,8 @@ export function ChatComposer({
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   /** Citation chips that will be sent with the message. */
   chips?: ReactNode;
+  /** Context files that go with every request for this document. */
+  attachments?: ReactNode;
   /** Inline citation comment editor, shown above the input. */
   editor?: ReactNode;
   placeholder: string;
@@ -178,6 +181,7 @@ export function ChatComposer({
     <div className="chat-composer">
       {editor}
       <div className={`chat-composer-card${disabled ? " disabled" : ""}`}>
+        {attachments}
         {chips}
         <textarea
           ref={textareaRef as Ref<HTMLTextAreaElement>}

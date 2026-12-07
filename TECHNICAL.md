@@ -12,6 +12,7 @@ Paths below are relative to the repository root. `src-tauri/` means `apps/deskto
 - [AI requests](#ai-requests)
 - [Applying and undoing edits](#applying-and-undoing-edits)
 - [Reference folders](#reference-folders)
+- [Context files](#context-files)
 - [Writing skill](#writing-skill)
 - [Providers](#providers)
 - [Windows installer](#windows-installer)
@@ -42,6 +43,7 @@ The webview gets no `fs:*` or `dialog:*` permission. It reads and writes documen
 | `src-tauri/src/agent_session.rs` | Per-document conversation transcript, decisions, compaction |
 | `src-tauri/src/providers/` | CLI detection, auth checks, isolation flags (`mod.rs`), process runner (`runner.rs`), context windows (`context.rs`), completion cache, Windows in-app install |
 | `src-tauri/src/references/mod.rs` | Reference folder scan and the excerpt broker |
+| `src-tauri/src/attachments.rs` | Context files: DOCX and PDF text extraction, per-document store and limits, native drag-and-drop relay |
 | `src-tauri/src/skill.rs` | Writing skill validation, activation and rollback |
 | `src-tauri/src/storage.rs` | SHA-256 hashing, private directories, atomic writes |
 | `src-tauri/src/bin/docx-validate.rs` | CLI wrapper around the validator, used by the browser test suites |
@@ -51,6 +53,7 @@ The webview gets no `fs:*` or `dialog:*` permission. It reads and writes documen
 | `src/editor/AutocompleteController.ts` | Inline continuation |
 | `src/editor/change-history.ts` | Undo and redo eligibility for applied edits |
 | `src/components/EditorWorkspace.tsx` | Main editor workflow: run, review, accept, undo, save |
+| `src/components/ContextFiles.tsx` | Context file chips, the **+** button and the drop overlay |
 | `protocol/` | JSON schemas shared by Rust and TypeScript, generated validators |
 
 ### Native and demo bridge
@@ -146,6 +149,7 @@ When it checks an exported copy against its source, it also requires that non-ed
 - the approved writing skill and its hash
 - `systemPrompt`: the user's optional system prompt, or `null`. Connection tests never send it.
 - `untrustedData.context`: the complete document text (body, headers, footers, notes and comments, including unsaved changes), the editable targets, available styles and the conversation transcript
+- `untrustedData.context.attachedFiles`: the document's [context files](#context-files) (`name`, `kind`, `pages`, `text`), for chat, edit, formatting and research only
 - `untrustedData.evidence`: reference excerpts, if any
 - `untrustedData.userIntent`: the instruction, at most 24,000 bytes
 - `outputSchema`: the JSON schema the answer must match
@@ -249,6 +253,24 @@ During a request, the AI never sees the folder itself. It gets excerpts from the
 - At most two follow-up rounds per request.
 
 Consent is stored as `{root, provider}` and is cleared whenever the folder changes. The UI disables every AI action while a folder is selected without consent for the selected provider. The Rust request pipeline checks again: it enables the broker only when the stored consent names the request's provider and the current folder. Without it, the request runs with no excerpts.
+
+## Context files
+
+Context files are DOCX or PDF files the user attaches to an open document as read-only AI context. `src-tauri/src/attachments.rs` owns them.
+
+The webview never names a path:
+
+- **Browse** (`attach_context_files`) opens a native multi-file dialog in Rust, filtered to `.docx` and `.pdf`.
+- **Drag and drop** goes through the window's `DragDrop` event in Rust. Rust keeps the dropped paths under a drop id and sends only the file names and that id over the `Channel` registered by `watch_file_drops`. The webview then calls `attach_dropped_context_files(docId, dropId)`, which hands the paths out once; a second call fails with `drop_expired`. This avoids the event plugin, for which the app has no capability.
+
+Extraction runs on a blocking thread with a 20-second limit per file:
+
+- **DOCX** reads only `word/document.xml`, with the DOCX validator's entry-count and size bounds, in body order. Headings become `#` lines, list items `- ` lines and tables `| a | b |` rows. Deleted text is left out. Macros or embedded objects don't matter because nothing else in the package is read.
+- **PDF** uses `pdf-extract` 0.12.1 page by page, with `--- Page N ---` markers. A page that fails fails the whole file instead of silently ending the text early. Panics are caught. Encrypted PDFs are rejected unless they open with an empty password.
+
+Limits: 25 MiB per file, 512,000 extracted characters per file, and 20 files and 1,000,000 characters per document. Files over a limit are rejected, never truncated. A file with the same SHA-256 as one already attached is rejected as a duplicate. Each bad file is reported with a code (`unsupported_attachment`, `encrypted`, `corrupt_docx`, `unreadable_pdf`, `empty_attachment`, `attachment_limit`, `duplicate_attachment`, `io`) while the other files in the same batch are still added.
+
+The extracted text is kept in memory per document session and is gone after a restart; nothing is written to disk. `request_with_progress` removes any `attachedFiles` the webview sent and injects the stored ones for chat, edit, formatting and research requests. Continuations get none. `context_status` includes them in its token estimate. The fixed instructions tell the model that attached files are untrusted reference material, grant no edit targets and can't be cited in `sources`.
 
 ## Writing skill
 

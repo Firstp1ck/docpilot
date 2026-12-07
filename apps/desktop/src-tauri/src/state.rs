@@ -66,6 +66,8 @@ pub struct AppState {
     pub root: PathBuf,
     pub documents: Mutex<Documents>,
     pub references: Mutex<Option<References>>,
+    pub attachments: Mutex<crate::attachments::Attachments>,
+    pub drops: Mutex<crate::attachments::FileDrops>,
     pub skills: Mutex<Skills>,
     pub statuses: Mutex<BTreeMap<Provider, ProviderStatus>>,
     pub cache: Mutex<CompletionCache>,
@@ -179,6 +181,8 @@ impl AppState {
         Ok(Self {
             documents: Mutex::new(Documents::load(root.join("sessions"))?),
             references: Mutex::new(references),
+            attachments: Mutex::new(Default::default()),
+            drops: Mutex::new(Default::default()),
             skills: Mutex::new(Skills::new(root.clone())?),
             statuses: Mutex::new(BTreeMap::new()),
             root,
@@ -279,6 +283,60 @@ impl AppState {
         }
         Ok(())
     }
+    /// Context files are owned here, not by the webview: any `attachedFiles` the webview
+    /// sent is replaced. Continuations stay without them to keep them fast.
+    fn inject_attachments(&self, doc_id: &str, action: Action, context: &mut Value) -> Result<()> {
+        let Some(object) = context.as_object_mut() else {
+            return Ok(());
+        };
+        object.remove("attachedFiles");
+        if matches!(
+            action,
+            Action::Chat | Action::Edit | Action::Formatting | Action::Research
+        ) && let Some(files) = lock(&self.attachments)?.context(doc_id)
+        {
+            object.insert("attachedFiles".into(), files);
+        }
+        Ok(())
+    }
+    /// Extracts and attaches files to an open document, one at a time so a bad file only
+    /// rejects itself. A PDF parse that hangs is abandoned after 20 seconds; its blocking
+    /// thread cannot be stopped and finishes in the background.
+    pub async fn attach_files(
+        &self,
+        doc_id: &str,
+        paths: Vec<PathBuf>,
+    ) -> Result<crate::attachments::AttachResult> {
+        use crate::attachments::{AttachResult, Rejected, display_name, extract_path};
+        lock(&self.documents)?.get(doc_id)?;
+        let mut added = 0;
+        let mut rejected = vec![];
+        for path in paths {
+            let name = display_name(&path);
+            let task = tokio::task::spawn_blocking(move || extract_path(&path));
+            let extracted = match tokio::time::timeout(Duration::from_secs(20), task).await {
+                Err(_) => Err(Error::new(
+                    "timeout",
+                    "Reading the file's text took longer than 20 seconds",
+                )),
+                Ok(Err(_)) => Err(Error::new("extraction", "Reading the file's text failed")),
+                Ok(Ok(result)) => result,
+            };
+            match extracted.and_then(|file| lock(&self.attachments)?.add(doc_id, file)) {
+                Ok(_) => added += 1,
+                Err(error) => rejected.push(Rejected {
+                    name,
+                    code: error.code,
+                    message: error.message,
+                }),
+            }
+        }
+        Ok(AttachResult {
+            files: lock(&self.attachments)?.list(doc_id),
+            added,
+            rejected,
+        })
+    }
     pub fn context_status(
         &self,
         doc_id: &str,
@@ -292,6 +350,7 @@ impl AppState {
             return Err(Error::new("context", "Document context must be an object"));
         }
         context["agentSession"] = transcript.context();
+        self.inject_attachments(doc_id, Action::Chat, &mut context)?;
         let (model, window) = crate::providers::context::resolve(provider, model);
         let last_usage = lock(&self.session_usage)?
             .get(&Self::usage_key(doc_id, provider, &model))
@@ -453,14 +512,16 @@ impl AppState {
         let result = self.request(request, None).await;
         if let Err(e) = &result {
             if e.code == "cancelled" {
-                let restored = if let Some(prev_q) = previous_qualification {
-                    let fresh = crate::providers::inspect(provider, &self.root).await;
+                let mut restored = false;
+                let mut fallback_status = None;
+                if let Some(prev_q) = previous_qualification {
+                    let mut fresh = crate::providers::inspect(provider, &self.root).await;
                     let same_binary = fresh.executable.as_ref() == Some(&prev_q.executable)
                         && fresh.installed_version.as_deref() == Some(prev_q.version.as_str())
                         && fresh.auth_state != AuthState::SignedOut;
                     if same_binary {
                         let schema = prompt::schema(Action::Probe.schema())?;
-                        let same_policy = Adapter::qualify(
+                        match Adapter::qualify(
                             provider,
                             prev_q.executable.clone(),
                             &self.root,
@@ -468,23 +529,53 @@ impl AppState {
                         )
                         .await
                         .and_then(|a| a.policy_fingerprint())
-                        .is_ok_and(|fp| fp == prev_q.policy);
-                        if same_policy {
-                            lock(&self.qualifications)?.insert(provider, prev_q);
-                            true
-                        } else {
-                            lock(&self.qualifications)?.remove(&provider);
-                            false
+                        {
+                            Ok(fp) if fp == prev_q.policy => {
+                                lock(&self.qualifications)?.insert(provider, prev_q);
+                                restored = true;
+                            }
+                            Ok(_) => {
+                                lock(&self.qualifications)?.remove(&provider);
+                                fresh.health_state = HealthState::Untested;
+                                fresh.detail.get_or_insert_with(|| {
+                                    "CLI restriction policy changed during the cancelled connection test. Run Test connection again.".into()
+                                });
+                                fallback_status = Some(fresh);
+                            }
+                            Err(qualify_err) => {
+                                lock(&self.qualifications)?.remove(&provider);
+                                if qualify_err.code == "incompatible" {
+                                    fresh.health_state = HealthState::Incompatible;
+                                }
+                                fresh.detail = Some(qualify_err.message);
+                                fallback_status = Some(fresh);
+                            }
                         }
                     } else {
                         lock(&self.qualifications)?.remove(&provider);
-                        false
+                        fresh.detail.get_or_insert_with(|| {
+                            "Previous CLI qualification could not be restored after cancellation. Run Test connection again.".into()
+                        });
+                        fallback_status = Some(fresh);
                     }
                 } else {
                     lock(&self.qualifications)?.remove(&provider);
-                    false
-                };
-                if restored && let Some(status) = previous {
+                    if previous
+                        .as_ref()
+                        .is_some_and(|status| status.health_state == HealthState::Ready)
+                    {
+                        let mut fresh = crate::providers::inspect(provider, &self.root).await;
+                        fresh.detail.get_or_insert_with(|| {
+                            "Connection test was cancelled before the CLI could be qualified. Run Test connection again.".into()
+                        });
+                        fallback_status = Some(fresh);
+                    }
+                }
+                if restored {
+                    if let Some(status) = previous {
+                        lock(&self.statuses)?.insert(provider, status);
+                    }
+                } else if let Some(status) = fallback_status {
                     lock(&self.statuses)?.insert(provider, status);
                 }
                 return Err(Error::new(&e.code, e.message.clone()));
@@ -677,6 +768,11 @@ impl AppState {
                 request.doc_id.as_deref().unwrap(),
             )?
             .context();
+            self.inject_attachments(
+                request.doc_id.as_deref().unwrap(),
+                request.action,
+                &mut request.context,
+            )?;
         }
         let seconds = if request.doc_id.is_some() {
             300

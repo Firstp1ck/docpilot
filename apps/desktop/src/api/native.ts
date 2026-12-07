@@ -5,6 +5,7 @@ import type {
   Bridge,
   Commands,
   DocumentBytes,
+  FileDropEvent,
   InstallProgress,
   OpenedDocument,
   ProviderStatus,
@@ -111,5 +112,24 @@ export const nativeBridge: Bridge = {
       request,
       progress,
     });
+  },
+  watchFileDrops(handler) {
+    // Native drops arrive through Rust, which keeps the paths and sends only names, so the
+    // webview needs neither file-system nor event-plugin permissions.
+    // Drag and drop is optional: if the IPC channel cannot be set up, browsing still works,
+    // so a failure here must not take the editor down with it.
+    let active = true;
+    try {
+      const events = new Channel<FileDropEvent>();
+      events.onmessage = (event) => {
+        if (active) handler(event);
+      };
+      void invoke("watch_file_drops", { events }).catch(() => {});
+    } catch {
+      active = false;
+    }
+    return () => {
+      active = false;
+    };
   },
 };
