@@ -455,9 +455,10 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
   ).toHaveCount(0);
   await expect(page.getByText("A.md · Release approval")).toBeVisible();
   await expect(page.getByText("B.txt · Text")).toBeVisible();
+  // Full coverage is implied; the count only appears when blocks were left out.
   await expect(
     page.getByText(/3 of 3 document blocks inspected/),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Accept", exact: true })
     .scrollIntoViewIfNeeded();
@@ -1868,8 +1869,9 @@ test("unsafe remap keeps the accepted change and requires a new preview for the 
       snapshot = EditorCore.prototype.snapshot;
     let applied = false;
     EditorCore.prototype.apply = async function (...args: unknown[]) {
-      await apply.apply(this, args);
+      const edits = await apply.apply(this, args);
       applied = true;
+      return edits;
     };
     EditorCore.prototype.snapshot = async function () {
       const result = await snapshot.call(this);
