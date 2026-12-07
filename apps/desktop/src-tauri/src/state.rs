@@ -356,10 +356,20 @@ impl AppState {
         doc_id: &str,
         provider: Provider,
         model: Option<&str>,
-        mut context: Value,
+        context: Value,
     ) -> Result<crate::providers::context::ContextStatus> {
         let path = self.session_path(doc_id)?;
         let transcript = Transcript::load(&path, doc_id)?;
+        self.context_status_with_transcript(doc_id, provider, model, context, &transcript)
+    }
+    fn context_status_with_transcript(
+        &self,
+        doc_id: &str,
+        provider: Provider,
+        model: Option<&str>,
+        mut context: Value,
+        transcript: &Transcript,
+    ) -> Result<crate::providers::context::ContextStatus> {
         if !context.is_object() {
             return Err(Error::new("context", "Document context must be an object"));
         }
@@ -494,9 +504,14 @@ impl AppState {
         Ok(status)
     }
     pub async fn inspect_providers(&self) -> Result<Vec<ProviderStatus>> {
-        let mut statuses = vec![];
-        for provider in Provider::ALL {
-            let status = crate::providers::inspect(provider, &self.root).await;
+        let (claude, codex, agy, pi) = tokio::join!(
+            crate::providers::inspect(Provider::Claude, &self.root),
+            crate::providers::inspect(Provider::Codex, &self.root),
+            crate::providers::inspect(Provider::Agy, &self.root),
+            crate::providers::inspect(Provider::Pi, &self.root),
+        );
+        let mut statuses = Vec::with_capacity(4);
+        for status in [claude, codex, agy, pi] {
             statuses.push(self.reconcile_status(status)?);
         }
         Ok(statuses)
@@ -830,9 +845,9 @@ impl AppState {
                 && response.output["suffix"]
                     .as_str()
                     .is_none_or(|s| s.trim().is_empty());
+            let path = self.session_path(doc_id)?;
+            let mut transcript = Transcript::load(&path, doc_id)?;
             if !empty_autocomplete {
-                let path = self.session_path(doc_id)?;
-                let mut transcript = Transcript::load(&path, doc_id)?;
                 transcript.append_turn(agent_session::Entry::Turn {
                     id: request.request_id.clone(),
                     provider: request.provider,
@@ -871,11 +886,12 @@ impl AppState {
                     usage,
                 );
             }
-            response.session = Some(self.context_status(
+            response.session = Some(self.context_status_with_transcript(
                 doc_id,
                 request.provider,
                 request.model.as_deref(),
                 request.context.clone(),
+                &transcript,
             )?);
         }
         drop(jobs);
@@ -912,11 +928,20 @@ impl AppState {
         approved: Option<&ApprovedSkill>,
         adapter: &mut Adapter,
         options: CompactionOptions<'_>,
-    ) -> Result<()> {
+        precomputed_envelope: Option<&Value>,
+    ) -> Result<bool> {
         let Some(doc_id) = request.doc_id.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         let doc_id = doc_id.as_str();
+        // Fast path: when the caller already built the current envelope and it fits within
+        // budget, skip reloading the transcript from disk and rebuilding the envelope.
+        if !options.force
+            && let Some(envelope) = precomputed_envelope
+            && agent_session::tokens(envelope)? <= options.budget
+        {
+            return Ok(false);
+        }
         let emit = |stage: &str, detail: String| {
             if let Some(cb) = options.progress {
                 cb(AiProgress {
@@ -995,7 +1020,7 @@ impl AppState {
             drop(jobs);
             emit("compacted", "Document conversation compacted.".into());
         }
-        Ok(())
+        Ok(changed)
     }
     async fn request_inner(
         &self,
@@ -1209,23 +1234,29 @@ impl AppState {
             .transpose()?
             .flatten();
         adapter.configure_context(effective_window);
+        let mut cached_initial = Some(initial);
         if let Some(window) = effective_window {
-            self.compact_session(
-                request,
-                approved,
-                &mut adapter,
-                CompactionOptions {
-                    budget: window * 95 / 100 - agent_session::RESERVE_TOKENS,
-                    evidence: &initial["untrustedData"]["evidence"],
-                    generation,
-                    token: &token,
-                    progress: &on_progress,
-                    force: false,
-                },
-            )
-            .await?;
-            if let Some(key) = &mut cache_key {
-                key.context_hash = hash(&serde_json::to_vec(&request.context)?);
+            let compacted = self
+                .compact_session(
+                    request,
+                    approved,
+                    &mut adapter,
+                    CompactionOptions {
+                        budget: window * 95 / 100 - agent_session::RESERVE_TOKENS,
+                        evidence: &cached_initial.as_ref().unwrap()["untrustedData"]["evidence"],
+                        generation,
+                        token: &token,
+                        progress: &on_progress,
+                        force: false,
+                    },
+                    cached_initial.as_ref(),
+                )
+                .await?;
+            if compacted {
+                cached_initial = None;
+                if let Some(key) = &mut cache_key {
+                    key.context_hash = hash(&serde_json::to_vec(&request.context)?);
+                }
             }
         }
         let per_turn = match request.action {
@@ -1253,21 +1284,29 @@ impl AppState {
             let mut overflow_retried = false;
             while round <= 2 {
                 let can_search = allow_followup && round < 2;
-                let evidence = json!({
-                    "brokerEnabled": can_search,
-                    "round": round,
-                    "remainingRounds": if can_search { 2 - round } else { 0 },
-                    "excerpts": sources,
-                });
-                let envelope = prompt::build(
-                    request.action,
-                    approved,
-                    &request.snapshot,
-                    request.context.clone(),
-                    &request.intent,
-                    evidence.clone(),
-                    request.action == Action::SkillDraft && approved.is_none(),
-                )?;
+                let (envelope, evidence) = if round == 0
+                    && let Some(reused) = cached_initial.take()
+                {
+                    let ev = reused["untrustedData"]["evidence"].clone();
+                    (reused, ev)
+                } else {
+                    let evidence = json!({
+                        "brokerEnabled": can_search,
+                        "round": round,
+                        "remainingRounds": if can_search { 2 - round } else { 0 },
+                        "excerpts": sources,
+                    });
+                    let envelope = prompt::build(
+                        request.action,
+                        approved,
+                        &request.snapshot,
+                        request.context.clone(),
+                        &request.intent,
+                        evidence.clone(),
+                        request.action == Action::SkillDraft && approved.is_none(),
+                    )?;
+                    (envelope, evidence)
+                };
                 if let Some(window) = effective_window
                     && agent_session::tokens(&envelope)?
                         > window * 95 / 100 - agent_session::RESERVE_TOKENS
@@ -1284,6 +1323,7 @@ impl AppState {
                             progress: &on_progress,
                             force: false,
                         },
+                        Some(&envelope),
                     )
                     .await?;
                     if let Some(key) = &mut cache_key {
@@ -1346,6 +1386,7 @@ impl AppState {
                                 progress: &on_progress,
                                 force: true,
                             },
+                            None,
                         )
                         .await?;
                         if let Some(key) = &mut cache_key {

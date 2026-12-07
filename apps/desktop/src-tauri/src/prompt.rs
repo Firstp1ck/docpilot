@@ -2,8 +2,85 @@ use crate::{
     error::{Error, Result},
     skill::ApprovedSkill,
 };
+use jsonschema::Validator;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{io, sync::OnceLock};
+
+struct ByteCounter {
+    len: usize,
+    limit: usize,
+}
+
+impl io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.len = self.len.saturating_add(buf.len());
+        if self.len > self.limit {
+            return Err(io::Error::other("limit_exceeded"));
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn exceeds_json_byte_limit<T: Serialize + ?Sized>(
+    value: &T,
+    limit: usize,
+) -> Result<bool> {
+    let mut writer = io::BufWriter::with_capacity(8192, ByteCounter { len: 0, limit });
+    match serde_json::to_writer(&mut writer, value).and_then(|()| {
+        io::Write::flush(&mut writer).map_err(serde_json::Error::io)
+    }) {
+        Ok(()) => Ok(false),
+        Err(_err) if writer.get_ref().len > limit => Ok(true),
+        Err(err) => Err(err.into()),
+    }
+}
+
+struct CachedSchema {
+    value: Value,
+    validator: Validator,
+}
+
+fn load_cached_schema(raw: &'static str) -> CachedSchema {
+    let value: Value = serde_json::from_str(raw).expect("embedded protocol schema is valid JSON");
+    let validator =
+        jsonschema::validator_for(&value).expect("embedded protocol schema compiles cleanly");
+    CachedSchema { value, validator }
+}
+
+fn cached_schema(name: &str) -> Result<&'static CachedSchema> {
+    static COMPLETION: OnceLock<CachedSchema> = OnceLock::new();
+    static EDIT_PROPOSAL: OnceLock<CachedSchema> = OnceLock::new();
+    static SKILL_DRAFT: OnceLock<CachedSchema> = OnceLock::new();
+    static SEARCH: OnceLock<CachedSchema> = OnceLock::new();
+    static READ: OnceLock<CachedSchema> = OnceLock::new();
+    static ANSWER: OnceLock<CachedSchema> = OnceLock::new();
+
+    match name {
+        "completion" => Ok(COMPLETION.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/completion.json"))
+        })),
+        "edit-proposal" => Ok(EDIT_PROPOSAL.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/edit-proposal.json"))
+        })),
+        "skill-draft" => Ok(SKILL_DRAFT.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/skill-draft.json"))
+        })),
+        "search" => Ok(SEARCH.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/search.json"))
+        })),
+        "read" => Ok(READ.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/read.json"))
+        })),
+        "answer" => Ok(ANSWER.get_or_init(|| {
+            load_cached_schema(include_str!("../../../../protocol/schemas/answer.json"))
+        })),
+        _ => Err(Error::new("schema", "Unknown output schema")),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -28,24 +105,13 @@ impl Action {
     }
 }
 pub fn schema(name: &str) -> Result<Value> {
-    let raw = match name {
-        "completion" => include_str!("../../../../protocol/schemas/completion.json"),
-        "edit-proposal" => include_str!("../../../../protocol/schemas/edit-proposal.json"),
-        "skill-draft" => include_str!("../../../../protocol/schemas/skill-draft.json"),
-        "search" => include_str!("../../../../protocol/schemas/search.json"),
-        "read" => include_str!("../../../../protocol/schemas/read.json"),
-        "answer" => include_str!("../../../../protocol/schemas/answer.json"),
-        _ => return Err(Error::new("schema", "Unknown output schema")),
-    };
-    Ok(serde_json::from_str(raw)?)
+    Ok(cached_schema(name)?.value.clone())
 }
 pub fn validate_output(name: &str, value: &Value) -> Result<()> {
-    if serde_json::to_vec(value)?.len() > 256 * 1024 {
+    if exceeds_json_byte_limit(value, 256 * 1024)? {
         return Err(Error::new("model_output", "Model response exceeds 256 KiB"));
     }
-    let schema = schema(name)?;
-    let validator =
-        jsonschema::validator_for(&schema).map_err(|e| Error::new("schema", e.to_string()))?;
+    let validator = &cached_schema(name)?.validator;
     if let Err(err) = validator.validate(value) {
         let path = err.instance_path().to_string();
         let detail = if path.is_empty() {
@@ -153,7 +219,7 @@ pub fn build(
         "systemPrompt":skill.and_then(|s| s.system_prompt.as_deref()),
         "bootstrap":bootstrap,"untrustedData":{"context":context,"evidence":evidence,"userIntent":intent},"outputSchema":output_schema
     });
-    if serde_json::to_vec(&envelope)?.len() > 64 * 1024 * 1024 {
+    if exceeds_json_byte_limit(&envelope, 64 * 1024 * 1024)? {
         return Err(Error::new(
             "request_limit",
             "The complete document context, skill and instruction exceed the 64 MiB transport safety limit; no document text was truncated or sent.",

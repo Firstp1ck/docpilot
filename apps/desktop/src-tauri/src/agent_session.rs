@@ -19,8 +19,89 @@ pub const UPDATE_PROMPT: &str = include_str!("../../../../third-party/pi/update.
 pub fn estimate(text: &str) -> usize {
     text.encode_utf16().count().div_ceil(4)
 }
+
+/// Counts UTF-16 code units while streaming UTF-8 bytes directly from `serde_json::to_writer`,
+/// avoiding allocating a multi-MiB intermediate JSON `String`.
+struct Utf16Counter {
+    units: usize,
+    pending: [u8; 4],
+    pending_len: usize,
+}
+
+impl Utf16Counter {
+    fn new() -> Self {
+        Self {
+            units: 0,
+            pending: [0; 4],
+            pending_len: 0,
+        }
+    }
+    fn count_str(&mut self, s: &str) {
+        if s.is_ascii() {
+            self.units += s.len();
+        } else {
+            self.units += s.encode_utf16().count();
+        }
+    }
+}
+
+impl std::io::Write for Utf16Counter {
+    fn write(&mut self, mut buf: &[u8]) -> std::io::Result<usize> {
+        let total = buf.len();
+        if self.pending_len > 0 {
+            while !buf.is_empty() && self.pending_len < 4 {
+                self.pending[self.pending_len] = buf[0];
+                self.pending_len += 1;
+                buf = &buf[1..];
+                if let Ok(s) = std::str::from_utf8(&self.pending[..self.pending_len]) {
+                    self.units += if s.is_ascii() {
+                        s.len()
+                    } else {
+                        s.encode_utf16().count()
+                    };
+                    self.pending_len = 0;
+                    break;
+                }
+            }
+        }
+        while !buf.is_empty() {
+            match std::str::from_utf8(buf) {
+                Ok(s) => {
+                    self.count_str(s);
+                    break;
+                }
+                Err(err) => {
+                    let valid = err.valid_up_to();
+                    if valid > 0 {
+                        // Safety: `from_utf8` verified `buf[..valid]` is valid UTF-8.
+                        let s = std::str::from_utf8(&buf[..valid]).unwrap();
+                        self.count_str(s);
+                    }
+                    let rest = &buf[valid..];
+                    if let Some(bad_len) = err.error_len() {
+                        // Invalid UTF-8 cannot come from serde_json, but handle defensively.
+                        self.units += 1;
+                        buf = &rest[bad_len..];
+                    } else {
+                        self.pending[..rest.len()].copy_from_slice(rest);
+                        self.pending_len = rest.len();
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(total)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub fn tokens(value: &Value) -> Result<usize> {
-    Ok(estimate(&serde_json::to_string(value)?))
+    let mut writer = std::io::BufWriter::with_capacity(8192, Utf16Counter::new());
+    serde_json::to_writer(&mut writer, value)?;
+    std::io::Write::flush(&mut writer)?;
+    Ok(writer.into_inner().map_err(|e| e.into_error())?.units.div_ceil(4))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -178,7 +259,8 @@ fn valid_edit(edit: &AppliedEdit) -> bool {
             .collect::<std::collections::BTreeSet<_>>()
             .len()
             == edit.after.len()
-        && serde_json::to_vec(edit).is_ok_and(|bytes| bytes.len() <= 2 * 1024 * 1024)
+        && crate::prompt::exceeds_json_byte_limit(edit, 2 * 1024 * 1024)
+            .is_ok_and(|exceeds| !exceeds)
         && edit.continuation.as_ref().is_none_or(|c| {
             edit.after.len() == 1
                 && edit.before.is_none()
@@ -220,16 +302,28 @@ impl Entry {
         tokens(&self.context_value())
     }
     fn context_value(&self) -> Value {
-        let mut value = serde_json::to_value(self).expect("transcript entry is JSON-serializable");
-        // Inverse document data is local recovery state, not provider context.
-        if let Some(decision) = value.get_mut("decision").and_then(Value::as_object_mut) {
-            decision.remove("edits");
-            decision.remove("undoneEditIds");
-            decision.remove("redoneEditIds");
-            decision.remove("remaps");
-            decision.remove("anchors");
+        match self {
+            // Inverse document data is local recovery state, not provider context;
+            // build the stripped decision directly instead of serializing full undo snapshots.
+            Self::Decision {
+                id,
+                decision,
+                related_turn,
+            } => json!({
+                "kind": "decision",
+                "id": id,
+                "decision": {
+                    "eventId": decision.event_id,
+                    "requestId": decision.request_id,
+                    "outcome": decision.outcome,
+                    "targets": decision.targets,
+                },
+                "relatedTurn": related_turn,
+            }),
+            Self::Turn { .. } => {
+                serde_json::to_value(self).expect("transcript entry is JSON-serializable")
+            }
         }
-        value
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -656,5 +750,27 @@ impl Transcript {
             tokens_before,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_tokens_matches_serialized_utf16_estimate() {
+        // Construct a payload spanning > 8 KiB with ASCII, German umlauts, and astral emoji
+        // so UTF-8 codepoints cross the BufWriter chunk boundary.
+        let mixed = format!(
+            "{}ÄÖÜß{}🚀🧪📄",
+            "x".repeat(8189),
+            "y".repeat(8188),
+        );
+        let value = json!({
+            "text": mixed,
+            "items": [1, 2, "Überprüfung ✅", "a\nb\tc"],
+        });
+        let expected = estimate(&serde_json::to_string(&value).unwrap());
+        assert_eq!(tokens(&value).unwrap(), expected);
     }
 }
