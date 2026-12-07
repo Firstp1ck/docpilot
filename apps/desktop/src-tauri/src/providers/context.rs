@@ -61,15 +61,10 @@ fn catalog_at(path: &Path, model: Option<&str>) -> Option<(String, usize)> {
 pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize>) {
     let model = model.filter(|m| !m.is_empty());
     if provider == Provider::Codex {
-        let home = std::env::var_os("CODEX_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map(|h| Path::new(&h).join(".codex"))
-            });
-        if let Some((id, window)) =
-            home.and_then(|h| catalog_at(&h.join("models_cache.json"), model))
+        // DocPilot's private Codex home has its own catalog too, but the user's is the one their
+        // `codex` runs keep current.
+        if let Some((id, window)) = super::codex_home::user_home()
+            .and_then(|h| catalog_at(&h.join("models_cache.json"), model))
         {
             return (id, Some(window));
         }

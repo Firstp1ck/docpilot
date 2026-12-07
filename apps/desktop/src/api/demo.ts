@@ -112,7 +112,7 @@ export function createDemoBridge(
   const data: DemoData = saved
     ? JSON.parse(saved)
     : {
-        skill: { active: null, canRollback: false },
+        skill: { active: null, canRollback: false, systemPrompt: null },
         previous: null,
         documents: [],
         published: [],
@@ -460,7 +460,20 @@ export function createDemoBridge(
         notice: null,
       };
     },
-    get_skill_state: () => structuredClone(data.skill),
+    get_skill_state: () =>
+      structuredClone({ ...data.skill, systemPrompt: data.skill.systemPrompt ?? null }),
+    save_system_prompt: ({ text }) => {
+      const next = text.replace(/\r\n/g, "\n").trim();
+      if (new TextEncoder().encode(next).length > 32 * 1024)
+        failure(
+          "system_prompt_limit",
+          "System prompt exceeds 32 KiB; shorten it before saving",
+        );
+      data.skill = { ...data.skill, systemPrompt: next || null };
+      invalidate();
+      persist();
+      return data.skill.systemPrompt;
+    },
     generate_skill_draft: ({ request }) =>
       ai({ ...request, action: "skill_draft", docId: null }),
     validate_skill_draft: ({ content }) =>
@@ -474,7 +487,11 @@ export function createDemoBridge(
       const next = await validateDemoSkill(content, scanned ? samples : []);
       if (next.skillHash !== data.skill.active?.skillHash) {
         data.previous = data.skill.active;
-        data.skill = { active: next, canRollback: !!data.previous };
+        data.skill = {
+          active: next,
+          canRollback: !!data.previous,
+          systemPrompt: data.skill.systemPrompt ?? null,
+        };
         invalidate();
         persist();
       }
@@ -484,7 +501,11 @@ export function createDemoBridge(
       const previous =
         data.previous ?? failure("io", "No previous approved skill exists");
       data.previous = data.skill.active;
-      data.skill = { active: previous, canRollback: !!data.previous };
+      data.skill = {
+        active: previous,
+        canRollback: !!data.previous,
+        systemPrompt: data.skill.systemPrompt ?? null,
+      };
       invalidate();
       persist();
       return structuredClone(previous);

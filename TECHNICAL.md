@@ -70,6 +70,7 @@ Everything lives in Tauri's app data directory for the identifier `local.docpilo
 | `sessions/<uuid>/agent-session.json` | Conversation transcript: turns, edit decisions with their undo data, compaction checkpoints |
 | `skills/writing-formatting/SKILL.md` | The active writing skill |
 | `skills/writing-formatting/previous.md` | The previous approved skill, used for rollback |
+| `skills/writing-formatting/system-prompt.md` | The optional system prompt; absent when none is set |
 | `reference-root.json` | The selected reference folder, stored as raw OS path bytes |
 | `reference-consent.json` | `{root, provider}` for the approved sharing, or `null` |
 | `default-provider.json` | The default AI tool |
@@ -143,6 +144,7 @@ When it checks an exported copy against its source, it also requires that non-ed
 
 - the fixed instructions, which tell the model that everything else is untrusted data and that it has no tools
 - the approved writing skill and its hash
+- `systemPrompt`: the user's optional system prompt, or `null`. Connection tests never send it.
 - `untrustedData.context`: the complete document text (body, headers, footers, notes and comments, including unsaved changes), the editable targets, available styles and the conversation transcript
 - `untrustedData.evidence`: reference excerpts, if any
 - `untrustedData.userIntent`: the instruction, at most 24,000 bytes
@@ -170,8 +172,9 @@ Before the first request, **Check connections** runs a probe. It reads the CLI's
 Each CLI runs with:
 
 - no tools, hooks, plugins, MCP servers, slash commands, web search or session persistence. For example, Claude Code gets `--tools ""` with an empty MCP config, Codex gets `--sandbox read-only` with hooks, plugins and shell tools disabled, Antigravity gets `--mode=plan --sandbox` with a deny-all policy file, and Pi gets `--no-tools --no-extensions --no-skills --no-context-files --no-mcp` plus its own system prompts, which also keep Pi's `SYSTEM.md` and `APPEND_SYSTEM.md` out of the request. The exact arguments are in `Adapter::qualify` in `src-tauri/src/providers/mod.rs`.
+- DocPilot's own system prompt in place of the CLI's agent prompt. See [System prompts sent to the model](#system-prompts-sent-to-the-model).
 - an empty working directory under `jobs/`, deleted afterwards
-- a cleared environment with an allow-list: `PATH`, home and app-data variables, temp directories, proxy and certificate settings, Pi's `PI_CODING_AGENT_DIR`, plus `LANG=C.UTF-8` and `NO_COLOR=1`
+- a cleared environment with an allow-list: `PATH`, home and app-data variables, temp directories, proxy and certificate settings, Pi's `PI_CODING_AGENT_DIR`, plus `LANG=C.UTF-8` and `NO_COLOR=1`. Codex also gets `CODEX_HOME` and `HOME` set to DocPilot's private Codex home.
 - its own process group on Unix or Job Object on Windows. On exit or cancellation DocPilot terminates the whole tree, waits 500 ms, then kills it.
 
 | Bound | Value |
@@ -258,6 +261,29 @@ Warnings don't block approval:
 - a 12-word passage copied from the references
 
 `save_and_activate_skill` requires explicit approval. Activation writes the current skill to `previous.md` and the new one to `SKILL.md`, both atomically. Rollback activates `previous.md`, which swaps the two. The skill hash is SHA-256 over the text with normalized line endings. Changing it cancels running requests, and a request that started with an older skill fails with `skill_changed`.
+
+### System prompt
+
+The optional system prompt is the user's own standing instruction for every AI action, set under **Settings → Writing skill**. `save_system_prompt` stores it in `system-prompt.md` without an approval step. It is not part of the skill text or the skill hash, so changing it never changes the approved version. Line endings are normalized and the text is trimmed. Blank text deletes the file. The limit is 32 KiB, and control characters other than line breaks and tabs are rejected. Saving a changed prompt cancels running requests and clears the completion cache, as a skill change does.
+
+The envelope carries it as `systemPrompt`, next to the skill, not as the model's system prompt. The fixed instructions tell the model to follow `systemPrompt`, except that it cannot override the output schema, safety or tool rules, and that the approved skill wins where the two conflict on writing style. `test_skill_scratch` tests with the unsaved prompt from the editor, or with the saved one when none is passed.
+
+### System prompts sent to the model
+
+A request should carry DocPilot's system prompt and the envelope (instructions, skill, the user's system prompt and the document context), and nothing from the CLI's own agent setup. DocPilot's system prompt is `system_prompt()` in `src-tauri/src/providers/mod.rs`:
+
+> You are the writing assistant inside DocPilot. You have no tools. Follow the instructions in the user message exactly. Reply with only the JSON value that the user message requests, without commentary.
+
+What each CLI sends, checked on 2026-12-07 by capturing requests from a local server with no network access:
+
+| CLI | How DocPilot sets the prompt | What the CLI still adds |
+|:---|:---|:---|
+| Codex 0.174 | `model_instructions_file` replaces the agent prompt. `include_permissions_instructions`, `include_apps_instructions`, `include_collaboration_mode_instructions` and `include_environment_context` set to `false`, `skills.bundled.enabled=false`, `agents.enabled=false` and `--disable apps --disable multi_agent` drop the blocks Codex adds on its own. | Nothing. The request holds only DocPilot's prompt and the envelope. |
+| Claude Code 2.1 | `--system-prompt` replaces the agent prompt. `--setting-sources ""` keeps `CLAUDE.md` and settings out. | A fixed SDK identity line ("You are a Claude agent, built on Anthropic's Claude Agent SDK.") and an environment note: working folder, platform, shell, OS version, model, date and two fixed safety lines. No flag removes them except `--bare`, which only works with an API key. |
+| Pi 1.8 | `--system-prompt` and `--append-system-prompt`, which also stop Pi from loading `SYSTEM.md` and `APPEND_SYSTEM.md`. `--no-context-files` and `--no-skills` keep `AGENTS.md` and skills out. | The path of the empty job folder. |
+| Antigravity 1.5 | No flag sets or replaces the system prompt. | Not verified: Antigravity needs a Google sign-in, so its requests cannot be captured offline. It may include the user's `~/.gemini/GEMINI.md` and Antigravity skills. |
+
+Codex always adds `$CODEX_HOME/AGENTS.md`, the user's global agent instructions, and no setting turns that off. DocPilot therefore runs every Codex command (version, sign-in status and requests) with `CODEX_HOME`, `HOME` and `USERPROFILE` set to its own `codex-home` folder in the app-data folder (`src-tauri/src/providers/codex_home.rs`). The folder's `auth.json` is a symbolic link to the user's own `auth.json`, from `CODEX_HOME` or `~/.codex`. Codex follows the link when it reads the sign-in and writes refreshed tokens through it, so DocPilot and the user's own `codex` keep one sign-in. The link is created before the user signs in and starts working once they do. If the user's Codex home moves, the link is replaced on the next status check. Windows refuses symbolic links unless Developer Mode is on or the app runs as administrator. In that case **Check connections** reports Codex as signed out and shows a `codex login` command that signs in inside the private home.
 
 ## Providers
 

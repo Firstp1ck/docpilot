@@ -139,6 +139,8 @@ The writing skill is a set of rules about how your documents should read and loo
 
 Change the skill later under **Settings → Writing skill**. You can edit and reactivate it, roll back to the previous approved version or regenerate it from references. A new version is only used after you approve it. The check for personal data and copied text is a heuristic, so read the skill yourself.
 
+The same page has an optional **System prompt**: standing instructions of your own, such as "Explain each change in one sentence". DocPilot sends it with every AI action alongside the skill. You can change it at any time without approval, and the scratch-paragraph test uses your unsaved text. Where it conflicts with the skill on writing style, the skill wins, and it can't override DocPilot's output or safety rules.
+
 ### Edit with AI
 
 1. Click into a paragraph or select text. A small **AI** button appears next to it. You can also use the **AI** button in the top bar or press `Ctrl+K`.
@@ -195,6 +197,7 @@ Each AI request sends these to the AI service through the selected command-line 
 - the complete current document text, including unsaved changes, tables, headers, footers, notes and comments
 - the document's conversation history
 - your approved writing skill
+- your system prompt, if you set one
 - your instruction
 
 The AI gets a text version of the document. It doesn't see images. The selected scope only limits which paragraphs an edit may change; the rest of the document is still sent as context.
@@ -203,7 +206,7 @@ The footer shows how much of the model's context the conversation uses. When it 
 
 Reference folders are only shared after you approve sharing for that AI tool. Switching to another tool asks again. Even then, the AI only gets short excerpts, never the folder itself.
 
-The AI tools run with their own tools, plugins and web access turned off, in an empty folder. [TECHNICAL.md](TECHNICAL.md#ai-requests) lists the exact limits and checks.
+The AI tools run with their own tools, plugins and web access turned off, in an empty folder. DocPilot replaces their agent system prompts with its own, so your personal agent files (`CLAUDE.md`, Codex's `AGENTS.md`, Pi's `SYSTEM.md`) stay out of requests. Claude Code still adds a short note about the environment, and Antigravity has no way to replace its prompt. [TECHNICAL.md](TECHNICAL.md#ai-requests) lists the exact limits and checks.
 
 ## Windows setup in detail
 

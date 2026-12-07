@@ -64,6 +64,8 @@ export interface ApprovedSkill {
 export interface SkillState {
   active: ApprovedSkill | null;
   canRollback: boolean;
+  /** The user's optional standing instruction, sent with every AI action. */
+  systemPrompt: string | null;
 }
 export interface Chunk {
   id: string;
@@ -235,7 +237,12 @@ export interface Commands {
     ApprovedSkill,
   ];
   rollback_skill: [undefined, ApprovedSkill];
-  test_skill_scratch: [{ content: string; request: AiRequest }, AiResponse];
+  save_system_prompt: [{ text: string }, string | null];
+  /** `systemPrompt` is unsaved editor text; omitted, the saved prompt is used. */
+  test_skill_scratch: [
+    { content: string; systemPrompt?: string | null; request: AiRequest },
+    AiResponse,
+  ];
   open_document: [undefined, OpenedDocument | null];
   resume_document: [{ sessionId: string }, OpenedDocument];
   save_working_copy_bytes: [{ sessionId: string; bytes: DocumentBytes }, Session];

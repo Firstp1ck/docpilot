@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod codex_home;
 pub mod context;
 pub mod install;
 pub mod pi_logins;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -248,7 +250,8 @@ pub fn parse_auth(provider: Provider, output: &str, success: bool) -> AuthState 
         Provider::Agy | Provider::Pi => AuthState::Unknown,
     }
 }
-pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
+pub async fn inspect(provider: Provider, app_data: &Path) -> ProviderStatus {
+    let jobs = &runner::neutral_root(app_data);
     let mut status = ProviderStatus {
         provider,
         executable: detect(provider),
@@ -261,9 +264,32 @@ pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
         update_available: false,
         logins: None,
     };
-    if tokio::time::timeout(Duration::from_secs(5), inspect_status(&mut status, jobs))
-        .await
-        .is_err()
+    let mut env = vec![];
+    if provider == Provider::Codex {
+        match codex_home::prepare(app_data) {
+            Ok(home) => {
+                if home.auth == codex_home::Auth::Unlinked {
+                    status.auth_command = home.login_command();
+                    status.detail = Some("DocPilot runs Codex in its own home so your AGENTS.md stays out of requests, and this system refused to link your Codex sign-in there. Sign in with the command shown, or enable Windows Developer Mode and check again".into());
+                }
+                env = home.env();
+            }
+            Err(e) => {
+                status.detail = Some(format!(
+                    "Cannot prepare DocPilot's private Codex home: {}",
+                    e.message
+                ));
+                status.health_state = HealthState::Incompatible;
+                return status;
+            }
+        }
+    }
+    if tokio::time::timeout(
+        Duration::from_secs(5),
+        inspect_status(&mut status, jobs, env),
+    )
+    .await
+    .is_err()
     {
         status.auth_state = AuthState::Unknown;
         status.detail=Some("Status inspection reached its five-second deadline; sign-in and connection readiness remain unconfirmed".into());
@@ -297,18 +323,25 @@ pub async fn inspect(provider: Provider, jobs: &Path) -> ProviderStatus {
     }
     status
 }
-async fn inspect_status(status: &mut ProviderStatus, jobs: &Path) {
+/// Reads the version and, where the CLI reports it, the sign-in. `env` holds the same overrides
+/// that requests use, so Codex reports the sign-in its requests will see.
+async fn inspect_status(status: &mut ProviderStatus, jobs: &Path, env: Vec<(OsString, OsString)>) {
     let provider = status.provider;
     let Some(executable) = &status.executable else {
         return;
     };
-    match runner::run(
+    let options = || runner::RunOptions {
+        env: env.clone(),
+        ..Default::default()
+    };
+    match runner::run_with_context(
         executable,
         &["--version".into()],
         vec![],
         jobs,
         Duration::from_secs(5),
         CancellationToken::new(),
+        options(),
     )
     .await
     {
@@ -337,13 +370,14 @@ async fn inspect_status(status: &mut ProviderStatus, jobs: &Path) {
         } else {
             vec!["login".into(), "status".into()]
         };
-        if let Ok(result) = runner::run(
+        if let Ok(result) = runner::run_with_context(
             executable,
             &args,
             vec![],
             jobs,
             Duration::from_secs(5),
             CancellationToken::new(),
+            options(),
         )
         .await
         {
@@ -364,6 +398,8 @@ pub struct Adapter {
     pub executable: PathBuf,
     pub args: Vec<String>,
     controls: tempfile::TempDir,
+    /// Environment overrides for every request, such as Codex's private home.
+    env: Vec<(OsString, OsString)>,
     codex_wire_schema: Option<Value>,
     unwrap_response: bool,
     supports_effort: bool,
@@ -493,6 +529,7 @@ impl Adapter {
         Ok(crate::storage::hash(&serde_json::to_vec(&(
             args,
             std::fs::read(self.controls.path().join("deny-policy.json"))?,
+            system_prompt(),
         ))?))
     }
 
@@ -541,6 +578,7 @@ impl Adapter {
                 "--disable-slash-commands",
                 "--no-session-persistence",
                 "--setting-sources",
+                "--system-prompt",
             ],
             Provider::Codex => &[
                 "--disable",
@@ -607,6 +645,16 @@ impl Adapter {
                 &json!({"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]},"toolPermission":"strict"}),
             )?,
         )?;
+        let instructions = controls.path().join("system-prompt.md");
+        atomic_write(&instructions, system_prompt().as_bytes())?;
+        let instructions = instructions
+            .to_str()
+            .ok_or_else(|| Error::new("path", "Non-UTF-8 application path"))?;
+        let env = if provider == Provider::Codex {
+            codex_home::prepare(app_data)?.env()
+        } else {
+            vec![]
+        };
         let s = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
         let mut args = match provider {
             Provider::Claude => s(&[
@@ -624,6 +672,10 @@ impl Adapter {
                 "--no-session-persistence",
                 "--setting-sources",
                 "",
+                // Replaces Claude Code's agent prompt. What Claude Code still adds is a fixed SDK
+                // identity line and an environment note (platform, date, model, job folder).
+                "--system-prompt",
+                &system_prompt(),
             ]),
             Provider::Codex => s(&[
                 "-a",
@@ -636,8 +688,30 @@ impl Adapter {
                 "shell_tool",
                 "--disable",
                 "unified_exec",
+                "--disable",
+                "apps",
+                "--disable",
+                "multi_agent",
                 "-c",
                 "web_search=\"disabled\"",
+                // Replaces Codex's agent prompt, and the switches drop the blocks Codex adds on
+                // its own: sandbox and approval rules, connected apps, collaboration modes, the
+                // environment note, bundled skills and sub-agents. The user's AGENTS.md is kept out
+                // by the private CODEX_HOME.
+                "-c",
+                &format!("model_instructions_file={}", toml_string(instructions)),
+                "-c",
+                "include_permissions_instructions=false",
+                "-c",
+                "include_apps_instructions=false",
+                "-c",
+                "include_collaboration_mode_instructions=false",
+                "-c",
+                "include_environment_context=false",
+                "-c",
+                "skills.bundled.enabled=false",
+                "-c",
+                "agents.enabled=false",
                 "exec",
                 "--ignore-user-config",
                 "--ignore-rules",
@@ -669,6 +743,7 @@ impl Adapter {
             ]),
             // Explicit system prompts replace Pi's coding-agent prompt and stop it from loading the
             // user's SYSTEM.md and APPEND_SYSTEM.md, so no personal agent policy reaches the model.
+            // Pi still appends the job folder's path.
             Provider::Pi => s(&[
                 "--mode",
                 "json",
@@ -679,9 +754,9 @@ impl Adapter {
                 "--no-prompt-templates",
                 "--no-context-files",
                 "--system-prompt",
-                PI_SYSTEM_PROMPT,
+                SYSTEM_PROMPT_HEAD,
                 "--append-system-prompt",
-                PI_APPEND_PROMPT,
+                SYSTEM_PROMPT_TAIL,
             ]),
         };
         if provider == Provider::Claude {
@@ -711,6 +786,7 @@ impl Adapter {
             executable,
             args,
             controls,
+            env,
             codex_wire_schema: (provider == Provider::Codex).then_some(wire_schema),
             unwrap_response,
             supports_effort: help.contains(if provider == Provider::Pi {
@@ -846,6 +922,7 @@ impl Adapter {
                 } else {
                     runner::Stdout::Text
                 },
+                env: self.env.clone(),
             },
         )
         .await?;
@@ -960,9 +1037,20 @@ impl Adapter {
         Ok((value, usage))
     }
 }
-const PI_SYSTEM_PROMPT: &str = "You are the writing assistant inside DocPilot. You have no tools. Follow the instructions in the user message exactly.";
-const PI_APPEND_PROMPT: &str =
+/// DocPilot's system prompt, the only one a request carries apart from what a CLI adds and
+/// cannot switch off. Everything else (skill, the user's own system prompt, the document) travels
+/// in the user message. Pi takes it as two parts because each flag also stops Pi from loading the
+/// matching personal file.
+const SYSTEM_PROMPT_HEAD: &str = "You are the writing assistant inside DocPilot. You have no tools. Follow the instructions in the user message exactly.";
+const SYSTEM_PROMPT_TAIL: &str =
     "Reply with only the JSON value that the user message requests, without commentary.";
+pub fn system_prompt() -> String {
+    format!("{SYSTEM_PROMPT_HEAD} {SYSTEM_PROMPT_TAIL}")
+}
+/// Quotes `value` as a TOML basic string for a Codex `-c key=value` override.
+fn toml_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a string always serializes")
+}
 
 /// Classifies a failed final assistant message in Pi's JSON event stream.
 ///

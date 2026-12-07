@@ -140,7 +140,7 @@ fn reopening_an_unchanged_source_resumes_its_session() {
     assert_ne!(docs.open(&source).unwrap().session.id, first.session.id);
 }
 fn skill() -> ApprovedSkill {
-    ApprovedSkill {content: "---\nname: writing-formatting\nschema_version: 1\ndescription: Session test\nlanguage: en\naudience: writers\n---\n## Voice and terminology\nUse British spelling.\n## Structure and headings\nClear headings.\n## Formatting, lists and tables\nKeep units.\n## Generalized examples\nReview the record.\n".into(),skill_hash:String::new(),metadata:Default::default(),warnings:vec![]}
+    ApprovedSkill {content: "---\nname: writing-formatting\nschema_version: 1\ndescription: Session test\nlanguage: en\naudience: writers\n---\n## Voice and terminology\nUse British spelling.\n## Structure and headings\nClear headings.\n## Formatting, lists and tables\nKeep units.\n## Generalized examples\nReview the record.\n".into(),skill_hash:String::new(),metadata:Default::default(),warnings:vec![],system_prompt:None}
 }
 fn request(doc: &str, id: &str) -> AiRequest {
     AiRequest {

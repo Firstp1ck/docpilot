@@ -45,12 +45,32 @@ def emit(provider, payload, denied=False, usage=None):
         print(json.dumps({'event': 'init', 'tools': []}))
         print(json.dumps({'event': 'result', 'result': {'status': 'DENIED' if denied else 'SUCCESS', 'response': text, 'usage': usage}}))
 
+DOCPILOT_PROMPT = 'You are the writing assistant inside DocPilot.'
+CODEX_PROMPT_SWITCHES = ['include_permissions_instructions=false', 'include_apps_instructions=false', 'include_collaboration_mode_instructions=false', 'include_environment_context=false', 'skills.bundled.enabled=false', 'agents.enabled=false']
+
+def assert_private_codex_home():
+    """Codex must run in DocPilot's own home, whose auth.json links to the user's sign-in."""
+    home = Path(os.environ['CODEX_HOME'])
+    assert home.name == 'codex-home' and os.environ['HOME'] == str(home), (home, os.environ['HOME'])
+    assert (home / 'auth.json').is_symlink()
+    assert not (home / 'AGENTS.md').exists() and not (home / 'AGENTS.override.md').exists()
+
+def assert_codex_prompt_only(argv):
+    overrides = [argv[i+1] for i, arg in enumerate(argv) if arg == '-c']
+    assert all(switch in overrides for switch in CODEX_PROMPT_SWITCHES), overrides
+    [instructions] = [o.split('=', 1)[1] for o in overrides if o.startswith('model_instructions_file=')]
+    assert Path(json.loads(instructions)).read_text().startswith(DOCPILOT_PROMPT)
+    disabled = [argv[i+1] for i, arg in enumerate(argv) if arg == '--disable']
+    assert {'apps', 'multi_agent', 'hooks', 'plugins', 'shell_tool', 'unified_exec'} <= set(disabled), disabled
+
 def main(provider):
     argv = sys.argv[1:]
     if '--version' in argv:
         print(f'{provider} fixture 1.0.0'); return
     if '--help' in argv:
         print(FLAGS); return
+    if provider == 'codex':
+        assert_private_codex_home()
     if argv[:2] == ['auth', 'status']:
         print('{"loggedIn":true}'); return
     if argv[:2] == ['login', 'status']:
@@ -80,6 +100,10 @@ def main(provider):
         policy = json.loads(Path(argv[argv.index('--settings')+1]).read_text())
         assert policy['toolPermission'] == 'strict'
         assert len(policy['permissions']['deny']) == 6
+    if provider == 'claude':
+        assert argv[argv.index('--system-prompt')+1].startswith(DOCPILOT_PROMPT), argv
+    if provider == 'codex':
+        assert_codex_prompt_only(argv)
     if provider == 'pi':
         assert all(flag in argv for flag in PI_ISOLATION), argv
         assert argv[argv.index('--mode')+1] == 'json'

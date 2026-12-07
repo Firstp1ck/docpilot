@@ -79,7 +79,7 @@ async fn install_provider(
     .await
     .map_err(|_| Error::new("timeout", "CLI installation exceeded five minutes"))?;
     result?;
-    let status = providers::inspect(provider, &state.root.join("jobs")).await;
+    let status = providers::inspect(provider, &state.root).await;
     lock(&state.statuses)?.insert(provider, status.clone());
     Ok(status)
 }
@@ -115,7 +115,7 @@ async fn update_provider(
             },
         ));
     }
-    let status = providers::inspect(provider, &state.root.join("jobs")).await;
+    let status = providers::inspect(provider, &state.root).await;
     lock(&state.statuses)?.insert(provider, status.clone());
     Ok(status)
 }
@@ -232,12 +232,29 @@ fn rollback_skill(state: State<'_, AppState>) -> Result<ApprovedSkill> {
     Ok(skill)
 }
 #[tauri::command]
+fn save_system_prompt(state: State<'_, AppState>, text: String) -> Result<Option<String>> {
+    let skills = lock(&state.skills)?;
+    let before = skills.system_prompt()?;
+    let next = skills.set_system_prompt(&text)?;
+    drop(skills);
+    if before != next {
+        state.invalidate()?;
+    }
+    Ok(next)
+}
+/// `system_prompt` is the unsaved text from the editor; `None` tests with the saved one.
+#[tauri::command]
 async fn test_skill_scratch(
     state: State<'_, AppState>,
     content: String,
+    system_prompt: Option<String>,
     mut request: AiRequest,
 ) -> Result<AiResponse> {
-    let draft = skill::validate(&content, &[])?;
+    let mut draft = skill::validate(&content, &[])?;
+    draft.system_prompt = match system_prompt {
+        Some(text) => skill::normalize_system_prompt(&text)?,
+        None => lock(&state.skills)?.system_prompt()?,
+    };
     request.action = prompt::Action::Scratch;
     request.doc_id = None;
     state.request(request, Some(draft)).await
@@ -434,10 +451,7 @@ fn get_session_history(
     state.session_history(&doc_id)
 }
 #[tauri::command]
-async fn discard_unsaved_session_changes(
-    state: State<'_, AppState>,
-    doc_id: String,
-) -> Result<()> {
+async fn discard_unsaved_session_changes(state: State<'_, AppState>, doc_id: String) -> Result<()> {
     state.discard_unsaved_session(&doc_id).await?;
     state.unsaved_changes.store(false, Ordering::SeqCst);
     Ok(())
@@ -504,6 +518,7 @@ pub fn run() {
             validate_skill_draft,
             save_and_activate_skill,
             rollback_skill,
+            save_system_prompt,
             test_skill_scratch,
             open_document,
             save_working_copy_bytes,

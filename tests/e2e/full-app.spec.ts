@@ -378,6 +378,63 @@ test("skill manager: escaped preview, activate revision, rollback and restart pe
   await page.reload();
   await expect(page.getByLabel("Active skill hash")).toHaveText(hash!);
 });
+test("settings fill at least two thirds of the screen at every desktop size", async ({
+  page,
+}) => {
+  await activate(page);
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 1920, height: 1080 },
+    { width: 2560, height: 1440 },
+  ]) {
+    await page.setViewportSize(size);
+    await settings(page, "Writing skill");
+    const box = (await page.locator(".settings-modal").boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual((size.width * 2) / 3 - 1);
+    expect(box.height).toBeGreaterThanOrEqual((size.height * 2) / 3 - 1);
+    expect(box.width).toBeLessThanOrEqual(size.width);
+    expect(box.height).toBeLessThanOrEqual(size.height);
+  }
+});
+test("system prompt: optional, saved beside the skill, discarded, removed and kept across restart", async ({
+  page,
+}) => {
+  await activate(page);
+  await settings(page, "Writing skill");
+  const hash = await page.getByLabel("Active skill hash").textContent();
+  const prompt = page.getByRole("textbox", { name: "System prompt", exact: true });
+  const save = page.getByRole("button", { name: "Save system prompt", exact: true });
+  const discard = page.getByRole("button", { name: "Discard changes", exact: true });
+  await expect(prompt).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await prompt.fill("  Explain each change in one sentence.\n");
+  await expect(page.getByText("Unsaved changes. The test below already uses this text.")).toBeVisible();
+  await save.click();
+  await expect(page.getByText("System prompt saved.")).toBeVisible();
+  await expect(prompt).toHaveValue("Explain each change in one sentence.");
+  await expect(save).toBeDisabled();
+  // Saving the prompt is not a skill approval.
+  await expect(page.getByLabel("Active skill hash")).toHaveText(hash!);
+
+  await prompt.fill("Something I do not keep");
+  await discard.click();
+  await expect(prompt).toHaveValue("Explain each change in one sentence.");
+
+  await prompt.fill("x".repeat(32 * 1024 + 1));
+  await expect(page.getByRole("alert").filter({ hasText: "32 KiB or less" })).toBeVisible();
+  await expect(save).toBeDisabled();
+  await discard.click();
+
+  await page.reload();
+  await settings(page, "Writing skill");
+  await expect(prompt).toHaveValue("Explain each change in one sentence.");
+  await prompt.fill("   ");
+  await save.click();
+  await expect(page.getByText("System prompt removed.")).toBeVisible();
+  await page.reload();
+  await settings(page, "Writing skill");
+  await expect(prompt).toHaveValue("");
+});
 test("manual editor: no approved skill, original-byte publish, collision and recovery after restart", async ({
   page,
 }) => {

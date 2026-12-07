@@ -4,6 +4,7 @@ use crate::{
 };
 use process_wrap::tokio::*;
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -283,6 +284,8 @@ pub async fn run(
 pub struct RunOptions {
     pub context: Option<ContextWindow>,
     pub stdout: Stdout,
+    /// Variables set after the allow-list, such as Codex's private home.
+    pub env: Vec<(OsString, OsString)>,
 }
 
 /// How a provider's stdout is read.
@@ -308,7 +311,11 @@ pub async fn run_with_context(
     jobs: &Path,
     deadline: Duration,
     cancel: CancellationToken,
-    RunOptions { context, stdout }: RunOptions,
+    RunOptions {
+        context,
+        stdout,
+        env,
+    }: RunOptions,
 ) -> Result<RunOutput> {
     let (stdout_filter, sniff_stdout) = match stdout {
         Stdout::Text => (None, true),
@@ -380,6 +387,7 @@ pub async fn run_with_context(
             }
             None => {}
         }
+        cmd.envs(env);
     });
     #[cfg(unix)]
     command.wrap(ProcessGroup::leader());

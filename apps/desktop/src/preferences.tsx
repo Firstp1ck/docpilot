@@ -321,6 +321,20 @@ const en = {
   "wizard.cancelRequest": "Cancel request",
   "wizard.activatedNotice": "Writing skill activated.",
 
+  "systemPrompt.title": "System prompt",
+  "systemPrompt.optional": "optional",
+  "systemPrompt.description":
+    "Sent with every AI action in addition to the skill. You can change it at any time without approval. The skill still decides the writing style, and DocPilot's output and safety rules always apply.",
+  "systemPrompt.placeholder":
+    "For example: Keep suggestions short. Explain each change in one sentence.",
+  "systemPrompt.size": "{kb} / 32 KiB",
+  "systemPrompt.unsaved":
+    "Unsaved changes. The test below already uses this text.",
+  "systemPrompt.tooLong": "Shorten the system prompt to 32 KiB or less.",
+  "systemPrompt.discard": "Discard changes",
+  "systemPrompt.save": "Save system prompt",
+  "systemPrompt.saved": "System prompt saved.",
+  "systemPrompt.cleared": "System prompt removed.",
   "skillManager.title": "Writing skill",
   "skillManager.description":
     "One approved set of writing and formatting rules, used for every AI action.",
@@ -838,6 +852,20 @@ const de: Record<TranslationKey, string> = {
   "wizard.cancelRequest": "Anfrage abbrechen",
   "wizard.activatedNotice": "Schreib-Skill aktiviert.",
 
+  "systemPrompt.title": "Systemprompt",
+  "systemPrompt.optional": "optional",
+  "systemPrompt.description":
+    "Wird bei jeder KI-Aktion zusätzlich zum Skill mitgesendet. Sie können ihn jederzeit ohne Freigabe ändern. Der Skill bestimmt weiterhin den Schreibstil, und die Ausgabe- und Sicherheitsregeln von DocPilot gelten immer.",
+  "systemPrompt.placeholder":
+    "Zum Beispiel: Vorschläge kurz halten. Jede Änderung in einem Satz begründen.",
+  "systemPrompt.size": "{kb} / 32 KiB",
+  "systemPrompt.unsaved":
+    "Nicht gespeicherte Änderungen. Der Test unten verwendet bereits diesen Text.",
+  "systemPrompt.tooLong": "Kürzen Sie den Systemprompt auf höchstens 32 KiB.",
+  "systemPrompt.discard": "Änderungen verwerfen",
+  "systemPrompt.save": "Systemprompt speichern",
+  "systemPrompt.saved": "Systemprompt gespeichert.",
+  "systemPrompt.cleared": "Systemprompt entfernt.",
   "skillManager.title": "Schreib-Skill",
   "skillManager.description":
     "Ein freigegebener Satz an Schreib- und Formatierungsregeln für jede KI-Aktion.",

@@ -19,12 +19,41 @@ pub struct ApprovedSkill {
     pub skill_hash: String,
     pub metadata: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+    /// The user's optional system prompt sent alongside this skill. It is not part of the
+    /// approved text or `skill_hash`: the user writes and changes it without an approval step.
+    #[serde(skip)]
+    pub system_prompt: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillState {
     pub active: Option<ApprovedSkill>,
     pub can_rollback: bool,
+    pub system_prompt: Option<String>,
+}
+
+pub const SYSTEM_PROMPT_LIMIT: usize = 32 * 1024;
+
+/// Normalizes a system prompt for storage and requests. Blank text means no system prompt.
+pub fn normalize_system_prompt(text: &str) -> Result<Option<String>> {
+    let text = text.replace("\r\n", "\n");
+    let text = text.trim();
+    if text.len() > SYSTEM_PROMPT_LIMIT {
+        return Err(Error::new(
+            "system_prompt_limit",
+            "System prompt exceeds 32 KiB; shorten it before saving",
+        ));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(Error::new(
+            "system_prompt",
+            "System prompt contains control characters other than line breaks and tabs",
+        ));
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
 pub fn validate(content: &str, samples: &[String]) -> Result<ApprovedSkill> {
@@ -179,6 +208,7 @@ pub fn validate(content: &str, samples: &[String]) -> Result<ApprovedSkill> {
         content: normalized,
         metadata,
         warnings,
+        system_prompt: None,
     })
 }
 
@@ -195,14 +225,40 @@ impl Skills {
         Ok(SkillState {
             active: self.active()?,
             can_rollback: self.dir.join("previous.md").is_file(),
+            system_prompt: self.system_prompt()?,
         })
     }
+    /// The active approved skill with the current system prompt attached, ready for requests.
     pub fn active(&self) -> Result<Option<ApprovedSkill>> {
         let path = self.dir.join("SKILL.md");
         if !path.exists() {
             return Ok(None);
         }
-        Ok(Some(validate(&fs::read_to_string(path)?, &[])?))
+        let mut skill = validate(&fs::read_to_string(path)?, &[])?;
+        skill.system_prompt = self.system_prompt()?;
+        Ok(Some(skill))
+    }
+    pub fn system_prompt(&self) -> Result<Option<String>> {
+        match fs::read_to_string(self.dir.join("system-prompt.md")) {
+            Ok(text) => normalize_system_prompt(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    /// Saves the system prompt, or removes it when the text is blank. Returns the stored value.
+    pub fn set_system_prompt(&self, text: &str) -> Result<Option<String>> {
+        let path = self.dir.join("system-prompt.md");
+        let next = normalize_system_prompt(text)?;
+        match &next {
+            Some(text) => atomic_write(&path, text.as_bytes())?,
+            None => match fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            },
+        }
+        Ok(next)
     }
     pub fn activate(&self, content: &str, samples: &[String]) -> Result<ApprovedSkill> {
         let next = validate(content, samples)?;

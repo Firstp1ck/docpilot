@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   api,
   assertResponse,
@@ -367,6 +367,10 @@ export function SkillReview(
     warnings?: string[];
     onRegenerate: () => void;
     approveLabel: string;
+    /** Unsaved system prompt to test with; omitted, the saved prompt is used. */
+    systemPrompt?: string;
+    /** Rendered between the skill editor and the scratch test. */
+    beforeScratch?: ReactNode;
   },
 ) {
   const { t, inference } = usePreferences();
@@ -377,7 +381,9 @@ export function SkillReview(
     props.references.root,
     props.references.consentedProvider,
     props.content,
+    props.systemPrompt,
   ]);
+  useEffect(() => setResult(""), [props.systemPrompt]);
   const [validation, setValidation] = useState<{
     content: string;
     warnings: string[];
@@ -441,6 +447,7 @@ export function SkillReview(
           {validation.error}
         </div>
       )}
+      {props.beforeScratch}
       <details className="scratch" open>
         <summary>{t("wizard.scratchTitle")}</summary>
         <p className="muted">{t("wizard.scratchDesc")}</p>
@@ -472,6 +479,7 @@ export function SkillReview(
               };
               const response = await api.call("test_skill_scratch", {
                 content: props.content,
+                systemPrompt: props.systemPrompt,
                 request,
               });
               assertResponse(

@@ -217,6 +217,70 @@ fn skill_atomic_activation_and_rollback_across_restart() {
     assert_eq!(skills.rollback().unwrap().skill_hash, a.skill_hash);
 }
 #[test]
+fn system_prompt_is_saved_beside_the_skill_and_cleared_by_blank_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let skills = Skills::new(temp.path().into()).unwrap();
+    assert_eq!(skills.system_prompt().unwrap(), None);
+    skills.activate(&skill_text("Rule A"), &[]).unwrap();
+    assert_eq!(
+        skills
+            .set_system_prompt("\r\n  Prefer short sentences.\r\n\tKeep units.  ")
+            .unwrap()
+            .as_deref(),
+        Some("Prefer short sentences.\n\tKeep units.")
+    );
+    drop(skills);
+    let skills = Skills::new(temp.path().into()).unwrap();
+    let state = skills.state().unwrap();
+    assert_eq!(
+        state.system_prompt.as_deref(),
+        Some("Prefer short sentences.\n\tKeep units.")
+    );
+    let active = state.active.unwrap();
+    assert_eq!(active.system_prompt, state.system_prompt);
+    // The prompt is not approved text: it changes neither the skill hash nor the skill JSON.
+    assert_eq!(
+        active.skill_hash,
+        skill::validate(&skill_text("Rule A"), &[])
+            .unwrap()
+            .skill_hash
+    );
+    assert!(
+        serde_json::to_value(&active)
+            .unwrap()
+            .get("systemPrompt")
+            .is_none()
+    );
+    let too_long = "x".repeat(skill::SYSTEM_PROMPT_LIMIT + 1);
+    assert_eq!(
+        skills.set_system_prompt(&too_long).unwrap_err().code,
+        "system_prompt_limit"
+    );
+    assert_eq!(
+        skills.set_system_prompt("bell\u{7}").unwrap_err().code,
+        "system_prompt"
+    );
+    assert!(
+        skills.system_prompt().unwrap().is_some(),
+        "rejected text must keep the saved prompt"
+    );
+    assert_eq!(skills.set_system_prompt(" \n ").unwrap(), None);
+    assert_eq!(skills.system_prompt().unwrap(), None);
+    assert_eq!(skills.set_system_prompt("").unwrap(), None);
+    let approved = skills.active().unwrap().unwrap();
+    let envelope = prompt::build(
+        Action::Chat,
+        Some(&approved),
+        "s1",
+        json!({}),
+        "intent",
+        json!({}),
+        false,
+    )
+    .unwrap();
+    assert!(envelope["systemPrompt"].is_null());
+}
+#[test]
 fn prompt_requires_and_injects_entire_skill_for_every_writing_action() {
     let approved = skill::validate(&skill_text("DISTINCTIVE GENERALIZED RULE 827"), &[]).unwrap();
     for action in [
@@ -1354,6 +1418,12 @@ fn provider_state_qualification_and_status_scenarios() {
     let Some(directory) = std::env::var_os("DOCPILOT_PROVIDER_SCENARIO") else {
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir(temp.path().join("bin")).unwrap();
+        // The user's own Codex home: their sign-in must reach DocPilot's runs, their global agent
+        // instructions must not.
+        let user_codex = temp.path().join("user-codex");
+        fs::create_dir(&user_codex).unwrap();
+        fs::write(user_codex.join("auth.json"), "FIXTURE SIGN-IN").unwrap();
+        fs::write(user_codex.join("AGENTS.md"), "PERSONAL AGENT POLICY").unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -1362,6 +1432,7 @@ fn provider_state_qualification_and_status_scenarios() {
             ])
             .env("DOCPILOT_PROVIDER_SCENARIO", temp.path())
             .env("HOME", temp.path())
+            .env("CODEX_HOME", &user_codex)
             .env("PATH", temp.path().join("bin"))
             .output()
             .unwrap();
@@ -1377,6 +1448,7 @@ fn provider_state_qualification_and_status_scenarios() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let state = AppState::new(directory.join("data")).unwrap();
         let approved = lock(&state.skills).unwrap().activate(&skill_text("CONFIDENTIAL COMPANY GUIDANCE"), &[]).unwrap();
+        lock(&state.skills).unwrap().set_system_prompt("  STANDING SYSTEM PROMPT 314\r\nAnswer in Swiss German.\n").unwrap();
         let reference = directory.join("reference");
         fs::create_dir(&reference).unwrap();
         fs::write(reference.join("sample.txt"), "CONFIDENTIAL REFERENCE EVIDENCE").unwrap();
@@ -1389,13 +1461,18 @@ fn provider_state_qualification_and_status_scenarios() {
             write_mode("ready", "1");
             let program = directory.join("bin").join(provider.name());
             let script = format!(r#"#!/usr/bin/python3
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 sys.path.insert(0, {fixture_dir:?})
-from fake_cli import FLAGS, PI_ISOLATION, emit
+from fake_cli import FLAGS, PI_ISOLATION, DOCPILOT_PROMPT, assert_codex_prompt_only, assert_private_codex_home, emit
 provider = {provider:?}
 control = json.loads(Path({control:?}).read_text())
 args = sys.argv[1:]
+if provider == 'codex' and '--help' not in args:
+    assert_private_codex_home()
+    home = Path(os.environ['CODEX_HOME'])
+    assert (home / 'auth.json').read_text() == 'FIXTURE SIGN-IN'
+    assert Path(os.path.realpath(home / 'auth.json')) == Path({user_codex:?}) / 'auth.json'
 if '--version' in args:
     if control['mode'] == 'bad-version': sys.exit(1)
     print(control['version']); sys.exit()
@@ -1409,8 +1486,10 @@ Path({capture:?}).write_text(json.dumps(envelope))
 if provider == 'claude':
     assert args[args.index('--tools')+1] == ''
     assert '--strict-mcp-config' in args and '--no-session-persistence' in args
+    assert args[args.index('--system-prompt')+1].startswith(DOCPILOT_PROMPT)
 elif provider == 'codex':
     assert '--ignore-user-config' in args and '--ignore-rules' in args
+    assert_codex_prompt_only(args)
     assert args[args.index('--sandbox')+1] == 'read-only'
 elif provider == 'pi':
     assert all(flag in args for flag in PI_ISOLATION)
@@ -1441,7 +1520,7 @@ if mode == 'timeout': time.sleep(60); sys.exit()
 text = 'DOCPILOT_READY' if envelope['action'] == 'probe' else 'Company answer'
 if mode == 'wrong-challenge': text = 'WRONG'
 emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}})
-"#, fixture_dir = root().join("tests/fixtures/fake-clis").to_str().unwrap(), provider = provider.name(), control = control.to_str().unwrap(), capture = capture.to_str().unwrap());
+"#, fixture_dir = root().join("tests/fixtures/fake-clis").to_str().unwrap(), provider = provider.name(), control = control.to_str().unwrap(), capture = capture.to_str().unwrap(), user_codex = std::env::var("CODEX_HOME").unwrap());
             fs::write(&program, script).unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
             state.inspect_providers().await.unwrap();
@@ -1466,6 +1545,7 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             assert!(!probe.contains("CONFIDENTIAL"));
             assert!(!probe.contains(&approved.skill_hash));
             assert!(!probe.contains("approvedSkill") && !probe.contains("skillHash") && !probe.contains("evidence"));
+            assert!(!probe.contains("systemPrompt") && !probe.contains("STANDING SYSTEM PROMPT"));
             let mut configured = make_request(provider, Action::Chat);
             configured.model = Some("test-model".into());
             configured.thinking_effort = Some(providers::ThinkingEffort::Low);
@@ -1473,6 +1553,7 @@ emit(provider, {{'v':1,'snapshot':envelope['snapshot'],'text':text,'sources':[]}
             let company: Value = serde_json::from_slice(&fs::read(&capture).unwrap()).unwrap();
             assert_eq!(company["approvedSkill"], approved.content);
             assert_eq!(company["skillHash"], approved.skill_hash);
+            assert_eq!(company["systemPrompt"], "STANDING SYSTEM PROMPT 314\nAnswer in Swiss German.");
             // Reference excerpts reach a provider only with consent naming that provider.
             state.set_reference_root(Some(&reference)).unwrap();
             lock(&state.references).unwrap().as_mut().unwrap().scan().unwrap();
@@ -2362,6 +2443,7 @@ fn autocomplete_prompt_requires_non_empty_suffix_and_context_filters_empty_turns
         content: "style".into(),
         metadata: std::collections::BTreeMap::new(),
         warnings: vec![],
+        system_prompt: None,
     };
     let envelope = docpilot_lib::prompt::build(
         Action::Autocomplete,

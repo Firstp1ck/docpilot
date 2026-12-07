@@ -13,6 +13,7 @@ fn skill() -> ApprovedSkill {
         skill_hash: "approved".into(),
         metadata: BTreeMap::new(),
         warnings: vec![],
+        system_prompt: None,
     }
 }
 

@@ -423,7 +423,7 @@ impl AppState {
     pub async fn inspect_providers(&self) -> Result<Vec<ProviderStatus>> {
         let mut statuses = vec![];
         for provider in Provider::ALL {
-            let status = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+            let status = crate::providers::inspect(provider, &self.root).await;
             statuses.push(self.reconcile_status(status)?);
         }
         Ok(statuses)
@@ -454,7 +454,7 @@ impl AppState {
         if let Err(e) = &result {
             if e.code == "cancelled" {
                 let restored = if let Some(prev_q) = previous_qualification {
-                    let fresh = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+                    let fresh = crate::providers::inspect(provider, &self.root).await;
                     let same_binary = fresh.executable.as_ref() == Some(&prev_q.executable)
                         && fresh.installed_version.as_deref() == Some(prev_q.version.as_str())
                         && fresh.auth_state != AuthState::SignedOut;
@@ -491,7 +491,7 @@ impl AppState {
             }
             lock(&self.qualifications)?.remove(&provider);
         }
-        let mut status = crate::providers::inspect(provider, &self.root.join("jobs")).await;
+        let mut status = crate::providers::inspect(provider, &self.root).await;
         match result {
             Ok(_) => {
                 status.auth_state = AuthState::SignedIn;
@@ -1038,7 +1038,7 @@ impl AppState {
             &initial["outputSchema"],
         )
         .await?;
-        let status = crate::providers::inspect(request.provider, &self.root.join("jobs")).await;
+        let status = crate::providers::inspect(request.provider, &self.root).await;
         self.reconcile_status(status.clone())?;
         let qualification = Qualification {
             executable: adapter.executable.clone(),

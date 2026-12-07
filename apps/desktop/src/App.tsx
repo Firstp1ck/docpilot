@@ -211,6 +211,7 @@ function AppShell() {
     setSkill((old) => ({
       active: approved,
       canRollback: !!old?.active || !!old?.canRollback,
+      systemPrompt: old?.systemPrompt ?? null,
     }));
     setSkill(await api.call("get_skill_state"));
     setNotice(
@@ -604,6 +605,11 @@ function AppShell() {
                             key={skill.active.skillHash}
                             {...props}
                             onSetup={regenerate}
+                            onSystemPrompt={(systemPrompt) =>
+                              setSkill(
+                                (old) => old && { ...old, systemPrompt },
+                              )
+                            }
                           />
                         ) : (
                           <div className="page">
