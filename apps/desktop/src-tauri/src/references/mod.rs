@@ -74,6 +74,15 @@ fn blocked(metadata: &cap_std::fs::Metadata) -> bool {
         symlink
     }
 }
+/// Running totals of one reference scan, shared across the recursive walk.
+#[derive(Default)]
+struct WalkTally {
+    entries: usize,
+    chars: usize,
+    /// Documents found but not indexed, which keep coverage below 100 percent.
+    unindexed_docs: usize,
+}
+
 impl References {
     pub fn scan_report(&self) -> &ScanReport {
         &self.report
@@ -116,23 +125,15 @@ impl References {
             notice: None,
         };
         let root = self.root.try_clone()?;
-        let mut entries = 0;
-        let mut chars = 0;
-        let mut unindexed_docs = 0;
-        self.walk(
-            &root,
-            Path::new(""),
-            0,
-            &mut entries,
-            &mut chars,
-            &mut unindexed_docs,
-            &mut report,
-        )?;
+        let mut tally = WalkTally::default();
+        self.walk(&root, Path::new(""), 0, &mut tally, &mut report)?;
         report.chunks = self.chunks.len();
-        let total_docs = report.files.len() + unindexed_docs;
+        let total_docs = report.files.len() + tally.unindexed_docs;
         let all_indexed_complete = report.files.iter().all(|f| f.complete);
-        report.fully_indexed =
-            total_docs > 0 && !report.truncated && unindexed_docs == 0 && all_indexed_complete;
+        report.fully_indexed = total_docs > 0
+            && !report.truncated
+            && tally.unindexed_docs == 0
+            && all_indexed_complete;
         report.overall_percent = if total_docs == 0 {
             0
         } else if report.fully_indexed {
@@ -164,16 +165,14 @@ impl References {
         dir: &Dir,
         prefix: &Path,
         depth: usize,
-        entries: &mut usize,
-        chars: &mut usize,
-        unindexed_docs: &mut usize,
+        tally: &mut WalkTally,
         report: &mut ScanReport,
     ) -> Result<()> {
         if depth > 32 {
             report.truncated = true;
             return Ok(());
         }
-        let remaining = 5000_usize.saturating_sub(*entries);
+        let remaining = 5000_usize.saturating_sub(tally.entries);
         let mut children = dir
             .entries()?
             .take(remaining + 1)
@@ -184,8 +183,8 @@ impl References {
         }
         children.sort_by_key(|e| e.file_name());
         for entry in children {
-            *entries += 1;
-            if *entries > 5000 || report.indexed_files >= 500 || *chars >= 16_000_000 {
+            tally.entries += 1;
+            if tally.entries > 5000 || report.indexed_files >= 500 || tally.chars >= 16_000_000 {
                 report.truncated = true;
                 break;
             }
@@ -195,7 +194,7 @@ impl References {
             let meta = match dir.symlink_metadata(&name) {
                 Ok(m) => m,
                 Err(e) => {
-                    *unindexed_docs += 1;
+                    tally.unindexed_docs += 1;
                     report.skipped.push(Skipped {
                         file: display,
                         reason: e.to_string(),
@@ -214,7 +213,7 @@ impl References {
             };
             if let Some((reason, counts_as_unindexed)) = reason {
                 if counts_as_unindexed {
-                    *unindexed_docs += 1;
+                    tally.unindexed_docs += 1;
                 }
                 report.skipped.push(Skipped {
                     file: display,
@@ -224,11 +223,9 @@ impl References {
             }
             if meta.is_dir() {
                 match dir.open_dir_nofollow(&name) {
-                    Ok(child) => {
-                        self.walk(&child, &path, depth + 1, entries, chars, unindexed_docs, report)?
-                    }
+                    Ok(child) => self.walk(&child, &path, depth + 1, tally, report)?,
                     Err(e) => {
-                        *unindexed_docs += 1;
+                        tally.unindexed_docs += 1;
                         report.skipped.push(Skipped {
                             file: display,
                             reason: format!("Cannot open directory without following links: {e}"),
@@ -238,7 +235,7 @@ impl References {
                 continue;
             }
             if !meta.is_file() {
-                *unindexed_docs += 1;
+                tally.unindexed_docs += 1;
                 report.skipped.push(Skipped {
                     file: display,
                     reason: "Not an ordinary file".into(),
@@ -251,10 +248,10 @@ impl References {
                     report.indexed_files += 1;
                     report.indexed_paths.push(display.clone());
                     let total_chars = text.chars().count();
-                    let remaining = (16_000_000_usize - *chars).min(512_000);
+                    let remaining = (16_000_000_usize - tally.chars).min(512_000);
                     let text: String = text.chars().take(remaining).collect();
                     let indexed_chars = text.chars().count();
-                    *chars += indexed_chars;
+                    tally.chars += indexed_chars;
                     let complete = indexed_chars == total_chars;
                     let indexed_percent = if complete {
                         100
@@ -294,7 +291,7 @@ impl References {
                     });
                 }
                 Err(e) => {
-                    *unindexed_docs += 1;
+                    tally.unindexed_docs += 1;
                     report.skipped.push(Skipped {
                         file: display,
                         reason: e.message,
