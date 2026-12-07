@@ -2643,6 +2643,11 @@ test("document page, comments and formatting toolbar follow theme without changi
   const darkPage = await renderedColors();
   expect(darkPage.background.every((channel) => channel < 80), "Rendered document paper is dark").toBe(true);
   expect(darkPage.lightPixels, "Document text stays readable on the dark page").toBeGreaterThan(25);
+  // SuperDoc's caret sits outside the inverted page, so dark mode must recolor it to stay visible.
+  const caret = page.locator(".production-editor .ts-caret").first();
+  await page.locator(".superdoc-page .superdoc-line").nth(1).click({ position: { x: 25, y: 6 } });
+  await expect(caret).toBeVisible();
+  await expect(caret).toHaveCSS("background-color", "rgb(230, 238, 242)");
   await expect(page.locator(".comments-dialog").first()).toHaveCSS("background-color", "rgb(31, 42, 49)");
   await expect(page.locator(".comments-dialog .comment").first()).toHaveCSS("color", "rgb(230, 238, 242)");
   await toolbar.locator(".toolbar-dropdown-trigger").first().click();
@@ -2657,6 +2662,7 @@ test("document page, comments and formatting toolbar follow theme without changi
   await page.getByRole("button", { name: "Switch to light mode", exact: true }).click();
   await expect(toolbar).toHaveCSS("background-color", "rgb(255, 255, 255)");
   expect((await renderedColors()).background.every((channel) => channel > 220), "Rendered document paper is light").toBe(true);
+  await expect(caret).toHaveCSS("background-color", "rgb(0, 0, 0)");
   await page.getByRole("button", { name: "Switch to dark mode", exact: true }).click();
   await shot(page, "dark-editor-headers");
   const { path } = await save(page, "dark-reading-original");

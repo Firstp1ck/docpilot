@@ -3163,6 +3163,11 @@ body {
 :root[data-theme="dark"] .production-editor .superdoc-document {
   color: #111;
 }
+/* SuperDoc draws its caret in an overlay outside the inverted page, so it keeps its
+   default black unless recolored to match the page's light text. */
+:root[data-theme="dark"] .production-editor {
+  --sd-caret-color: #e6eef2;
+}
 @media screen {
   /* Remap the rendered page, including explicitly colored runs, without changing
      document formatting or exported bytes. Images keep their original colors. */
