@@ -1688,6 +1688,148 @@ test("unapproved reference folder dispatches no document AI through actions, sho
   ).toBe(1);
 });
 
+test("AI answers render Markdown and continue as a cited follow-up chat", async ({
+  page,
+}) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/api/index.ts";
+    const { api } = await import(path);
+    const call = api.call.bind(api);
+    const log = window as unknown as { intents: string[] };
+    log.intents = [];
+    api.call = async (
+      command: string,
+      ...args: { request: { action: string; intent: string } }[]
+    ) => {
+      const response = await call(command, ...args);
+      if (
+        command !== "request_proposal" ||
+        !["chat", "research"].includes(args[0].request.action)
+      )
+        return response;
+      log.intents.push(args[0].request.intent);
+      const text =
+        log.intents.length === 1
+          ? "## Release rules\n\n- **Quality lead** approves every release\n- Urgent fixes need `two` reviewers\n\n| Role | Duty |\n| --- | --- |\n| Lead | Approve |"
+          : "Follow-up answer with *emphasis*.";
+      return { ...response, output: { ...response.output, text } };
+    };
+  });
+  // The toolbar AI button opens straight into the bounded document scope.
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Action scope", exact: true }),
+  ).toHaveValue("document");
+  const dialog = page.getByRole("dialog", { name: "Inline AI composer" });
+  await dialog.getByRole("button", { name: "Ask", exact: true }).first().click();
+  const prompt = dialog.getByRole("textbox", { name: "AI instruction" });
+  await prompt.fill("Summarize **release** rules");
+  await dialog.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(prompt).toBeHidden();
+  await expect(dialog.locator(".markdown-input-preview strong")).toHaveText(
+    "release",
+  );
+  await dialog.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(prompt).toBeVisible();
+  await dialog
+    .locator(".popover-footer")
+    .getByRole("button", { name: "Ask", exact: true })
+    .click();
+
+  const answer = page.getByRole("dialog", { name: "AI response" });
+  const turn = answer.locator(".answer-turn").first();
+  await expect(turn.getByRole("heading", { name: "Release rules" })).toBeVisible();
+  await expect(turn.locator("li strong")).toHaveText("Quality lead");
+  await expect(turn.locator("code")).toHaveText("two");
+  await expect(turn.getByRole("cell", { name: "Approve" })).toBeVisible();
+  await expect(answer.locator(".instruction-quote-text strong")).toHaveText(
+    "release",
+  );
+
+  await turn.locator("li strong").selectText();
+  const cite = page.getByRole("button", { name: "Cite selection in follow-up", exact: true });
+  await expect(cite).toBeVisible();
+  // The action is portaled to <body>; it must float beside the selection, not
+  // fall to the end of the page where only a scrolling test would reach it.
+  const citeBox = (await cite.boundingBox())!;
+  const quoted = (await turn.locator("li strong").boundingBox())!;
+  expect(citeBox.y + citeBox.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(Math.abs(citeBox.y - quoted.y)).toBeLessThan(80);
+  expect(citeBox.x).toBeGreaterThan(quoted.x - 200);
+  await cite.click();
+  const comment = answer.getByRole("textbox", { name: "Comment on selected text" });
+  await expect(comment).toBeFocused();
+  await comment.fill("Who backs up the lead?");
+  await comment.press("Enter");
+  await expect(
+    answer.getByRole("button", { name: /^Show cited text: Who backs up the lead\?/ }),
+  ).toBeVisible();
+  const followUp = answer.getByRole("textbox", { name: "Follow-up question" });
+  await expect(followUp).toBeFocused();
+  await followUp.fill("And for urgent fixes?");
+  await followUp.press("Enter");
+
+  await expect(answer.locator(".answer-turn")).toHaveCount(2);
+  const second = answer.locator(".answer-turn").nth(1);
+  await expect(second.locator(".answer-question blockquote")).toHaveText(
+    "Quality lead",
+  );
+  await expect(second.locator(".markdown-body em")).toHaveText("emphasis");
+  await expect(followUp).toHaveValue("");
+  await expect(answer.locator(".citation-chip")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { intents: string[] }).intents[1],
+    ),
+  ).toBe("> Quality lead\n\nWho backs up the lead?\n\nAnd for urgent fixes?");
+
+  // Dragging the corner resizes the bubble, but never past the free strip beside the page.
+  const grip = answer.getByRole("button", {
+    name: "Resize AI assistant (double-click to reset)",
+  });
+  const sheet = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
+  const drag = async (dx: number, dy: number) => {
+    const handle = (await grip.boundingBox())!;
+    const box = (await answer.boundingBox())!;
+    // Horizontal growth points away from the anchored edge.
+    const outward = handle.x > box.x + box.width / 2 ? 1 : -1;
+    await page.mouse.move(handle.x + 8, handle.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 8 + dx * outward, handle.y + 8 + dy, { steps: 4 });
+    await page.mouse.up();
+    return { box: (await answer.boundingBox())!, outward };
+  };
+  const initial = (await answer.boundingBox())!;
+  const shrunk = await drag(-120, -260);
+  expect(shrunk.box.width).toBeLessThan(initial.width - 100);
+  expect(shrunk.box.height).toBeLessThan(initial.height - 200);
+  const grown = await drag(3000, 3000);
+  expect(grown.box.width).toBeGreaterThan(shrunk.box.width);
+  expect(grown.box.height).toBeGreaterThan(shrunk.box.height);
+  if (grown.outward > 0) {
+    expect(grown.box.x).toBeGreaterThanOrEqual(sheet.x + sheet.width);
+    expect(grown.box.x + grown.box.width).toBeLessThanOrEqual(page.viewportSize()!.width - 11);
+  } else expect(grown.box.x).toBeGreaterThanOrEqual(11);
+  expect(grown.box.y + grown.box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await shot(page, "ai-answer-thread-resized", false);
+  const stored = () =>
+    page.evaluate(() => localStorage.getItem("docpilot.aiBubbleSize"));
+  expect(JSON.parse((await stored())!)).toEqual({
+    width: Math.round(grown.box.width),
+    height: Math.round(grown.box.height),
+  });
+  await answer.getByRole("button", { name: "Collapse AI", exact: false }).first().click();
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  const restored = page.getByRole("dialog", { name: /Inline AI composer|AI response/ });
+  await expect.poll(async () => Math.round((await restored.boundingBox())!.height)).toBe(Math.round(grown.box.height));
+  await expect(restored).toHaveClass(/bubble-sized/);
+  await restored.getByRole("button", { name: "Resize AI assistant (double-click to reset)" }).dblclick();
+  expect(await stored()).toBeNull();
+  await expect(restored).not.toHaveClass(/bubble-sized/);
+});
+
 test("scoped proposals reject an out-of-scope target and formatting text writes", async ({
   page,
 }) => {

@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { SuperDocRef } from "@superdoc/react";
 import "superdoc/style.css";
@@ -66,8 +73,17 @@ import {
   IconSave,
   IconSettings,
   IconSparkles,
+  IconSend,
   IconUndo,
 } from "./icons";
+import { Markdown, MarkdownInput } from "./Markdown";
+import {
+  AssistantCitationChip,
+  AssistantCitationCommentEditor,
+  AssistantSelectionToolbar,
+  formatCitedMessage,
+} from "./AnswerCitations";
+import type { AssistantCitation } from "../lib/assistantTextSelection";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { DocumentSessionFooter } from "./DocumentSessionFooter";
 import {
@@ -82,6 +98,45 @@ interface Review {
   snapshot: EditorSnapshot;
   proposal: EditProposal;
   sources: Chunk[];
+}
+interface AnswerTurn {
+  id: string;
+  question: string;
+  text: string;
+  sources: Chunk[];
+}
+interface BubbleSize {
+  width: number;
+  height: number;
+}
+const bubbleSizeKey = "docpilot.aiBubbleSize";
+const bubbleMinWidth = 280;
+const bubbleMinHeight = 200;
+// The chosen size is a per-device convenience, so storage failures (private
+// windows, blocked site data) silently fall back to the automatic size.
+function readBubbleSize(): BubbleSize | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(bubbleSizeKey) ?? "null");
+    if (
+      value &&
+      Number.isFinite(value.width) &&
+      Number.isFinite(value.height) &&
+      value.width >= bubbleMinWidth &&
+      value.height >= bubbleMinHeight
+    )
+      return { width: value.width, height: value.height };
+  } catch {
+    /* fall through to the automatic size */
+  }
+  return undefined;
+}
+function writeBubbleSize(size: BubbleSize | undefined) {
+  try {
+    if (size) localStorage.setItem(bubbleSizeKey, JSON.stringify(size));
+    else localStorage.removeItem(bubbleSizeKey);
+  } catch {
+    /* the size still applies for this session */
+  }
 }
 const editorUI = {
   toolbar: {
@@ -204,7 +259,13 @@ export function EditorWorkspace({
     [editingInstruction, setEditingInstruction] = useState(false),
     [instructionDraft, setInstructionDraft] = useState(""),
     [review, setReview] = useState<Review>(),
-    [answer, setAnswer] = useState<{ text: string; sources: Chunk[] }>(),
+    [answer, setAnswer] = useState<AnswerTurn>(),
+    [answerHistory, setAnswerHistory] = useState<AnswerTurn[]>([]),
+    [followUp, setFollowUp] = useState(""),
+    [citations, setCitations] = useState<AssistantCitation[]>([]),
+    [editingCitation, setEditingCitation] = useState<string>(),
+    [answerViewport, setAnswerViewport] = useState<HTMLDivElement | null>(null),
+    [bubbleSize, setBubbleSize] = useState<BubbleSize | undefined>(readBubbleSize),
     [coverage, setCoverage] = useState<{ covered: number; total: number }>();
   const [popup, setPopup] = useState(false),
     [passive, setPassive] = useState(false),
@@ -218,15 +279,22 @@ export function EditorWorkspace({
       left: number;
       top: number;
       width: number;
+      maxWidth: number;
+      height: number | undefined;
       maxHeight: number;
       tailTop: number | null;
       side: "left" | "right";
-    }>({ left: 12, top: 100, width: 360, maxHeight: 560, tailTop: null, side: "right" });
+      // The edge that stays put while resizing; the handle sits on the other one.
+      fixedEdge: "left" | "right";
+    }>({ left: 12, top: 100, width: 360, maxWidth: 420, height: undefined, maxHeight: 560, tailTop: null, side: "right", fixedEdge: "right" });
   const workspaceRef = useRef<HTMLDivElement>(null),
     scrollportRef = useRef<HTMLElement>(null),
     savedScroll = useRef({ top: 0, left: 0 });
   const popupRef = useRef<HTMLElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
+    followUpRef = useRef<HTMLTextAreaElement>(null),
+    citationCommentRef = useRef<HTMLTextAreaElement>(null),
+    bubbleSizeRef = useRef(bubbleSize),
     inlinePromptRef = useRef<HTMLTextAreaElement>(null),
     menuRef = useRef<HTMLDivElement>(null),
     demoRef = useRef<HTMLDivElement>(null),
@@ -238,6 +306,7 @@ export function EditorWorkspace({
     overlayEpoch = useRef(0),
     composing = useRef(false);
   popupOpen.current = popup;
+  bubbleSizeRef.current = bubbleSize;
   contextRef.current = context;
   const [undoRevision, setUndoRevision] = useState<string>();
   const undoRevisionRef = useRef<string | undefined>(undefined);
@@ -858,7 +927,7 @@ export function EditorWorkspace({
   }
   async function run(
     instructionText = prompt,
-    options?: { keepView?: boolean },
+    options?: { keepView?: boolean; followUp?: boolean },
   ) {
     if (
       !core.current ||
@@ -873,6 +942,7 @@ export function EditorWorkspace({
     )
       return;
     completion.current?.invalidate();
+    const previousAnswer = answer;
     if (!options?.keepView) {
       setReview(undefined);
       setAnswer(undefined);
@@ -976,7 +1046,15 @@ export function EditorWorkspace({
           )
         )
           throw new Error("AI returned an unverified citation.");
+        if (options?.followUp && previousAnswer) {
+          setAnswerHistory((turns) => [...turns, previousAnswer]);
+          setFollowUp("");
+          setCitations([]);
+          setEditingCitation(undefined);
+        }
         setAnswer({
+          id: request.requestId,
+          question: instructionText,
           text: output.text,
           sources: response.sources.filter((s) =>
             output.sources.includes(s.id),
@@ -984,6 +1062,82 @@ export function EditorWorkspace({
         });
       }
     });
+  }
+  useEffect(() => {
+    if (answer) return;
+    setAnswerHistory([]);
+    setCitations([]);
+    setFollowUp("");
+    setEditingCitation(undefined);
+  }, [answer]);
+  useEffect(() => {
+    if (editingCitation) citationCommentRef.current?.focus();
+  }, [editingCitation]);
+  useEffect(() => {
+    if (!answer || !answerHistory.length) return;
+    answerViewport
+      ?.querySelector(".answer-turn:last-of-type")
+      ?.scrollIntoView({ block: "start", behavior: "smooth" });
+    // Only a newly arrived follow-up answer should move the reading position.
+  }, [answer?.id]);
+  const editingCitationItem = citations.find(
+    (item) => item.id === editingCitation,
+  );
+  function saveCitationComment(id: string, comment: string) {
+    const trimmed = comment.trim();
+    const next = citations.map((item) =>
+      item.id === id ? { ...item, comment: trimmed || undefined } : item,
+    );
+    setCitations(next);
+    setEditingCitation(undefined);
+    followUpRef.current?.focus();
+    return next;
+  }
+  function clampBubbleSize(size: BubbleSize): BubbleSize {
+    const maxWidth = bubblePos.maxWidth;
+    return {
+      width: Math.round(
+        Math.max(Math.min(bubbleMinWidth, maxWidth), Math.min(size.width, maxWidth)),
+      ),
+      height: Math.round(
+        Math.max(bubbleMinHeight, Math.min(size.height, bubblePos.maxHeight)),
+      ),
+    };
+  }
+  function startBubbleResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const bubble = popupRef.current;
+    if (!bubble || event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const rect = bubble.getBoundingClientRect();
+    // Dragging away from the fixed edge grows the bubble, so the horizontal
+    // direction flips when the bubble is anchored on its right side.
+    const grow = bubblePos.fixedEdge === "left" ? 1 : -1;
+    const start = { x: event.clientX, y: event.clientY };
+    let next: BubbleSize | undefined;
+    const move = (moveEvent: PointerEvent) => {
+      next = clampBubbleSize({
+        width: rect.width + grow * (moveEvent.clientX - start.x),
+        height: rect.height + (moveEvent.clientY - start.y),
+      });
+      setBubbleSize(next);
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      if (next) writeBubbleSize(next);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  }
+  function sendFollowUp(pending = citations) {
+    const message = formatCitedMessage(pending, followUp);
+    if (!message.trim() || !answer) return false;
+    void run(message, { keepView: true, followUp: true });
+    return true;
   }
   async function accept(targets?: string[]) {
     if (!review || !core.current || mutating.current || savingRef.current)
@@ -1191,7 +1345,10 @@ export function EditorWorkspace({
     !locked;
   const canFollowCursorRef = useRef(canFollowCursor);
   canFollowCursorRef.current = canFollowCursor;
-  async function capture(mode: "explicit" | "passive" | "follow" = "explicit") {
+  async function capture(
+    mode: "explicit" | "passive" | "follow" = "explicit",
+    quiet = false,
+  ) {
     const instance = editor.current?.getInstance();
     if (!instance || !readyRef.current || composing.current) return;
     const generation = ++captureEpoch.current;
@@ -1209,7 +1366,7 @@ export function EditorWorkspace({
       const native = instance.ui.selection.getSnapshot();
       if (native.activeCommentIds.length || native.activeChangeIds.length) {
         setPassive(false);
-        if (mode === "explicit")
+        if (mode === "explicit" && !quiet)
           task.setNotice(
             "This paragraph contains a human revision or comment. Choose another body paragraph, or explicitly choose Document (bounded).",
           );
@@ -1222,7 +1379,7 @@ export function EditorWorkspace({
     } catch (e) {
       if (mode === "explicit") {
         setContext(undefined);
-        task.setNotice(message(e));
+        if (!quiet) task.setNotice(message(e));
       } else if (mode === "follow") {
         setContext(undefined);
       }
@@ -1271,15 +1428,17 @@ export function EditorWorkspace({
     setPopup(false);
     setMenu(menu === next ? undefined : next);
   }
-  async function showComposer() {
+  /** Opens the AI composer. The toolbar button starts in Document (bounded)
+   *  scope; the inline pill keeps the current paragraph or selection. */
+  async function showComposer(documentScope = false) {
     const generation = ++overlayEpoch.current;
     completion.current?.invalidate();
     setPassive(false);
     setMenu(undefined);
     try {
       if (!review && !answer && !task.busy) {
-        setScope(false);
-        await capture();
+        setScope(documentScope);
+        await capture("explicit", documentScope);
         if (core.current) {
           const blocks = await core.current.doc.blocks.list({ limit: 128 });
           if (generation === overlayEpoch.current)
@@ -1649,10 +1808,18 @@ export function EditorWorkspace({
       const edgePad = 12;
       const pageGap = 16;
       const preferredMax = review || answer ? 420 : 372;
-      const minComfortWidth = 280;
       const viewportLimit = Math.max(240, window.innerWidth - edgePad * 2);
+      const chosen = bubbleSizeRef.current;
+      // A user-sized bubble may grow up to the free strip beside the page;
+      // only when that strip is too narrow does it fall back to overlapping.
+      const sized = (maxWidth: number) =>
+        chosen
+          ? Math.max(Math.min(bubbleMinWidth, maxWidth), Math.min(chosen.width, maxWidth))
+          : Math.min(preferredMax, maxWidth);
 
-      let width = Math.min(preferredMax, viewportLimit);
+      let maxWidth = viewportLimit;
+      let width = sized(maxWidth);
+      let fixedEdge: "left" | "right" = aiPanelSide === "right" ? "right" : "left";
       let left = aiPanelSide === "right"
         ? Math.max(edgePad, window.innerWidth - width - edgePad)
         : edgePad;
@@ -1661,21 +1828,25 @@ export function EditorWorkspace({
       if (pageRect && pageRect.width > 0) {
         if (aiPanelSide === "right") {
           const availableRight = Math.floor(window.innerWidth - pageRect.right - pageGap - edgePad);
-          if (availableRight >= minComfortWidth) {
-            width = Math.min(preferredMax, availableRight);
+          if (availableRight >= bubbleMinWidth) {
+            maxWidth = availableRight;
+            width = sized(maxWidth);
             left = Math.round(pageRect.right + pageGap);
+            fixedEdge = "left";
           } else {
-            width = Math.min(preferredMax, viewportLimit);
+            width = sized(maxWidth);
             left = Math.max(edgePad, Math.round(window.innerWidth - width - edgePad));
             overlapsPage = left < pageRect.right + 4;
           }
         } else {
           const availableLeft = Math.floor(pageRect.left - pageGap - edgePad);
-          if (availableLeft >= minComfortWidth) {
-            width = Math.min(preferredMax, availableLeft);
+          if (availableLeft >= bubbleMinWidth) {
+            maxWidth = availableLeft;
+            width = sized(maxWidth);
             left = Math.round(pageRect.left - pageGap - width);
+            fixedEdge = "right";
           } else {
-            width = Math.min(preferredMax, viewportLimit);
+            width = sized(maxWidth);
             left = edgePad;
             overlapsPage = left + width > pageRect.left - 4;
           }
@@ -1690,9 +1861,12 @@ export function EditorWorkspace({
         window.innerHeight - edgePad,
         footerRect && footerRect.height > 0 ? Math.round(footerRect.top - edgePad) : window.innerHeight - edgePad,
       );
-      const maxHeight = Math.max(200, maxBottom - minTop);
+      const maxHeight = Math.max(bubbleMinHeight, maxBottom - minTop);
+      const height = chosen
+        ? Math.max(bubbleMinHeight, Math.min(chosen.height, maxHeight))
+        : undefined;
       const bubbleHeight = Math.min(
-        bubble ? Math.round(bubble.getBoundingClientRect().height) : 420,
+        height ?? (bubble ? Math.round(bubble.getBoundingClientRect().height) : 420),
         maxHeight,
       );
       const maxTop = Math.max(minTop, maxBottom - bubbleHeight);
@@ -1734,11 +1908,14 @@ export function EditorWorkspace({
         prev.left === left &&
         prev.top === top &&
         prev.width === width &&
+        prev.maxWidth === maxWidth &&
+        prev.height === height &&
         prev.maxHeight === maxHeight &&
         prev.tailTop === tailTop &&
-        prev.side === aiPanelSide
+        prev.side === aiPanelSide &&
+        prev.fixedEdge === fixedEdge
           ? prev
-          : { left, top, width, maxHeight, tailTop, side: aiPanelSide },
+          : { left, top, width, maxWidth, height, maxHeight, tailTop, side: aiPanelSide, fixedEdge },
       );
     }
     place();
@@ -1764,7 +1941,7 @@ export function EditorWorkspace({
       scrollport?.removeEventListener("scroll", place);
       window.removeEventListener("resize", place);
     };
-  }, [ready, visible, popup, passive, context, target, review, answer, aiPanelSide]);
+  }, [ready, visible, popup, passive, context, target, review, answer, aiPanelSide, bubbleSize]);
   useEffect(() => {
     if (!menu) return;
     const outside = (event: PointerEvent) => {
@@ -2101,7 +2278,7 @@ export function EditorWorkspace({
                 className={`bar-button ai-bar-button${cards.length ? " has-review" : ""}`}
                 disabled={!ready || locked}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void showComposer()}
+                onClick={() => void showComposer(true)}
               >
                 <IconSparkles />
                 <span>
@@ -2380,11 +2557,12 @@ export function EditorWorkspace({
                 ? t("editor.answerDialogAria")
                 : t("editor.composerDialogAria")
           }
-          className={`inline-popover ai-chat-bubble ai-side-${bubblePos.side} ${review || answer ? "review-popover" : ""}${bubblePos.tailTop === null ? " no-tail" : ""} docked`}
+          className={`inline-popover ai-chat-bubble ai-side-${bubblePos.side} ${review || answer ? "review-popover" : ""}${bubblePos.tailTop === null ? " no-tail" : ""}${bubblePos.height ? " bubble-sized" : ""} docked`}
           style={{
             left: bubblePos.left,
             top: bubblePos.top,
             width: bubblePos.width,
+            height: bubblePos.height,
             maxHeight: bubblePos.maxHeight,
             ["--ai-tail-top" as string]: `${bubblePos.tailTop ?? 32}px`,
           }}
@@ -2398,7 +2576,8 @@ export function EditorWorkspace({
             if (e.ctrlKey && e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
               if (editingInstruction) submitInlineInstruction();
-              else if (!review && !answer) void run();
+              else if (answer) sendFollowUp();
+              else if (!review) void run();
             }
           }}
         >
@@ -2437,7 +2616,11 @@ export function EditorWorkspace({
               <IconClose />
             </button>
           </header>
-          <div className="popover-body">
+          <div
+            className="popover-body"
+            ref={setAnswerViewport}
+            data-assistant-citation-viewport={answer ? "true" : undefined}
+          >
             {!skill.active ? (
               <div>
                 <h3>{t("editor.noSkillTitle")}</h3>
@@ -2569,12 +2752,12 @@ export function EditorWorkspace({
                           </select>
                         )}
                       </div>
-                      <textarea
+                      <MarkdownInput
                         id="ai-instruction-input"
-                        ref={promptRef}
+                        textareaRef={promptRef}
                         aria-label={t("editor.instructionAria")}
                         value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
+                        onChange={setPrompt}
                         placeholder={t("editor.instructionPlaceholder")}
                         rows={3}
                         disabled={task.busy || locked}
@@ -2622,13 +2805,11 @@ export function EditorWorkspace({
                       </div>
                       {editingInstruction ? (
                         <div className="instruction-inline-editor">
-                          <textarea
-                            ref={inlinePromptRef}
+                          <MarkdownInput
+                            textareaRef={inlinePromptRef}
                             aria-label={t("editor.editInstructionAria")}
                             value={instructionDraft}
-                            onChange={(e) =>
-                              setInstructionDraft(e.target.value)
-                            }
+                            onChange={setInstructionDraft}
                             placeholder={t("editor.instructionPlaceholder")}
                             rows={3}
                             disabled={task.busy || locked}
@@ -2664,7 +2845,7 @@ export function EditorWorkspace({
                         </div>
                       ) : (
                         <blockquote className="instruction-quote-text">
-                          {prompt}
+                          <Markdown text={prompt} />
                         </blockquote>
                       )}
                       {task.busy && (
@@ -2723,13 +2904,34 @@ export function EditorWorkspace({
                 )}
                 {answer && (
                   <section className="answer">
-                    <h3>{t("editor.response")}</h3>
-                    <p>{answer.text}</p>
-                    <CopyButton
-                      text={answer.text}
-                      label={t("editor.copyResponse")}
+                    {[...answerHistory, answer].map((turn, index) => (
+                      <article key={turn.id} className="answer-turn">
+                        {index > 0 && (
+                          <div className="answer-question">
+                            <span>{t("editor.yourFollowUp")}</span>
+                            <Markdown text={turn.question} />
+                          </div>
+                        )}
+                        <h3>{t("editor.response")}</h3>
+                        <div data-assistant-citation-source={turn.id}>
+                          <Markdown text={turn.text} />
+                        </div>
+                        <CopyButton
+                          text={turn.text}
+                          label={t("editor.copyResponse")}
+                        />
+                        <Citations sources={turn.sources} />
+                      </article>
+                    ))}
+                    <AssistantSelectionToolbar
+                      viewport={answerViewport}
+                      onCite={(citation) => {
+                        if (task.busy || locked) return false;
+                        setCitations((current) => [...current, citation]);
+                        setEditingCitation(citation.id);
+                        return true;
+                      }}
                     />
-                    <Citations sources={answer.sources} />
                   </section>
                 )}
                 {review && selectedCard && target && (
@@ -2881,6 +3083,91 @@ export function EditorWorkspace({
                     </button>
                   </div>
                 </>
+              ) : answer ? (
+                <div className="follow-up">
+                  {citations.length > 0 && (
+                    <div
+                      className="citation-chips"
+                      role="group"
+                      aria-label={t("editor.citations")}
+                    >
+                      {citations.map((citation) => (
+                        <AssistantCitationChip
+                          key={citation.id}
+                          citation={citation}
+                          onEdit={() => setEditingCitation(citation.id)}
+                          onRemove={() => {
+                            setCitations((current) =>
+                              current.filter((item) => item.id !== citation.id),
+                            );
+                            if (editingCitation === citation.id)
+                              setEditingCitation(undefined);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {editingCitationItem && (
+                    <AssistantCitationCommentEditor
+                      key={editingCitationItem.id}
+                      citation={editingCitationItem}
+                      inputRef={citationCommentRef}
+                      onSubmit={(comment) => {
+                        saveCitationComment(editingCitationItem.id, comment);
+                        return true;
+                      }}
+                      onSubmitAndSend={(comment) =>
+                        sendFollowUp(
+                          saveCitationComment(editingCitationItem.id, comment),
+                        )
+                      }
+                      onCancel={() => {
+                        setEditingCitation(undefined);
+                        followUpRef.current?.focus();
+                      }}
+                    />
+                  )}
+                  <div className="follow-up-row">
+                    <MarkdownInput
+                      className="follow-up-input"
+                      textareaRef={followUpRef}
+                      aria-label={t("editor.followUpAria")}
+                      placeholder={t("editor.followUpPlaceholder")}
+                      value={followUp}
+                      onChange={setFollowUp}
+                      rows={2}
+                      disabled={task.busy || locked}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          sendFollowUp();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="icon-button follow-up-send"
+                      aria-label={t("editor.sendFollowUp")}
+                      title={t("editor.sendFollowUp")}
+                      disabled={
+                        task.busy ||
+                        locked ||
+                        !!blocked ||
+                        !consent ||
+                        !connectionReady ||
+                        (!followUp.trim() && citations.length === 0)
+                      }
+                      onClick={() => sendFollowUp()}
+                    >
+                      <IconSend />
+                    </button>
+                  </div>
+                </div>
               ) : (
                 !answer && (
                   <div className="actions">
@@ -2921,6 +3208,46 @@ export function EditorWorkspace({
               )}
             </footer>
           )}
+          <div
+            role="button"
+            tabIndex={0}
+            className={`ai-bubble-resize fixed-${bubblePos.fixedEdge}`}
+            aria-label={t("editor.resizeAi")}
+            title={t("editor.resizeAi")}
+            onPointerDown={startBubbleResize}
+            onDoubleClick={() => {
+              setBubbleSize(undefined);
+              writeBubbleSize(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                setBubbleSize(undefined);
+                writeBubbleSize(undefined);
+                return;
+              }
+              const step = event.shiftKey ? 64 : 16;
+              const grow = bubblePos.fixedEdge === "left" ? 1 : -1;
+              const delta =
+                event.key === "ArrowRight" ? { w: step * grow, h: 0 }
+                : event.key === "ArrowLeft" ? { w: -step * grow, h: 0 }
+                : event.key === "ArrowDown" ? { w: 0, h: step }
+                : event.key === "ArrowUp" ? { w: 0, h: -step }
+                : undefined;
+              if (!delta) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const rect = popupRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const next = clampBubbleSize({
+                width: rect.width + delta.w,
+                height: rect.height + delta.h,
+              });
+              setBubbleSize(next);
+              writeBubbleSize(next);
+            }}
+          />
         </aside>
       )}
       {visible && passive && !popup && !suggestion && !menu && pillPosition && (
