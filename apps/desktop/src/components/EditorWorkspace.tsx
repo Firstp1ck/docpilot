@@ -119,6 +119,9 @@ interface AnswerTurn {
   sources: AnswerSource[];
   askedAt?: number;
   answeredAt?: number;
+  /** The turn the composer's instruction produced in this view. Only it shows the editable
+   *  instruction; saved and follow-up turns show their own question. */
+  instruction?: boolean;
 }
 /** A follow-up shown in the thread while its answer runs. The draft and
  *  citations come back to the composer if the run is stopped or fails. */
@@ -319,6 +322,7 @@ export function EditorWorkspace({
   const popupRef = useRef<HTMLElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
     followUpRef = useRef<HTMLTextAreaElement>(null),
+    scrollToLatest = useRef(false),
     pendingFollowUpRef = useRef<PendingFollowUp | undefined>(undefined),
     citationCommentRef = useRef<HTMLTextAreaElement>(null),
     bubbleSizeRef = useRef(bubbleSize),
@@ -1185,6 +1189,7 @@ export function EditorWorkspace({
         setAnswer({
           id: request.requestId,
           question: instructionText,
+          instruction: !options?.followUp,
           askedAt,
           answeredAt: Date.now(),
           text: output.text,
@@ -1207,6 +1212,12 @@ export function EditorWorkspace({
   useEffect(() => {
     if (editingCitation) citationCommentRef.current?.focus();
   }, [editingCitation]);
+  useEffect(() => {
+    // The popover body mounts in the same render as a resumed chat, so this waits for it.
+    if (!scrollToLatest.current || !answer || !answerViewport) return;
+    scrollToLatest.current = false;
+    answerViewport.scrollTop = answerViewport.scrollHeight;
+  }, [answerViewport, answer?.id]);
   useEffect(() => {
     if (!answer || !answerHistory.length) return;
     answerViewport
@@ -1683,9 +1694,9 @@ export function EditorWorkspace({
           if (generation === overlayEpoch.current)
             setCoverage({ covered: blocks.blocks.length, total: blocks.total });
         }
-        // Without a usable provider the composer explains what is missing; a resumed thread would
-        // offer a follow-up box that cannot send.
-        const resumable = documentScope && opened && skill.active && consent && connectionReady;
+        // Reading the saved chat needs no provider, so it resumes before the startup connection
+        // probe finishes; the thread's footer says what blocks a follow-up until then.
+        const resumable = documentScope && opened && skill.active;
         const earlier = resumable ? await savedChat(opened.session.id) : [];
         if (generation !== overlayEpoch.current) return;
         const latest = earlier.at(-1);
@@ -1694,6 +1705,7 @@ export function EditorWorkspace({
           setMode((current) => (current === "research" ? current : "chat"));
           setAnswerHistory(earlier.slice(0, -1));
           setAnswer(latest);
+          scrollToLatest.current = true;
           resumed = true;
         }
       }
@@ -2467,6 +2479,32 @@ export function EditorWorkspace({
     </>
   );
   const answerTurns = answer ? [...answerHistory, answer] : [];
+  /** What keeps the selected provider from receiving a request, shown in the composer and above
+   *  a resumed chat's follow-up box. */
+  const readinessWarnings = (
+    <>
+      {!connectionReady && (
+        <div className="feedback warning">
+          {t("editor.warnTestConnection", {
+            provider: providerNames[provider],
+          })}
+          <button className="text-button" onClick={() => onSettings("providers")}>
+            {t("editor.aiConnectionSettings")}
+          </button>
+        </div>
+      )}
+      {!consent && (
+        <div className="feedback warning">
+          {t("editor.warnAllowSharing", {
+            provider: providerNames[provider],
+          })}
+          <button className="text-button" onClick={reviewSharing}>
+            {t("editor.reviewSharing")}
+          </button>
+        </div>
+      )}
+    </>
+  );
   async function clearChat() {
     if (!opened || task.busy || !window.confirm(t("editor.clearChatConfirm"))) return;
     try {
@@ -3226,26 +3264,7 @@ export function EditorWorkspace({
                         disabled={task.busy || locked}
                       />
                     </div>
-                    {!connectionReady && (
-                      <div className="feedback warning">
-                        {t("editor.warnTestConnection", {
-                          provider: providerNames[provider],
-                        })}
-                        <button className="text-button" onClick={() => onSettings("providers")}>
-                          {t("editor.aiConnectionSettings")}
-                        </button>
-                      </div>
-                    )}
-                    {!consent && (
-                      <div className="feedback warning">
-                        {t("editor.warnAllowSharing", {
-                          provider: providerNames[provider],
-                        })}
-                        <button className="text-button" onClick={reviewSharing}>
-                          {t("editor.reviewSharing")}
-                        </button>
-                      </div>
-                    )}
+                    {readinessWarnings}
                   </>
                 )}
                 {review && (
@@ -3328,7 +3347,7 @@ export function EditorWorkspace({
                   <section className="answer chat-thread">
                     {answerTurns.map((turn, index) => (
                       <article key={turn.id} className="answer-turn">
-                        {index === 0 ? (
+                        {turn.instruction ? (
                           <UserBubble
                             label={t("editor.yourInstruction")}
                             actions={
@@ -3355,7 +3374,13 @@ export function EditorWorkspace({
                             )}
                           </UserBubble>
                         ) : (
-                          <UserBubble label={t("editor.yourFollowUp")}>
+                          <UserBubble
+                            label={
+                              index === 0
+                                ? t("editor.yourInstruction")
+                                : t("editor.yourFollowUp")
+                            }
+                          >
                             <div className="answer-question">
                               <Markdown text={turn.question} />
                             </div>
@@ -3562,6 +3587,8 @@ export function EditorWorkspace({
                   </div>
                 </>
               ) : answer ? (
+                <>
+                {readinessWarnings}
                 <ChatComposer
                   value={followUp}
                   onChange={setFollowUp}
@@ -3639,6 +3666,7 @@ export function EditorWorkspace({
                     )
                   }
                 />
+                </>
               ) : (
                 !answer && (
                   <div className="actions">

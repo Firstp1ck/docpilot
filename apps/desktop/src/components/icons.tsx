@@ -724,3 +724,22 @@ export function IconFile({ size = 14, className }: IconProps) {
     </svg>
   );
 }
+
+/** The Enter (Return) key, as printed on keyboards. */
+export function IconEnter({ size = 12, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M20 5v7a3 3 0 0 1-3 3H5" />
+      <path d="m9 11-4 4 4 4" />
+    </svg>
+  );
+}
+
+/** The Shift key, as printed on keyboards. */
+export function IconShift({ size = 12, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M12 4 4 12.5h4.5V20h7v-7.5H20z" />
+    </svg>
+  );
+}

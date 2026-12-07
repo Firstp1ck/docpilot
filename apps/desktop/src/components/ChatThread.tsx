@@ -13,7 +13,7 @@ import {
 } from "react";
 import { useAgentActivity } from "../lib/agentActivity";
 import { usePreferences } from "../preferences";
-import { IconArrowDown, IconSend, IconStop } from "./icons";
+import { IconArrowDown, IconEnter, IconSend, IconShift, IconStop } from "./icons";
 
 /** Formats a run's duration the way the thread shows it: 9s, 1m 05s, 1h 02m. */
 export function formatDuration(ms: number): string {
@@ -34,7 +34,8 @@ export function UserBubble({
   /** Screen-reader name for the message, such as "Your follow-up". */
   label: string;
   children: ReactNode;
-  /** Controls shown under the bubble, such as Edit instruction. */
+  /** Controls shown beside the bubble while the pointer or focus is on it, such as Edit
+   *  instruction. */
   actions?: ReactNode;
   pending?: boolean;
 }) {
@@ -195,7 +196,27 @@ export function ChatComposer({
           onKeyDown={keyDown}
         />
         <div className="chat-composer-bar">
-          <small className="chat-composer-hint">{t("editor.composerHint")}</small>
+          <small
+            className="chat-composer-hint"
+            title={t("editor.composerHint")}
+          >
+            <span className="sr-only">{t("editor.composerHint")}</span>
+            <span className="chat-key-hint" aria-hidden="true">
+              <kbd>
+                <IconEnter />
+              </kbd>
+              {t("editor.hintSend")}
+            </span>
+            <span className="chat-key-hint" aria-hidden="true">
+              <kbd>
+                <IconShift />
+              </kbd>
+              <kbd>
+                <IconEnter />
+              </kbd>
+              {t("editor.hintNewLine")}
+            </span>
+          </small>
           {running ? (
             <button
               type="button"

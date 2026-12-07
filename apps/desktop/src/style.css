@@ -4539,15 +4539,19 @@ body {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  /* Room for the last answer's floating controls. */
+  padding-bottom: 14px;
 }
 .answer-turn {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+/* Message controls cost no line of their own: they sit in the free space beside or over their
+   message and appear while the pointer or keyboard focus is on it. */
 .chat-user {
   display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
   align-items: flex-end;
   gap: 2px;
 }
@@ -4578,8 +4582,14 @@ body {
 }
 .chat-user-actions {
   display: flex;
+  order: -1;
   gap: 2px;
-  padding-right: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.chat-user:hover .chat-user-actions,
+.chat-user:focus-within .chat-user-actions {
+  opacity: 1;
 }
 .app .chat-icon-button {
   display: inline-flex;
@@ -4601,19 +4611,35 @@ body {
   color: var(--ink);
 }
 .chat-answer {
+  position: relative;
   min-width: 0;
 }
 .chat-answer .citations {
   margin-top: 8px;
 }
+/* Straddles the answer's bottom edge, so it stays inside the gap before the next turn. */
 .chat-answer-meta {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
-  min-height: 24px;
+  padding: 1px 6px 1px 1px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(19, 45, 59, 0.12);
   color: var(--muted);
   font-size: 11px;
+  opacity: 0;
+  transform: translateY(50%);
+  transition: opacity 120ms ease;
+}
+.chat-answer:hover .chat-answer-meta,
+.chat-answer:focus-within .chat-answer-meta {
+  opacity: 1;
 }
 .app .chat-answer-meta .icon-button {
   width: 24px;
@@ -4754,12 +4780,37 @@ body {
   gap: 8px;
 }
 .chat-composer-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
   font-size: 10.5px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-key-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.chat-key-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--ink);
+  font: inherit;
+}
+.chat-footer > .feedback {
+  flex-basis: 100%;
+  margin: 0;
 }
 .app .chat-composer-send {
   display: inline-flex;

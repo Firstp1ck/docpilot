@@ -926,22 +926,30 @@ test("research and questions: A+B cited answers, response copy, provider consent
   await expect(page.locator(".answer")).toBeVisible();
   await provider(page, "OpenAI Codex");
   await compose(page);
-  await expect(page.locator(".answer")).toHaveCount(0);
+  // The saved chat opens without sharing consent; the warning above the follow-up box says why
+  // nothing can be sent.
+  const resumed = page.getByRole("dialog", { name: "AI response" });
+  await expect(resumed.locator(".answer-turn")).toHaveCount(2);
+  const sharingWarning = page.getByText(
+    "Allow reference sharing with OpenAI Codex to use AI with this folder",
+  );
+  await expect(sharingWarning).toBeVisible();
+  const followUp = page.getByRole("textbox", { name: "Follow-up question" });
+  await followUp.fill("And the tolerance?");
+  await expect(page.getByRole("button", { name: "Send follow-up", exact: true })).toBeDisabled();
+  await followUp.fill("");
+  await resumed.getByRole("button", { name: "Change instruction", exact: true }).click();
   await expect(
     page
       .getByRole("button", { name: /^(Preview changes|Ask)$/, exact: true })
       .last(),
   ).toBeDisabled();
-  await expect(
-    page.getByText(
-      "Allow reference sharing with OpenAI Codex to use AI with this folder",
-    ),
-  ).toBeVisible();
+  await expect(sharingWarning).toBeVisible();
   await provider(page, "Claude Code");
   await compose(page);
   // With sharing allowed again, the AI button resumes the saved chat; go back to pick Edit.
-  const resumed = page.getByRole("dialog", { name: "AI response" });
   await expect(resumed.locator(".answer-turn")).toHaveCount(2);
+  await expect(sharingWarning).toHaveCount(0);
   await resumed.getByRole("button", { name: "Change instruction", exact: true }).click();
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page
@@ -4305,15 +4313,49 @@ test("the AI button resumes the saved chat, and clearing it keeps applied edits 
   await page.getByRole("button", { name: "Ask", exact: true }).last().click();
   const chat = page.getByRole("dialog", { name: "AI response" });
   await expect(chat.locator(".answer-turn")).toHaveCount(1);
-  // Leaving the thread drops it from the screen; the AI button must bring it back from the session.
+  for (const question of ["And the tolerance?", "Which standard defines it?"]) {
+    await page.getByRole("textbox", { name: "Follow-up question" }).fill(question);
+    await page.keyboard.press("Enter");
+    await expect(chat.locator(".answer-turn:not(.pending)")).toHaveCount(
+      question === "And the tolerance?" ? 2 : 3,
+    );
+  }
+  // Leaving the thread drops it from the screen; the AI button must bring it back from the
+  // session. An emptied composer stands in for a restarted app, which has no instruction text.
   await chat.getByRole("button", { name: "Change instruction", exact: true }).click();
+  await page.getByRole("textbox", { name: "AI instruction" }).fill("");
   await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
   await expect(chat).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 560 });
   await page.getByRole("button", { name: "AI", exact: true }).click();
   await expect(chat).toBeVisible();
-  await expect(chat.locator(".answer-turn")).toHaveCount(1);
-  await expect(chat).toContainText("Which unit applies here?");
+  const turns = chat.locator(".answer-turn");
+  await expect(turns).toHaveCount(3);
+  await expect(turns.nth(0).getByRole("group", { name: "Your instruction" })).toHaveText(
+    "Which unit applies here?",
+  );
+  await expect(turns.nth(2).getByRole("group", { name: "Your follow-up" })).toHaveText(
+    "Which standard defines it?",
+  );
   await expect(page.getByRole("textbox", { name: "Follow-up question" })).toBeFocused();
+  // The thread opens on its newest turn.
+  const body = chat.locator(".popover-body");
+  await expect
+    .poll(() =>
+      body.evaluate((el) => ({
+        overflows: el.scrollHeight > el.clientHeight + 40,
+        atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 2,
+      })),
+    )
+    .toEqual({ overflows: true, atEnd: true });
+  // Copy and Edit instruction take no line of their own and show only under the pointer.
+  const meta = turns.nth(2).locator(".chat-answer-meta");
+  await page.mouse.move(0, 0);
+  await expect(meta).toHaveCSS("opacity", "0");
+  await expect(meta).toHaveCSS("position", "absolute");
+  await turns.nth(2).locator(".chat-answer").hover();
+  await expect(meta).toHaveCSS("opacity", "1");
+  await expect(chat.getByRole("button", { name: "Edit instruction" })).toHaveCount(0);
   await shot(page, "chat-resumed-from-session");
 
   let confirmText = "";
