@@ -176,7 +176,11 @@ fn has_invalid_xml10_bytes(bytes: &[u8]) -> bool {
             if !matches!(b, b'\t' | b'\n' | b'\r') {
                 return true;
             }
-        } else if b == 0xef && i + 2 < bytes.len() && bytes[i + 1] == 0xbf && matches!(bytes[i + 2], 0xbe | 0xbf) {
+        } else if b == 0xef
+            && i + 2 < bytes.len()
+            && bytes[i + 1] == 0xbf
+            && matches!(bytes[i + 2], 0xbe | 0xbf)
+        {
             return true;
         }
         i += 1;
@@ -256,14 +260,9 @@ fn parse_xml(data: &[u8]) -> Result<ParsedXml> {
                     let (ans, local) = reader.resolver().resolve_attribute(a.key);
                     let attr_ns = namespace_uri(ans)?;
                     let local_name = local.as_ref();
-                    if node
-                        .attrs
-                        .iter()
-                        .any(|(existing_ns, existing_local, _)| {
-                            existing_ns.as_ref() == attr_ns.as_ref()
-                                && existing_local == local_name
-                        })
-                    {
+                    if node.attrs.iter().any(|(existing_ns, existing_local, _)| {
+                        existing_ns.as_ref() == attr_ns.as_ref() && existing_local == local_name
+                    }) {
                         return Err(Error::new("malformed_xml", "Duplicate XML attribute"));
                     }
                     let v = a
@@ -461,7 +460,9 @@ fn resolve_consumers(
                 )
             })?;
             if expected.is_some_and(|suffix| {
-                kind.strip_prefix(R_NS).and_then(|rest| rest.strip_prefix('/')) != Some(suffix)
+                kind.strip_prefix(R_NS)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    != Some(suffix)
             }) {
                 return Err(Error::new(
                     "relationships",
@@ -874,10 +875,9 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
         }
     }
     if !types.is(CT_NS, "Types")
-        || types
-            .children
-            .iter()
-            .any(|n| n.namespace.as_ref() != CT_NS || !matches!(n.name.as_str(), "Default" | "Override"))
+        || types.children.iter().any(|n| {
+            n.namespace.as_ref() != CT_NS || !matches!(n.name.as_str(), "Default" | "Override")
+        })
         || content_types.resolve("word/document.xml")
             != Some(
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
@@ -896,10 +896,9 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
             .filter(|n| n.is(W_NS, "body"))
             .count()
             != 1
-        || document
-            .children
-            .iter()
-            .any(|n| n.namespace.as_ref() != W_NS || !matches!(n.name.as_str(), "background" | "body"))
+        || document.children.iter().any(|n| {
+            n.namespace.as_ref() != W_NS || !matches!(n.name.as_str(), "background" | "body")
+        })
     {
         return Err(Error::new(
             "content_types",
@@ -1229,7 +1228,8 @@ pub fn validate_docx_package(bytes: &[u8], source: Option<&Manifest>) -> Result<
     if (trees.contains_key("word/comments.xml") || !anchor_ids.is_empty())
         && !rel_tables.get("word/document.xml").is_some_and(|table| {
             table.values().any(|(kind, target)| {
-                kind.strip_prefix(R_NS).and_then(|rest| rest.strip_prefix('/'))
+                kind.strip_prefix(R_NS)
+                    .and_then(|rest| rest.strip_prefix('/'))
                     == Some("comments")
                     && target == "word/comments.xml"
             })
