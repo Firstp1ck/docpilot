@@ -137,10 +137,14 @@ export class AutocompleteController {
     this.abort?.abort();
     this.decoration?.dispose();
     this.decoration = undefined;
-    this.suggestion = undefined;
-    this.changed();
+    if (this.suggestion !== undefined) {
+      this.suggestion = undefined;
+      this.changed();
+    }
     // enqueue records cleanup failures and blocks subsequent export through settled().
-    void this.enqueue(() => this.rollback()).catch(() => {});
+    if (this.preview) {
+      void this.enqueue(() => this.rollback()).catch(() => {});
+    }
   }
   reposition() {
     if (!this.suggestion) return;

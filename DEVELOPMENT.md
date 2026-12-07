@@ -7,6 +7,7 @@ This page is for people who build, test or package DocPilot. The [README](README
 - [Requirements](#requirements)
 - [Run the browser demo](#run-the-browser-demo)
 - [Checks and tests](#checks-and-tests)
+- [Performance](#performance)
 - [Native development](#native-development)
 - [Build the Windows installer](#build-the-windows-installer)
 - [Installer tests](#installer-tests)
@@ -60,6 +61,36 @@ Native backend tests separately cover:
 - reference research that includes folders A and B but excludes C
 - symlink, path escape and broker-scope rejection
 - cancellation, recovery and publication collisions
+
+## Performance
+
+Reproducible headless benchmarks measure cold start, document load, selection-to-cite, long saved chat resume (36 turns with rich Markdown tables, lists and code blocks on a synthetic 110-page DOCX), and local AI request preparation in both the browser production bundle and the Rust backend:
+
+```bash
+# 1. Build the production frontend bundle and run the headless Chromium benchmark
+npm run build:desktop
+PERF_LABEL=current PERF_SAMPLES=5 npx playwright test --config tests/perf/perf.config.ts
+
+# 2. Generate the synthetic 110-page DOCX (also created automatically by the browser bench)
+#    and run the release-mode Rust backend benchmark
+python3 tests/perf/generate_large_docx.py "${TMPDIR:-/tmp}/docpilot-perf/large-100p.docx" 110
+cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml --release --example perf_bench
+```
+
+Set `PERF_OUT_DIR` to point the browser benchmark at an alternate production `dist/` directory for before/after comparisons, and `PERF_TMP_DIR` to override the scratch directory (defaults to `${TMPDIR}/docpilot-perf`).
+
+### Measured bottlenecks and changes
+
+- **Cold start and bundle splitting:** `EditorWorkspace` previously imported `superdoc`, `superdoc/style.css`, `Markdown`, and `protocol` validators statically, and `App` eagerly imported and mounted `SkillWizard` and every settings panel. Moving `superdoc` and its CSS behind `loadSuperDocModule()`, lazy-loading settings/history/setup views and protocol validators, and adding a 400 ms idle grace period to `scheduleSuperDocWarmup()` cut initial landing JS from 2,249 KB to 483 KB (~4.7×) and CSS from 232 KB to 84 KB (~2.8×), reducing cold landing time from ~111 ms to ~64 ms without regressing total cold-start-to-loaded-document time.
+- **Chat resume and long-thread responsiveness:** Memoizing `AnswerTurnCard`, `Citations`, `UserBubble`, `AnswerMeta`, `Markdown` (with an LRU render cache, plain-text fast path, and conditional `remark-gfm`), pre-sizing the docked bubble width before mount, switching `scrollToLatest` to `useLayoutEffect`, and hydrating older turns progressively behind the newest visible tail reduced 36-turn warm resume (~142 ms → ~71 ms), cold resume (~233 ms → ~154 ms), and typing latency with 36 turns open (~153 ms → ~23 ms).
+- **Selection-to-cite:** Prefetching `documentQuoteContext` as soon as a valid editor selection settles, stabilizing `DocumentSelectionCite` listeners across citation edits, replacing CSS `.matches()` calls in `readAssistantText` with tag-set lookups, and deferring `DocumentSessionFooter`'s background full-document projection until post-open idle cut cite-click-to-preview median from ~68 ms to ~39 ms and eliminated the ~520 ms p90 first-interaction stall.
+- **Local AI request preparation:** Caching snapshots and coverage by document revision in `EditorCore`, parallelizing block/style/node reads and `DocumentContext` projections (with in-flight coalescing), running snapshot and document context capture concurrently, caching compiled `jsonschema` validators with `OnceLock` in Rust (`prompt.rs`), and using zero-allocation byte/UTF-16 counters in `prompt.rs` and `agent_session.rs` cut local frontend pre-CLI prep on a 110-page document from ~474 ms cold / ~25 ms warm to ~21 ms cold / ~1 ms warm, and Rust output schema validation from ~0.12 ms to ~0.008 ms.
+
+### Remaining limits
+
+- **Cold document load floor (~1.1–1.6 s):** `@superdoc/docx-engine` ships as a 19.1 MB chunk containing the proprietary engine and embedded fonts. Because DocPilot uses the engine strictly unmodified through SuperDoc, cold fetch/parse/compile on first open in a fresh process remains the dominant cost; warm reopens take ~93 ms (small) and ~429 ms (110-page).
+- **Transcript persistence floor (~10 ms):** `Transcript::save` calls `fsync` inside `atomic_write` for crash safety; that durability guarantee is intentionally preserved.
+- **Native WebKitGTK / WebView2 gap:** The browser benchmark measures production builds in headless Chromium via the browser demo bridge, not a live Tauri WebKitGTK or Windows WebView2 window.
 
 ## Native development
 

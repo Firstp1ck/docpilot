@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, message, type SessionHistory, type BlockRemap, type SessionDecision, type ContextStatus, type Provider } from "../api";
 import { captureDocumentContext } from "../editor/DocumentContext";
 import type { EditorCore } from "../editor/EditorCore";
 import { usePreferences } from "../preferences";
 import { documentHistory, type HistoryRow } from "../editor/change-history";
 import { IconChevronDown } from "./icons";
-import { DocumentChangeHistory } from "./DocumentChangeHistory";
+
+const DocumentChangeHistory = lazy(() =>
+  import("./DocumentChangeHistory").then((m) => ({
+    default: m.DocumentChangeHistory,
+  })),
+);
 
 export function DocumentSessionFooter({ docId, provider, model, core, refresh, compacting, memoryError, retry, pendingDecisions, onUndo, onRedo, onJumpTo, onFocusChange, locked, visible, onExpand }: {
   docId: string;
@@ -61,16 +66,37 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
   useEffect(() => { setStatus(undefined); }, [docId, provider, model]);
   useEffect(() => {
     let disposed = false;
+    let idleHandle: number | undefined;
     setUpdating(true);
-    const timer = setTimeout(() => {
-      if (!core || compacting) return;
+    const runMeasure = () => {
+      if (disposed || !core || compacting) return;
       void captureDocumentContext(core.doc)
         .then((fullDocument) => api.call("get_context_status", { docId, provider, model, context: { fullDocument } }))
         .then((next) => { if (!disposed) { setStatus(next); setError(""); } })
         .catch((e) => { if (!disposed) setError(message(e)); })
         .finally(() => { if (!disposed) setUpdating(false); });
-    }, 500);
-    return () => { disposed = true; clearTimeout(timer); };
+    };
+    // Defer the full-document Markdown projection until after initial post-open interaction
+    // settles so opening a large document and immediately selecting or opening chat stays smooth.
+    const timer = setTimeout(() => {
+      if (disposed) return;
+      const ric = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (ric) {
+        idleHandle = ric(runMeasure, { timeout: 800 });
+      } else {
+        runMeasure();
+      }
+    }, 1200);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      if (idleHandle !== undefined) {
+        const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+        cic?.(idleHandle);
+      }
+    };
   }, [docId, provider, model, core, refresh, compacting]);
   const number = (n: number) => n.toLocaleString();
   const percent = status?.contextWindow ? status.usedTokens / status.contextWindow * 100 : undefined;
@@ -80,7 +106,7 @@ export function DocumentSessionFooter({ docId, provider, model, core, refresh, c
     <button ref={historyButton} type="button" className="session-history" title={t("session.historyHelp")} aria-expanded={historyOpen} aria-controls="document-change-history" onClick={() => { if (historyOpen) closeHistory(); else { onExpand(); setHistoryOpen(true); } }}>
       {t("session.documentSession")}{history?.docId === docId ? ` · ${t(historyModel.rows.length === 1 ? "session.oneChange" : "session.entries", { count: historyModel.rows.length })}` : ""}<IconChevronDown className={historyOpen ? "history-chevron open" : "history-chevron"} />
     </button>
-    {historyOpen && <DocumentChangeHistory key={docId} core={core} refresh={refresh} model={historyModel} loading={historyLoading} loadError={historyError} retryHistory={() => setHistoryReload((value) => value + 1)} locked={locked} close={closeHistory} onUndo={onUndo} onRedo={onRedo} onJumpTo={onJumpTo} onFocusChange={onFocusChange} />}
+    {historyOpen && <Suspense fallback={null}><DocumentChangeHistory key={docId} core={core} refresh={refresh} model={historyModel} loading={historyLoading} loadError={historyError} retryHistory={() => setHistoryReload((value) => value + 1)} locked={locked} close={closeHistory} onUndo={onUndo} onRedo={onRedo} onJumpTo={onJumpTo} onFocusChange={onFocusChange} /></Suspense>}
     <div className="session-context" aria-live="polite">
       {memoryError ? <button className="session-retry" title={memoryError} onClick={retry}>{t("session.retry")}</button> : null}
       <span title={detail} aria-label={t("session.usage")} aria-busy={updating}>

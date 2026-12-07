@@ -3,6 +3,7 @@
 // meta row, a live working row, and a composer card whose send button turns
 // into Stop while a run is in flight.
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useState,
@@ -15,6 +16,19 @@ import { useAgentActivity } from "../lib/agentActivity";
 import { usePreferences } from "../preferences";
 import { IconArrowDown, IconEnter, IconSend, IconShift, IconStop } from "./icons";
 
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+function formatTime(locale: string, timestamp: number): string {
+  let formatter = timeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    timeFormatters.set(locale, formatter);
+  }
+  return formatter.format(timestamp);
+}
+
 /** Formats a run's duration the way the thread shows it: 9s, 1m 05s, 1h 02m. */
 export function formatDuration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
@@ -25,7 +39,7 @@ export function formatDuration(ms: number): string {
   return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-export function UserBubble({
+export const UserBubble = memo(function UserBubble({
   label,
   children,
   actions,
@@ -47,10 +61,10 @@ export function UserBubble({
       {actions && <div className="chat-user-actions">{actions}</div>}
     </div>
   );
-}
+});
 
 /** Copy control and timing under an answer. */
-export function AnswerMeta({
+export const AnswerMeta = memo(function AnswerMeta({
   askedAt,
   answeredAt,
   children,
@@ -63,10 +77,7 @@ export function AnswerMeta({
   const timing =
     askedAt && answeredAt
       ? {
-          time: new Intl.DateTimeFormat(locale, {
-            hour: "2-digit",
-            minute: "2-digit",
-          }).format(answeredAt),
+          time: formatTime(locale, answeredAt),
           duration: formatDuration(answeredAt - askedAt),
         }
       : undefined;
@@ -83,7 +94,7 @@ export function AnswerMeta({
       )}
     </div>
   );
-}
+});
 
 /**
  * Live status of the run that will answer the newest message: what the agent
@@ -253,20 +264,27 @@ export function useAwayFromLatest(viewport: HTMLElement | null, threshold = 160)
   const [away, setAway] = useState(false);
   useEffect(() => {
     if (!viewport) return;
-    const update = () =>
-      setAway(
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const next =
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight >
-          threshold,
-      );
-    update();
-    viewport.addEventListener("scroll", update, { passive: true });
-    const resize = new ResizeObserver(update);
+        threshold;
+      setAway((prev) => (prev === next ? prev : next));
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+    measure();
+    viewport.addEventListener("scroll", schedule, { passive: true });
+    const resize = new ResizeObserver(schedule);
     resize.observe(viewport);
     // New turns change the scroll height without resizing the viewport.
-    const content = new MutationObserver(update);
+    const content = new MutationObserver(schedule);
     content.observe(viewport, { childList: true, subtree: true });
     return () => {
-      viewport.removeEventListener("scroll", update);
+      if (raf) cancelAnimationFrame(raf);
+      viewport.removeEventListener("scroll", schedule);
       resize.disconnect();
       content.disconnect();
     };
@@ -274,7 +292,7 @@ export function useAwayFromLatest(viewport: HTMLElement | null, threshold = 160)
   return away;
 }
 
-export function JumpToLatest({ viewport }: { viewport: HTMLElement | null }) {
+export const JumpToLatest = memo(function JumpToLatest({ viewport }: { viewport: HTMLElement | null }) {
   const { t } = usePreferences();
   const away = useAwayFromLatest(viewport);
   if (!away || !viewport) return null;
@@ -292,4 +310,4 @@ export function JumpToLatest({ viewport }: { viewport: HTMLElement | null }) {
       </button>
     </div>
   );
-}
+});

@@ -18,6 +18,7 @@ import {
   claimStagedDocument,
   discardStagedDocument,
   mountSuperDocDirect,
+  type DefineSuperDocExtension,
   type SuperDocCallbacks,
   type SuperDocMountConfig,
 } from "./SuperDocRuntime";
@@ -26,6 +27,9 @@ export interface FastSuperDocEditorProps extends SuperDocMountConfig {
   document: File;
   /** Optional cache key (`sessionId:checkpointHash`) enabling instant adoption of a pre-rendered draft. */
   stageKey?: string;
+  createExtensions?: (
+    defineExtension: DefineSuperDocExtension,
+  ) => SuperDocMountConfig["extensions"];
   hideToolbar?: boolean;
   onReady?: (event: SuperDocReadyEvent) => void;
   onEditorCreate?: (event: SuperDocEditorCreateEvent) => void;
@@ -42,6 +46,7 @@ export const FastSuperDocEditor = forwardRef<
   {
     document: file,
     stageKey,
+    createExtensions,
     hideToolbar = false,
     onReady,
     onEditorCreate,
@@ -152,6 +157,7 @@ export const FastSuperDocEditor = forwardRef<
       targetContainer: host,
       file,
       config,
+      createExtensions,
       hideToolbar,
       callbacks: delegate,
     });

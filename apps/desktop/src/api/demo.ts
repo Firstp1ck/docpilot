@@ -1,7 +1,12 @@
 import humanReviewUrl from "../../../../tests/fixtures/docx/human-review.docx?url";
 import memoUrl from "../../../../tests/fixtures/docx/memo.docx?url";
-import { validate, type EditProposal } from "../../../../protocol/src/index";
+import type { EditProposal } from "../../../../protocol/src/index";
 import { sha256, starterSkill, validateDemoSkill } from "./skill";
+
+let demoProtocolPromise: Promise<typeof import("../../../../protocol/src/index")> | undefined;
+function loadDemoProtocol() {
+  return (demoProtocolPromise ??= import("../../../../protocol/src/index"));
+}
 import type {
   AiRequest,
   AiResponse,
@@ -365,6 +370,7 @@ export function createDemoBridge(
                     : ""),
           sources: evidence.map((s) => s.id),
         };
+      const { validate } = await loadDemoProtocol();
       validate(
         request.action === "skill_draft"
           ? "skill-draft"

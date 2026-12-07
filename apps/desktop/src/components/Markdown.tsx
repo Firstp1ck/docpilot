@@ -1,10 +1,47 @@
-import { useId, useState, type Ref, type TextareaHTMLAttributes } from "react";
+import { memo, useId, useState, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { usePreferences } from "../preferences";
 
-const remarkPlugins = [remarkGfm, remarkBreaks];
+const gfmRemarkPlugins = [remarkGfm, remarkBreaks];
+const basicRemarkPlugins = [remarkBreaks];
+// GFM adds tables, strikethrough, autolink literals, task lists and footnotes; skip its
+// extra parser passes when the text contains none of those tokens.
+const gfmSyntaxPattern = /[|~]|https?:\/\/|www\.|@|\[[ xX]\]|\[\^/;
+// Single-line plain text without Markdown/GFM/HTML metacharacters always parses to <p>{text}</p>;
+// bypassing unified/remark avoids constructing a fresh processor for plain user prompts.
+const markdownMetaPattern =
+  /^\s|\s$|^(?:[-+>]|\d+[.)])|[*_`~[\]#\\|<&!:@\r\n\t]|www\./i;
+const MAX_MARKDOWN_CACHE_ENTRIES = 256;
+// ReactMarkdown is a pure synchronous function returning an immutable ReactElement tree;
+// caching parsed trees avoids re-running unified/remark/rehype on chat resume or re-mount.
+const renderedMarkdownCache = new Map<string, ReactNode>();
+
+function renderCachedMarkdown(text: string): ReactNode {
+  if (text.length > 0 && !markdownMetaPattern.test(text)) {
+    return <p>{text}</p>;
+  }
+  const cached = renderedMarkdownCache.get(text);
+  if (cached !== undefined) {
+    renderedMarkdownCache.delete(text);
+    renderedMarkdownCache.set(text, cached);
+    return cached;
+  }
+  const tree = ReactMarkdown({
+    remarkPlugins: gfmSyntaxPattern.test(text)
+      ? gfmRemarkPlugins
+      : basicRemarkPlugins,
+    components,
+    skipHtml: true,
+    children: text,
+  });
+  renderedMarkdownCache.set(text, tree);
+  if (renderedMarkdownCache.size > MAX_MARKDOWN_CACHE_ENTRIES) {
+    renderedMarkdownCache.delete(renderedMarkdownCache.keys().next().value!);
+  }
+  return tree;
+}
 
 // The app runs in a single webview without an external-link opener, so a
 // followed link would replace DocPilot itself. Links show their target on
@@ -32,7 +69,7 @@ const components: Components = {
  * line breaks). Raw HTML is ignored, so untrusted model output cannot inject
  * markup into the app.
  */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   className = "",
 }: {
@@ -41,16 +78,10 @@ export function Markdown({
 }) {
   return (
     <div className={`markdown-body ${className}`.trim()}>
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        components={components}
-        skipHtml
-      >
-        {text}
-      </ReactMarkdown>
+      {renderCachedMarkdown(text)}
     </div>
   );
-}
+});
 
 type TextareaProps = Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,

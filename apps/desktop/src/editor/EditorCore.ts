@@ -1,8 +1,13 @@
 import type { SuperDoc } from 'superdoc';
 import type { BrowserDocumentApi, SelectionTarget } from 'superdoc/ui';
-import { validateProposal, type EditOp, type EditProposal } from '../../../../protocol/src/index';
+import type { EditOp, EditProposal } from '../../../../protocol/src/index';
 import type { AppliedEdit } from '../api/types';
 import { readHistoryBlock, validateHistorySize, captureReviewState, isDocumentChange } from './change-history';
+
+let protocolModule: Promise<typeof import('../../../../protocol/src/index')> | undefined;
+function loadProtocol() {
+  return (protocolModule ??= import('../../../../protocol/src/index'));
+}
 
 type ParagraphType = 'paragraph' | 'heading' | 'listItem';
 export interface EditorTarget {
@@ -10,9 +15,20 @@ export interface EditorTarget {
   fingerprint: string; beforeId?: string; afterId?: string; range: { start: number; end: number }; allowed: EditOp['op'][]; unsupportedReason?: string;
 }
 export interface EditorSnapshot { id: string; sessionId: string; skillHash: string; revision: string; targets: EditorTarget[]; styles: string[]; covered: number; total: number }
+const utf8Encoder = new TextEncoder();
+
 export async function fingerprint(value: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
-  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2,'0')).join('');
+  return fingerprintSerialized(JSON.stringify(value));
+}
+
+async function fingerprintSerialized(serialized: string): Promise<string> {
+  const bytes = utf8Encoder.encode(serialized);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  let hex = '';
+  for (let i = 0; i < digest.length; i++) {
+    hex += digest[i].toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 function paragraphType(value: string): value is ParagraphType { return ['paragraph','heading','listItem'].includes(value); }
 function mixedRunFormatting(node: unknown): boolean {
@@ -35,20 +51,57 @@ export class EditorCore {
   publicationBlocked = false;
   busy = false;
   private snapshots = new Map<string, EditorSnapshot>();
+  private cachedFullSnapshot?: Omit<EditorSnapshot, 'id'>;
+  private cachedCoverage?: { revision: string; covered: number; total: number };
   constructor(readonly instance: SuperDoc, readonly sessionId: string, private skillHash: string) {}
   get doc(): BrowserDocumentApi {
     const doc = this.instance.activeEditor?.doc;
     if (!doc) throw new Error('The document is not ready.');
     return doc;
   }
-  invalidateSnapshots() { this.snapshots.clear(); }
+  getCachedCoverage(): { covered: number; total: number } | undefined {
+    return this.cachedCoverage
+      ? { covered: this.cachedCoverage.covered, total: this.cachedCoverage.total }
+      : undefined;
+  }
+  async getCoverage(): Promise<{ covered: number; total: number }> {
+    if (this.cachedCoverage) {
+      const head = await this.doc.blocks.list({ limit: 1 });
+      if (head.revision === this.cachedCoverage.revision) {
+        return { covered: this.cachedCoverage.covered, total: this.cachedCoverage.total };
+      }
+      this.cachedCoverage = undefined;
+    }
+    const blocks = await this.doc.blocks.list({ limit: 128 });
+    this.cachedCoverage = {
+      revision: blocks.revision,
+      covered: blocks.blocks.length,
+      total: blocks.total,
+    };
+    return { covered: blocks.blocks.length, total: blocks.total };
+  }
+  invalidateSnapshots() {
+    this.snapshots.clear();
+    this.cachedFullSnapshot = undefined;
+    this.cachedCoverage = undefined;
+  }
   /** Rebase guards only after the engine confirms restoration of the identical preview baseline. */
   rebaseAfterPreviewRollback(baselineRevision: string, restoredRevision: string) {
     for (const snapshot of this.snapshots.values()) {
       if (snapshot.revision === baselineRevision) snapshot.revision = restoredRevision;
     }
+    if (this.cachedFullSnapshot?.revision === baselineRevision) {
+      this.cachedFullSnapshot.revision = restoredRevision;
+    }
+    if (this.cachedCoverage?.revision === baselineRevision) {
+      this.cachedCoverage.revision = restoredRevision;
+    }
   }
-  setSkillHash(hash: string) { this.skillHash = hash; this.snapshots.clear(); }
+  setSkillHash(hash: string) {
+    this.skillHash = hash;
+    this.snapshots.clear();
+    this.cachedFullSnapshot = undefined;
+  }
   private async protectedBlocks() {
     const [changes, comments] = await Promise.all([
       this.doc.trackChanges.list({limit:500}), this.doc.comments.list({includeResolved:true,limit:500}),
@@ -59,41 +112,95 @@ export class EditorCore {
       if (!comment.target?.segments.length) throw new Error('A comment has no safe text address. AI edits are unavailable for this document.');
       for (const segment of comment.target.segments) ids.add(segment.blockId);
     }
-    for (const change of changes.items) {
-      const info = change.target ? change : await this.doc.trackChanges.get({id:change.id});
+    const resolvedChanges = await Promise.all(
+      changes.items.map((change) =>
+        change.target ? Promise.resolve(change) : this.doc.trackChanges.get({ id: change.id }),
+      ),
+    );
+    for (const info of resolvedChanges) {
       const target = info.target;
       if (!target || !('segments' in target) || !target.segments?.length) throw new Error('A human revision has no qualified text address. AI edits are unavailable for this document.');
       for (const segment of target.segments) ids.add(segment.blockId);
     }
     return ids;
   }
-  async snapshot(): Promise<EditorSnapshot> {
-    const blocks = await this.doc.blocks.list({ includeText: true, limit: 128 });
-    const protectedBlocks = await this.protectedBlocks();
-    const styles = await this.doc.styles.getCatalog({ types: ['paragraph'] });
-    const targets: EditorTarget[] = [];
-    for (const [index, block] of blocks.blocks.entries()) {
-      if (!paragraphType(block.nodeType)) continue;
-      const node = await this.doc.getNode({ kind: 'block', nodeType: block.nodeType, nodeId: block.nodeId });
-      // Fields, controls, links and review-bearing paragraphs need a richer target contract.
-      const projected = JSON.stringify(node.node);
-      const plain = !protectedBlocks.has(block.nodeId) && !mixedRunFormatting(node.node) && !/"(?:hyperlink|field|crossRef|sdt|customXml|drawing|image|comment|trackedChange|revision)"/.test(projected);
-      const target: EditorTarget = {
-        handle: `b${index}`, nativeId: block.nodeId, nodeType: block.nodeType, ordinal: block.ordinal,
-        text: block.text ?? block.textPreview ?? '', style: block.styleId ?? 'Normal',
-        fingerprint: await fingerprint(node.node), beforeId: blocks.blocks[index-1]?.nodeId, afterId: blocks.blocks[index+1]?.nodeId,
-        range: { start: 0, end: (block.text ?? block.textPreview ?? '').length },
-        allowed: plain ? ['replaceText','setParagraphStyle', ...(block.nodeType === 'heading' ? [] : ['setList' as const]),'insertParagraphAfter','replaceWithTable'] : [],
-        unsupportedReason: plain ? undefined : 'AI edits require an ordinary paragraph without mixed run formatting, fields, links, controls, images, human revisions or comments. Manual editing remains available.',
-      };
-      targets.push(target);
-    }
-    const after = await this.doc.blocks.list({ limit: 1 });
-    if (after.revision !== blocks.revision) throw new Error('The document changed while capturing the snapshot. Try again.');
-    const snapshot = { id: crypto.randomUUID(), sessionId: this.sessionId, skillHash: this.skillHash, revision: blocks.revision, targets, styles: styles.styles.map(s => s.id), covered: blocks.blocks.length, total: blocks.total };
+  private recordSnapshot(snapshot: EditorSnapshot): EditorSnapshot {
     this.snapshots.set(snapshot.id, snapshot);
     while (this.snapshots.size > 8) this.snapshots.delete(this.snapshots.keys().next().value!);
     return snapshot;
+  }
+  async snapshot(onlyBlockIds?: ReadonlySet<string>): Promise<EditorSnapshot> {
+    if (this.cachedFullSnapshot && this.cachedFullSnapshot.skillHash === this.skillHash) {
+      const head = await this.doc.blocks.list({ limit: 1 });
+      if (head.revision === this.cachedFullSnapshot.revision) {
+        const cached = this.cachedFullSnapshot;
+        const targets = onlyBlockIds
+          ? cached.targets.filter((t) => onlyBlockIds.has(t.nativeId)).map((t) => ({ ...t, allowed: [...t.allowed] }))
+          : cached.targets.map((t) => ({ ...t, allowed: [...t.allowed] }));
+        return this.recordSnapshot({
+          ...cached,
+          id: crypto.randomUUID(),
+          targets,
+        });
+      }
+      this.cachedFullSnapshot = undefined;
+    }
+
+    const [blocks, protectedBlocks, styles] = await Promise.all([
+      this.doc.blocks.list({ includeText: true, limit: 128 }),
+      this.protectedBlocks(),
+      this.doc.styles.getCatalog({ types: ['paragraph'] }),
+    ]);
+
+    const candidates: { index: number; block: (typeof blocks.blocks)[number] & { nodeType: ParagraphType } }[] = [];
+    for (const [index, block] of blocks.blocks.entries()) {
+      if (!paragraphType(block.nodeType)) continue;
+      if (onlyBlockIds && !onlyBlockIds.has(block.nodeId)) continue;
+      candidates.push({ index, block: block as (typeof blocks.blocks)[number] & { nodeType: ParagraphType } });
+    }
+
+    const targets = await Promise.all(
+      candidates.map(async ({ index, block }): Promise<EditorTarget> => {
+        const node = await this.doc.getNode({ kind: 'block', nodeType: block.nodeType, nodeId: block.nodeId });
+        // Fields, controls, links and review-bearing paragraphs need a richer target contract.
+        const projected = JSON.stringify(node.node);
+        const plain = !protectedBlocks.has(block.nodeId) && !mixedRunFormatting(node.node) && !/"(?:hyperlink|field|crossRef|sdt|customXml|drawing|image|comment|trackedChange|revision)"/.test(projected);
+        const text = block.text ?? block.textPreview ?? '';
+        return {
+          handle: `b${index}`, nativeId: block.nodeId, nodeType: block.nodeType, ordinal: block.ordinal,
+          text, style: block.styleId ?? 'Normal',
+          fingerprint: await fingerprintSerialized(projected),
+          beforeId: blocks.blocks[index-1]?.nodeId, afterId: blocks.blocks[index+1]?.nodeId,
+          range: { start: 0, end: text.length },
+          allowed: plain ? ['replaceText','setParagraphStyle', ...(block.nodeType === 'heading' ? [] : ['setList' as const]),'insertParagraphAfter','replaceWithTable'] : [],
+          unsupportedReason: plain ? undefined : 'AI edits require an ordinary paragraph without mixed run formatting, fields, links, controls, images, human revisions or comments. Manual editing remains available.',
+        };
+      }),
+    );
+
+    const after = await this.doc.blocks.list({ limit: 1 });
+    if (after.revision !== blocks.revision) throw new Error('The document changed while capturing the snapshot. Try again.');
+    const base = {
+      sessionId: this.sessionId,
+      skillHash: this.skillHash,
+      revision: blocks.revision,
+      targets,
+      styles: styles.styles.map(s => s.id),
+      covered: blocks.blocks.length,
+      total: blocks.total,
+    };
+    this.cachedCoverage = {
+      revision: blocks.revision,
+      covered: blocks.blocks.length,
+      total: blocks.total,
+    };
+    if (!onlyBlockIds) {
+      this.cachedFullSnapshot = {
+        ...base,
+        targets: targets.map((t) => ({ ...t, allowed: [...t.allowed] })),
+      };
+    }
+    return this.recordSnapshot({ id: crypto.randomUUID(), ...base });
   }
   restrictSnapshot(
     snapshot: EditorSnapshot,
@@ -121,6 +228,7 @@ export class EditorCore {
     if (this.busy || this.publicationBlocked) throw new Error('An edit is still running or needs recovery.');
     const snapshot = this.snapshots.get(proposal.snapshot);
     if (!snapshot) throw new Error('Snapshot expired. Request a fresh preview.');
+    const { validateProposal } = await loadProtocol();
     validateProposal(proposal, {
       snapshot: snapshot.id, styles: new Set(snapshot.styles), issuedSources: new Set(issuedSources),
       targets: Object.fromEntries(snapshot.targets.map(t => [t.handle, { allowed: t.allowed, start: t.ordinal * 2, end: t.ordinal * 2 + 1, story:'body' }])),

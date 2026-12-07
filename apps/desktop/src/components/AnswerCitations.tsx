@@ -3,7 +3,7 @@
 // AssistantCitationChip.tsx. Behavior is kept; T3's Tailwind, base-ui popover
 // and router pieces are replaced with DocPilot's own buttons and an inline
 // comment editor, because DocPilot cites into the AI bubble's follow-up box.
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import type { SuperDoc } from "superdoc";
 import {
@@ -53,7 +53,7 @@ export function formatCitedMessage(
   return parts.join("\n\n");
 }
 
-export function AssistantSelectionToolbar({
+export const AssistantSelectionToolbar = memo(function AssistantSelectionToolbar({
   viewport,
   onCite,
 }: {
@@ -185,14 +185,14 @@ export function AssistantSelectionToolbar({
     </button>,
     document.body,
   );
-}
+});
 
 /**
  * Offers Cite at the end of a document selection while the chat is open. It reads the selection
  * through SuperDoc's UI handle, because the painted pages are not a DOM text selection the
  * answer toolbar could capture.
  */
-export function DocumentSelectionCite({
+export const DocumentSelectionCite = memo(function DocumentSelectionCite({
   instance,
   scrollport,
   citations,
@@ -207,6 +207,8 @@ export function DocumentSelectionCite({
 }) {
   const { t } = usePreferences();
   const [selection, setSelection] = useState<{
+    key: string;
+    targetKey: string;
     text: string;
     /** The selection as SuperDoc reports it, before trimming, to check offsets against. */
     raw: string;
@@ -214,6 +216,20 @@ export function DocumentSelectionCite({
     scrollTarget: DocumentCitation["scrollTarget"];
     left: number;
     top: number;
+  } | null>(null);
+  const citedTargetKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of citations) {
+      if (isDocumentCitation(item)) keys.add(JSON.stringify(item.documentTarget));
+    }
+    return keys;
+  }, [citations]);
+  const citedKeysRef = useRef(citedTargetKeys);
+  citedKeysRef.current = citedTargetKeys;
+  const updateRef = useRef<(() => void) | null>(null);
+  const prefetchedContextRef = useRef<{
+    key: string;
+    promise: Promise<{ prefix: string; suffix: string }>;
   } | null>(null);
 
   useEffect(() => {
@@ -230,36 +246,69 @@ export function DocumentSelectionCite({
         !target ||
         !snapshot.target ||
         !text ||
-        !end ||
-        citations.some(
-          (item) =>
-            isDocumentCitation(item) &&
-            JSON.stringify(item.documentTarget) === JSON.stringify(target),
-        )
+        !end
       ) {
-        setSelection(null);
+        setSelection((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const scrollTarget = snapshot.target;
+      const targetKey = JSON.stringify(target);
+      if (citedKeysRef.current.has(targetKey)) {
+        setSelection((prev) => (prev === null ? prev : null));
         return;
       }
       const below = end.bottom + 38 <= window.innerHeight;
-      setSelection({
-        text,
-        raw: snapshot.quotedText,
-        target,
-        scrollTarget: snapshot.target,
-        left: Math.max(8, Math.min(end.left, window.innerWidth - 120)),
-        top: below ? end.bottom + 6 : Math.max(8, end.top - 32),
-      });
+      const left = Math.max(8, Math.min(end.left, window.innerWidth - 120));
+      const top = below ? end.bottom + 6 : Math.max(8, end.top - 32);
+      const key = `${targetKey}\0${snapshot.quotedText}`;
+      // Prefetch surrounding block text as soon as a valid selection settles so clicking Cite
+      // renders the chip and context preview without waiting on an engine round-trip.
+      if (
+        text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH &&
+        prefetchedContextRef.current?.key !== key
+      ) {
+        prefetchedContextRef.current = {
+          key,
+          promise: documentQuoteContext(instance, {
+            raw: snapshot.quotedText,
+            scrollTarget,
+          }),
+        };
+      }
+      setSelection((prev) =>
+        prev &&
+        prev.key === key &&
+        prev.left === left &&
+        prev.top === top
+          ? prev
+          : {
+              key,
+              targetKey,
+              text,
+              raw: snapshot.quotedText,
+              target,
+              scrollTarget,
+              left,
+              top,
+            },
+      );
     };
+    updateRef.current = update;
     update();
     const unsubscribe = ui.selection.subscribe(update);
     scrollport?.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => {
+      updateRef.current = null;
       unsubscribe();
       scrollport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, [instance, scrollport, citations]);
+  }, [instance, scrollport]);
+
+  useEffect(() => {
+    updateRef.current?.();
+  }, [citedTargetKeys]);
 
   if (!selection) return null;
   const tooLong = selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -276,7 +325,9 @@ export function DocumentSelectionCite({
       onClick={async () => {
         if (tooLong || !instance) return;
         const current = selection;
-        const context = await documentQuoteContext(instance, current);
+        const context = await (prefetchedContextRef.current?.key === current.key
+          ? prefetchedContextRef.current.promise
+          : documentQuoteContext(instance, current));
         const cited = onCite({
           id: crypto.randomUUID(),
           text: current.text,
@@ -292,7 +343,7 @@ export function DocumentSelectionCite({
     </button>,
     document.body,
   );
-}
+});
 
 /**
  * Paragraph text around a document quote. The selection's segment offsets index the flattened
@@ -461,7 +512,7 @@ function revealCitationSource(citation: AssistantCitation) {
   }
 }
 
-export function AssistantCitationChip({
+export const AssistantCitationChip = memo(function AssistantCitationChip({
   citation,
   onEdit,
   onRemove,
@@ -522,4 +573,4 @@ export function AssistantCitationChip({
       </button>
     </span>
   );
-}
+});

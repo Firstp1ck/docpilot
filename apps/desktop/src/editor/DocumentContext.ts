@@ -12,6 +12,10 @@ export interface DocumentContext {
 }
 
 const contexts = new WeakMap<BrowserDocumentApi, DocumentContext>();
+const inFlight = new WeakMap<
+  BrowserDocumentApi,
+  { revision: string; promise: Promise<DocumentContext> }
+>();
 
 async function allItems<T>(
   read: (offset: number) =>
@@ -60,41 +64,67 @@ export async function captureDocumentContext(
   const cached = contexts.get(doc);
   if (cached?.revision === before.revision) return cached;
 
-  const [body, parts, notes, comments] = await Promise.all([
-    doc.projectMarkdown({ reviewMode: "redline", includeTextboxes: true }),
-    allItems((offset) => doc.headerFooters.parts.list({ offset, limit: 100 })),
-    allItems((offset) => doc.footnotes.list({ offset, limit: 100 })),
-    allItems((offset) =>
-      doc.comments.list({ offset, limit: 100, includeResolved: true }),
-    ),
-  ]);
-  const stories = [story("body", body)];
-  for (const part of parts) {
-    const projection = await doc.projectMarkdown({
-      in: { kind: "story", storyType: "headerFooterPart", refId: part.refId },
-      reviewMode: "redline",
-    });
-    stories.push(story(part.kind, projection, part.refId));
-  }
-  for (const note of notes) {
-    const projection = await doc.projectMarkdown({
-      in: { kind: "story", storyType: note.type, noteId: note.noteId },
-      reviewMode: "redline",
-    });
-    stories.push(story(note.type, projection, note.noteId));
-  }
-  const after = await doc.blocks.list({ limit: 1 });
-  if (
-    before.revision !== after.revision ||
-    body.evaluatedRevision !== before.revision
-  )
-    throw new Error("The document changed while capturing AI context. Try again.");
+  const active = inFlight.get(doc);
+  if (active?.revision === before.revision) return active.promise;
 
-  const context: DocumentContext = {
-    revision: before.revision,
-    stories,
-    comments: comments.map(({ id, text }) => ({ id, text: text ?? "" })),
-  };
-  contexts.set(doc, context);
-  return context;
+  const promise = (async () => {
+    const [body, parts, notes, comments] = await Promise.all([
+      doc.projectMarkdown({ reviewMode: "redline", includeTextboxes: true }),
+      allItems((offset) => doc.headerFooters.parts.list({ offset, limit: 100 })),
+      allItems((offset) => doc.footnotes.list({ offset, limit: 100 })),
+      allItems((offset) =>
+        doc.comments.list({ offset, limit: 100, includeResolved: true }),
+      ),
+    ]);
+    const [partStories, noteStories] = await Promise.all([
+      Promise.all(
+        parts.map(async (part) =>
+          story(
+            part.kind,
+            await doc.projectMarkdown({
+              in: { kind: "story", storyType: "headerFooterPart", refId: part.refId },
+              reviewMode: "redline",
+            }),
+            part.refId,
+          ),
+        ),
+      ),
+      Promise.all(
+        notes.map(async (note) =>
+          story(
+            note.type,
+            await doc.projectMarkdown({
+              in: { kind: "story", storyType: note.type, noteId: note.noteId },
+              reviewMode: "redline",
+            }),
+            note.noteId,
+          ),
+        ),
+      ),
+    ]);
+    const stories = [story("body", body), ...partStories, ...noteStories];
+    const after = await doc.blocks.list({ limit: 1 });
+    if (
+      before.revision !== after.revision ||
+      body.evaluatedRevision !== before.revision
+    )
+      throw new Error("The document changed while capturing AI context. Try again.");
+
+    const context: DocumentContext = {
+      revision: before.revision,
+      stories,
+      comments: comments.map(({ id, text }) => ({ id, text: text ?? "" })),
+    };
+    contexts.set(doc, context);
+    return context;
+  })();
+
+  inFlight.set(doc, { revision: before.revision, promise });
+  try {
+    return await promise;
+  } finally {
+    if (inFlight.get(doc)?.promise === promise) {
+      inFlight.delete(doc);
+    }
+  }
 }

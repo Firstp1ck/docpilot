@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import {
   api,
   message,
@@ -12,17 +12,38 @@ import {
 } from "./api";
 import { EditorWorkspace } from "./components/EditorWorkspace";
 import { scheduleSuperDocWarmup } from "./editor/SuperDocRuntime";
-import { InferenceSettings } from "./components/InferenceSettings";
-import { ProviderPanel } from "./components/ProviderPanel";
-import { SkillWizard } from "./components/SkillWizard";
 import { AgentActivityIndicator } from "./components/AgentActivityIndicator";
-import { SkillManager } from "./components/SkillManager";
-import { PromptTemplatesPanel } from "./components/PromptTemplatesPanel";
 import {
   HeaderPreferences,
   ReferencePicker,
   type ReferenceState,
 } from "./components/shared";
+
+const InferenceSettings = lazy(() =>
+  import("./components/InferenceSettings").then((m) => ({
+    default: m.InferenceSettings,
+  })),
+);
+const ProviderPanel = lazy(() =>
+  import("./components/ProviderPanel").then((m) => ({
+    default: m.ProviderPanel,
+  })),
+);
+const SkillWizard = lazy(() =>
+  import("./components/SkillWizard").then((m) => ({
+    default: m.SkillWizard,
+  })),
+);
+const SkillManager = lazy(() =>
+  import("./components/SkillManager").then((m) => ({
+    default: m.SkillManager,
+  })),
+);
+const PromptTemplatesPanel = lazy(() =>
+  import("./components/PromptTemplatesPanel").then((m) => ({
+    default: m.PromptTemplatesPanel,
+  })),
+);
 import {
   IconArrowLeft,
   IconClose,
@@ -430,6 +451,7 @@ function AppShell() {
                       </div>
                     </header>
                     <div className="settings-modal-body">
+                      <Suspense fallback={null}>
                       <section
                         role="tabpanel"
                         id="panel-general"
@@ -644,20 +666,25 @@ function AppShell() {
                       >
                         <PromptTemplatesPanel />
                       </section>
+                      </Suspense>
                     </div>
                   </div>
                 </div>
               </div>
             )}
-            <div hidden={view !== "setup"}>
-              <SkillWizard
-                key={wizardKey}
-                {...props}
-                onStatus={onStatus}
-                checkingProviders={checkingProviders}
-                onSkip={() => navigate("documents")}
-              />
-            </div>
+            {view === "setup" && (
+              <div>
+                <Suspense fallback={null}>
+                  <SkillWizard
+                    key={wizardKey}
+                    {...props}
+                    onStatus={onStatus}
+                    checkingProviders={checkingProviders}
+                    onSkip={() => navigate("documents")}
+                  />
+                </Suspense>
+              </div>
+            )}
           </>
         )}
         {notice && (

@@ -1,4 +1,4 @@
-import type { SuperDoc } from "superdoc";
+import type { SuperDoc, defineSuperDocExtension as DefineSuperDocExtensionFn } from "superdoc";
 import type {
   SuperDocContentErrorEvent,
   SuperDocEditorCreateEvent,
@@ -8,6 +8,7 @@ import type {
 } from "@superdoc/react";
 
 type SuperDocCtor = typeof SuperDoc;
+export type DefineSuperDocExtension = typeof DefineSuperDocExtensionFn;
 type SuperDocConfig = ConstructorParameters<SuperDocCtor>[0];
 export type SuperDocMountConfig = Omit<
   SuperDocConfig,
@@ -39,6 +40,7 @@ export interface AdoptedSuperDoc {
 }
 
 let cachedCtor: SuperDocCtor | null = null;
+let cachedDefineExtension: DefineSuperDocExtension | null = null;
 let modulePromise: Promise<SuperDocCtor> | null = null;
 let engineWarmed = false;
 let warmupPromise: Promise<void> | null = null;
@@ -62,12 +64,16 @@ interface StagedEntry {
 
 let staged: StagedEntry | null = null;
 
-/** Load and cache the SuperDoc constructor once so subsequent mounts start synchronously. */
+/** Load and cache the SuperDoc constructor, extension helper and stylesheet once. */
 export function loadSuperDocModule(): Promise<SuperDocCtor> {
   if (cachedCtor) return Promise.resolve(cachedCtor);
   if (!modulePromise) {
-    modulePromise = import("superdoc").then((mod) => {
+    modulePromise = Promise.all([
+      import("superdoc"),
+      import("superdoc/style.css"),
+    ]).then(([mod]) => {
       cachedCtor = mod.SuperDoc;
+      cachedDefineExtension = mod.defineSuperDocExtension;
       return cachedCtor;
     });
   }
@@ -76,6 +82,10 @@ export function loadSuperDocModule(): Promise<SuperDocCtor> {
 
 export function getSuperDocSync(): SuperDocCtor | null {
   return cachedCtor;
+}
+
+export function getDefineSuperDocExtensionSync(): DefineSuperDocExtension | null {
+  return cachedDefineExtension;
 }
 
 export function isSuperDocWarmed(): boolean {
@@ -221,18 +231,37 @@ export function warmSuperDocEngine(): Promise<void> {
   return warmupPromise;
 }
 
-/** Schedule engine warmup after the initial UI has painted so first paint stays unblocked. */
+/** Schedule engine warmup after the initial UI has painted and stayed idle briefly. */
 export function scheduleSuperDocWarmup() {
   if (typeof window === "undefined" || engineWarmed || warmupScheduled) return;
   warmupScheduled = true;
   const run = () => {
-    void warmSuperDocEngine();
+    if (activeRealMounts > 0 || engineWarmed) return;
+    // Load the SuperDoc JS + CSS chunks first; only create an offscreen warmup instance
+    // if the user is still idle on the landing screen without opening a real document.
+    void loadSuperDocModule().then(() => {
+      if (activeRealMounts > 0 || engineWarmed) return;
+      window.setTimeout(() => {
+        if (activeRealMounts > 0 || engineWarmed) return;
+        if (typeof window.requestIdleCallback === "function") {
+          window.requestIdleCallback(() => {
+            if (activeRealMounts === 0 && !engineWarmed) void warmSuperDocEngine();
+          }, { timeout: 600 });
+        } else {
+          void warmSuperDocEngine();
+        }
+      }, 250);
+    });
   };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 250 });
-  } else {
-    window.setTimeout(run, 120);
-  }
+  // Keep cold-start paint and immediate document opens completely free of warmup contention.
+  window.setTimeout(() => {
+    if (activeRealMounts > 0 || engineWarmed) return;
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(run, { timeout: 400 });
+    } else {
+      run();
+    }
+  }, 400);
 }
 
 /** Destroy and discard any offscreen pre-rendered document (optionally only if matching `key`). */
@@ -256,7 +285,10 @@ export function stageDocument(options: {
   key: string;
   file: File;
   config: SuperDocMountConfig;
-  createExtensions?: (isAdopted: () => boolean) => SuperDocMountConfig["extensions"];
+  createExtensions?: (
+    isAdopted: () => boolean,
+    defineExtension: DefineSuperDocExtension,
+  ) => SuperDocMountConfig["extensions"];
   hideToolbar?: boolean;
 }) {
   if (typeof document === "undefined") return;
@@ -308,9 +340,13 @@ export function stageDocument(options: {
   const start = (SuperDocCtor: SuperDocCtor) => {
     if (entry.destroyed) return;
     try {
-      const extensions = options.createExtensions
-        ? options.createExtensions(() => entry.adopted && !entry.destroyed)
-        : options.config.extensions;
+      const extensions =
+        options.createExtensions && cachedDefineExtension
+          ? options.createExtensions(
+              () => entry.adopted && !entry.destroyed,
+              cachedDefineExtension,
+            )
+          : options.config.extensions;
       entry.instance = new SuperDocCtor({
         ...options.config,
         ...(extensions ? { extensions } : {}),
@@ -420,6 +456,9 @@ export function mountSuperDocDirect(options: {
   targetContainer: HTMLElement;
   file: File;
   config: SuperDocMountConfig;
+  createExtensions?: (
+    defineExtension: DefineSuperDocExtension,
+  ) => SuperDocMountConfig["extensions"];
   hideToolbar?: boolean;
   callbacks: SuperDocCallbacks;
 }): {
@@ -437,8 +476,13 @@ export function mountSuperDocDirect(options: {
   const start = (SuperDocCtor: SuperDocCtor) => {
     if (destroyed) return;
     try {
+      const extensions =
+        options.createExtensions && cachedDefineExtension
+          ? options.createExtensions(cachedDefineExtension)
+          : options.config.extensions;
       instance = new SuperDocCtor({
         ...options.config,
+        ...(extensions ? { extensions } : {}),
         selector: editor,
         ...(toolbar ? { toolbar } : {}),
         document: options.file,

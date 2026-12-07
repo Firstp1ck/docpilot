@@ -1,22 +1,23 @@
 import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { SuperDocRef } from "@superdoc/react";
-import "superdoc/style.css";
-import {
-  coalesceCards,
-  validate,
-  validateProposal,
-  type Answer,
-  type Completion,
-  type EditOp,
-  type EditProposal,
+import type {
+  Answer,
+  Completion,
+  EditOp,
+  EditProposal,
 } from "../../../../protocol/src/index";
 import {
   api,
@@ -45,13 +46,15 @@ import {
   AutocompleteController,
   type Suggestion,
 } from "../editor/AutocompleteController";
-import { docxFile, exportDocx } from "../editor/SuperDocHost";
+import { docxFile, exportDocx } from "../editor/docx-io";
 import { FastSuperDocEditor } from "../editor/FastSuperDocEditor";
 import {
   discardStagedDocument,
   hasStagedDocument,
+  loadSuperDocModule,
   stageDocument,
   warmSuperDocEngine,
+  type DefineSuperDocExtension,
 } from "../editor/SuperDocRuntime";
 import {
   captureInline,
@@ -59,7 +62,7 @@ import {
   type InlineContext,
 } from "../editor/InlineContext";
 import { captureDocumentContext } from "../editor/DocumentContext";
-import { defineSuperDocExtension, type SuperDocVisualHandle } from "superdoc";
+import type { SuperDocVisualHandle } from "superdoc";
 import type { SelectionTarget } from "superdoc/ui";
 import { inferenceParams, resolvePromptTemplate, usePreferences, type TranslationKey } from "../preferences";
 import {
@@ -79,7 +82,60 @@ import {
   IconTrash,
   IconUndo,
 } from "./icons";
-import { Markdown, MarkdownInput } from "./Markdown";
+type MarkdownModule = typeof import("./Markdown");
+let markdownModulePromise: Promise<MarkdownModule> | undefined;
+let loadedMarkdown: MarkdownModule | undefined;
+function loadMarkdownModule() {
+  return (markdownModulePromise ??= import("./Markdown").then((mod) => {
+    loadedMarkdown = mod;
+    return mod;
+  }));
+}
+const LazyMarkdown = lazy(() =>
+  loadMarkdownModule().then((m) => ({ default: m.Markdown })),
+);
+const LazyMarkdownInput = lazy(() =>
+  loadMarkdownModule().then((m) => ({ default: m.MarkdownInput })),
+);
+// Render synchronously once the chunk is cached so opening chat never hits a
+// microtask Suspense fallback before scroll-to-latest runs.
+const Markdown = memo(function MarkdownProxy(props: {
+  text: string;
+  className?: string;
+}) {
+  if (loadedMarkdown) {
+    const SyncMarkdown = loadedMarkdown.Markdown;
+    return <SyncMarkdown {...props} />;
+  }
+  return <LazyMarkdown {...props} />;
+});
+function MarkdownInput(
+  props: Parameters<MarkdownModule["MarkdownInput"]>[0],
+) {
+  if (loadedMarkdown) {
+    const SyncMarkdownInput = loadedMarkdown.MarkdownInput;
+    return <SyncMarkdownInput {...props} />;
+  }
+  return <LazyMarkdownInput {...props} />;
+}
+
+let protocolModulePromise: Promise<typeof import("../../../../protocol/src/index")> | undefined;
+function loadProtocolModule() {
+  return (protocolModulePromise ??= import("../../../../protocol/src/index"));
+}
+
+function coalesceCards(proposal: EditProposal) {
+  const groups = new Map<string, EditOp[]>();
+  for (const op of proposal.ops) {
+    groups.set(op.target, [...(groups.get(op.target) || []), op]);
+  }
+  return [...groups].map(([target, ops], index) => ({
+    id: `${proposal.snapshot}-card-${index}`,
+    target,
+    ops,
+    sources: proposal.sources,
+  }));
+}
 import {
   AssistantCitationChip,
   AssistantCitationCommentEditor,
@@ -289,6 +345,7 @@ export function EditorWorkspace({
     [review, setReview] = useState<Review>(),
     [answer, setAnswer] = useState<AnswerTurn>(),
     [answerHistory, setAnswerHistory] = useState<AnswerTurn[]>([]),
+    [hydratedFrom, setHydratedFrom] = useState(0),
     [pendingFollowUp, setPendingFollowUp] = useState<PendingFollowUp>(),
     [followUp, setFollowUp] = useState(""),
     [citations, setCitations] = useState<ChatCitation[]>([]),
@@ -357,14 +414,15 @@ export function EditorWorkspace({
     pulseTimer = useRef<number | undefined>(undefined),
     pulseParity = useRef(0),
     highlightBlockIds = useRef<string[]>([]);
-  const continuationExtension = useMemo(
-    () =>
-      defineSuperDocExtension({
+  const createContinuationExtensions = useCallback(
+    (defineExtension: DefineSuperDocExtension) => [
+      defineExtension({
         id: "docpilot-continuation-lifecycle",
         activate(ctx) {
           ctx.onMutation({}, (event) => completion.current?.onMutation(event));
         },
       }),
+    ],
     [],
   );
   const unsavedRef = useRef(false),
@@ -447,8 +505,8 @@ export function EditorWorkspace({
           ui: editorUI,
           zoom: editorZoom,
         },
-        createExtensions: (isAdopted) => [
-          defineSuperDocExtension({
+        createExtensions: (isAdopted, defineExtension) => [
+          defineExtension({
             id: "docpilot-continuation-lifecycle",
             activate(ctx) {
               ctx.onMutation({}, (event) => {
@@ -810,6 +868,7 @@ export function EditorWorkspace({
           if (signal.aborted || epoch !== switchEpoch.current)
             throw new Error("Completion cancelled");
           assertResponse(response, request, skillHash);
+          const { validate } = await loadProtocolModule();
           validate("completion", response.output);
           const suffix = (response.output as Completion).suffix;
           continuationTurns.current.set(JSON.stringify([context.revision,context.blockId,context.offset,suffix]),request.requestId);
@@ -874,6 +933,7 @@ export function EditorWorkspace({
     setModified(false);
     setReview(undefined);
     setAnswer(undefined);
+    setHydratedFrom(0);
     setSuggestion(undefined);
     setPopup(false);
     setPassive(false);
@@ -910,8 +970,15 @@ export function EditorWorkspace({
     setError("");
     setSaving(true);
     savingRef.current = true;
-    // Start warming the SuperDoc runtime immediately so the native file dialog pause warms it for free.
-    if (!sessionId) void warmSuperDocEngine();
+    // Preload the SuperDoc module while the open request is in flight; only spin up an
+    // offscreen warmup instance in native mode if the OS file dialog stays open.
+    let warmupTimer: number | undefined;
+    if (!sessionId) {
+      void loadSuperDocModule();
+      if (!api.demo) {
+        warmupTimer = window.setTimeout(() => void warmSuperDocEngine(), 150);
+      }
+    }
     try {
       let next: OpenedDocument | null;
       if (sessionId) {
@@ -930,6 +997,7 @@ export function EditorWorkspace({
     } catch (e) {
       setError(message(e));
     } finally {
+      if (warmupTimer !== undefined) window.clearTimeout(warmupTimer);
       savingRef.current = false;
       setSaving(false);
     }
@@ -1099,8 +1167,12 @@ export function EditorWorkspace({
     await task.run(async (id, valid) => {
       await flushDecisions();
       await AutocompleteController.settledFor(editor.current?.getInstance());
-      const fullSnapshot = await core.current!.snapshot();
-      const fullDocument = await captureDocumentContext(core.current!.doc);
+      const scopedIds =
+        !scope && context?.ids.length ? new Set(context.ids) : undefined;
+      const [fullSnapshot, fullDocument] = await Promise.all([
+        core.current!.snapshot(scopedIds),
+        captureDocumentContext(core.current!.doc),
+      ]);
       if (fullDocument.revision !== fullSnapshot.revision)
         throw new Error("The document changed while capturing AI context. Try again.");
       const snapshot = core.current!.restrictSnapshot(
@@ -1162,6 +1234,7 @@ export function EditorWorkspace({
         );
       if (!valid() || epoch !== switchEpoch.current) return;
       if (mode === "edit" || mode === "formatting") {
+        const { validateProposal } = await loadProtocolModule();
         const proposal = validateProposal(response.output, {
           snapshot: snapshot.id,
           styles: new Set(snapshot.styles),
@@ -1183,6 +1256,7 @@ export function EditorWorkspace({
         setReview({ requestId: request.requestId, snapshot, proposal, sources: response.sources });
         if (response.warnings?.length) task.setNotice(response.warnings.join(" "));
       } else {
+        const { validate } = await loadProtocolModule();
         validate("answer", response.output);
         const output = response.output as Answer;
         if (
@@ -1228,11 +1302,14 @@ export function EditorWorkspace({
   useEffect(() => {
     if (editingCitation) citationCommentRef.current?.focus();
   }, [editingCitation]);
-  useEffect(() => {
-    // The popover body mounts in the same render as a resumed chat, so this waits for it.
+  useLayoutEffect(() => {
+    // The popover body mounts in the same render as a resumed chat, so pin before paint.
     if (!scrollToLatest.current || !answer || !answerViewport) return;
-    scrollToLatest.current = false;
     const viewport = answerViewport;
+    const thread = viewport.querySelector(".chat-thread");
+    // Wait until the chat thread has actually mounted (not a Suspense fallback) before consuming.
+    if (!thread) return;
+    scrollToLatest.current = false;
     const pin = () => {
       viewport.scrollTop = viewport.scrollHeight;
     };
@@ -1242,8 +1319,7 @@ export function EditorWorkspace({
     // the reader starts scrolling first.
     const resize = new ResizeObserver(pin);
     resize.observe(viewport);
-    const thread = viewport.querySelector(".chat-thread");
-    if (thread) resize.observe(thread);
+    resize.observe(thread);
     const stop = () => {
       resize.disconnect();
       window.clearTimeout(timer);
@@ -1264,16 +1340,75 @@ export function EditorWorkspace({
       ?.scrollIntoView({ block: "start", behavior: "smooth" });
     // Only a newly arrived follow-up answer should move the reading position.
   }, [answer?.id]);
+  // For long resumed chats, render the visible newest tail immediately on frame 1 so the
+  // dialog paints and pins at O(1) cost, then hydrate older offscreen turns in small slices
+  // while preserving scroll position with zero jump.
+  const hydrationScrollAnchor = useRef<{
+    scrollHeight: number;
+    pinnedBottom: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = hydrationScrollAnchor.current;
+    const vp = answerViewport;
+    if (!anchor || !vp) return;
+    hydrationScrollAnchor.current = null;
+    if (anchor.pinnedBottom) {
+      vp.scrollTop = vp.scrollHeight;
+    } else {
+      const delta = vp.scrollHeight - anchor.scrollHeight;
+      if (delta !== 0) vp.scrollTop += delta;
+    }
+  }, [hydratedFrom, answerViewport]);
+  useEffect(() => {
+    if (!popup || !answer || hydratedFrom <= 0) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let raf: number | undefined;
+    const captureAnchor = () => {
+      const vp = answerViewport;
+      if (!vp) return;
+      const pinnedBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight <= 24;
+      hydrationScrollAnchor.current = { scrollHeight: vp.scrollHeight, pinnedBottom };
+    };
+    const schedule = () => {
+      raf = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        timer = window.setTimeout(() => {
+          if (cancelled) return;
+          captureAnchor();
+          setHydratedFrom((prev) => Math.max(0, prev - 6));
+        }, 16);
+      });
+    };
+    schedule();
+    const vp = answerViewport;
+    const onScroll = () => {
+      if (!vp || cancelled) return;
+      if (vp.scrollTop < vp.scrollHeight * 0.5) {
+        captureAnchor();
+        setHydratedFrom(0);
+      }
+    };
+    vp?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelled = true;
+      if (raf !== undefined) window.cancelAnimationFrame(raf);
+      if (timer !== undefined) window.clearTimeout(timer);
+      vp?.removeEventListener("scroll", onScroll);
+    };
+  }, [popup, answer, hydratedFrom, answerViewport]);
   const editingCitationItem = citations.find(
     (item) => item.id === editingCitation,
   );
+  const canCiteRef = useRef(true);
+  canCiteRef.current = !task.busy && !saving && !changing;
   /** Adds a quote from the answer or the document to the follow-up and opens its comment. */
-  function citeIntoFollowUp(citation: ChatCitation) {
-    if (task.busy || locked) return false;
+  const citeIntoFollowUp = useCallback((citation: ChatCitation) => {
+    if (!canCiteRef.current) return false;
     setCitations((current) => [...current, citation]);
     setEditingCitation(citation.id);
     return true;
-  }
+  }, []);
   /** Scrolls the editor to a document quote and selects it again. */
   async function revealDocumentCitation(citation: DocumentCitation) {
     const instance = editor.current?.getInstance();
@@ -1520,6 +1655,7 @@ export function EditorWorkspace({
     completion.current?.invalidate();
     setReview(undefined);
     setAnswer(undefined);
+    setHydratedFrom(0);
     setPopup(false);
     setPassive(false);
     setMenu(undefined);
@@ -1561,6 +1697,7 @@ export function EditorWorkspace({
     completion.current?.invalidate();
     setReview(undefined);
     setAnswer(undefined);
+    setHydratedFrom(0);
     setPopup(false);
     setPassive(false);
     setMenu(undefined);
@@ -1756,30 +1893,83 @@ export function EditorWorkspace({
       let resumed = false;
       if (!review && !answer && !task.busy) {
         setScope(documentScope);
-        await capture("explicit", documentScope);
-        if (core.current) {
-          const blocks = await core.current.doc.blocks.list({ limit: 128 });
-          if (generation === overlayEpoch.current)
-            setCoverage({ covered: blocks.blocks.length, total: blocks.total });
-        }
         // Reading the saved chat needs no provider, so it resumes before the startup connection
         // probe finishes; the thread's footer says what blocks a follow-up until then.
         const resumable = documentScope && opened && skill.active;
-        const earlier = resumable ? await savedChat(opened.session.id) : [];
-        if (generation !== overlayEpoch.current) return;
-        const latest = earlier.at(-1);
-        if (latest) {
-          // A follow-up runs in the current mode, so a resumed chat must not continue as an edit.
-          setMode((current) => (current === "research" ? current : "chat"));
-          setAnswerHistory(earlier.slice(0, -1));
-          setAnswer(latest);
-          scrollToLatest.current = true;
-          resumedAnswerId.current = latest.id;
-          resumed = true;
+        const activeCore = core.current;
+        if (resumable) {
+          // Load Markdown in parallel with savedChat so <Suspense> never suspends during chat resume.
+          const [earlier] = await Promise.all([
+            savedChat(opened.session.id),
+            loadMarkdownModule(),
+          ]);
+          if (generation !== overlayEpoch.current) return;
+          const latest = earlier.at(-1);
+          if (latest) {
+            const cachedCov = activeCore?.getCachedCoverage();
+            if (cachedCov) {
+              setCoverage(cachedCov);
+            } else if (activeCore) {
+              // Refresh coverage asynchronously so opening a resumed chat never waits on blocks.list.
+              void activeCore.getCoverage().then((cov) => {
+                if (generation === overlayEpoch.current) setCoverage(cov);
+              }).catch(() => {});
+            }
+            // A follow-up runs in the current mode, so a resumed chat must not continue as an edit.
+            setMode((current) => (current === "research" ? current : "chat"));
+            setHydratedFrom(earlier.length > 4 ? earlier.length - 4 : 0);
+            setAnswerHistory(earlier.slice(0, -1));
+            setAnswer(latest);
+            scrollToLatest.current = true;
+            resumedAnswerId.current = latest.id;
+            resumed = true;
+          } else {
+            await capture("explicit", documentScope);
+            if (generation !== overlayEpoch.current) return;
+            if (activeCore && !contextRef.current?.coverage) {
+              const cov = await activeCore.getCoverage();
+              if (generation === overlayEpoch.current) setCoverage(cov);
+            }
+          }
+        } else {
+          await Promise.all([
+            capture("explicit", documentScope),
+            loadMarkdownModule(),
+          ]);
+          if (generation !== overlayEpoch.current) return;
+          if (activeCore && !contextRef.current?.coverage) {
+            const cov = await activeCore.getCoverage();
+            if (generation === overlayEpoch.current) setCoverage(cov);
+          }
         }
+      } else {
+        await loadMarkdownModule();
       }
       if (generation !== overlayEpoch.current) return;
+      // Pre-size bubble width before mounting so a long resumed chat lays out once at its
+      // final docked width instead of reflowing every turn and table after useLayoutEffect.
+      const preferredMax = review || answer || resumed ? 420 : 372;
+      const chosen = bubbleSizeRef.current;
+      const expectedWidth = chosen
+        ? Math.max(bubbleMinWidth, Math.min(chosen.width, Math.max(240, window.innerWidth - 24)))
+        : Math.min(preferredMax, Math.max(240, window.innerWidth - 24));
+      setBubblePos((prev) =>
+        prev.width === expectedWidth && prev.side === aiPanelSide
+          ? prev
+          : { ...prev, width: expectedWidth, side: aiPanelSide },
+      );
       setPopup(true);
+      // When opening a fresh composer, warm full-document projection after paint while the
+      // user types their instruction so Ask / Preview changes hits the cache or coalesces.
+      // Resumed chats already get context measurement from DocumentSessionFooter.
+      const warmDoc = !resumed ? core.current?.doc : undefined;
+      if (warmDoc) {
+        window.setTimeout(() => {
+          if (generation === overlayEpoch.current && core.current?.doc === warmDoc) {
+            void captureDocumentContext(warmDoc).catch(() => {});
+          }
+        }, 50);
+      }
       requestAnimationFrame(() => {
         if (generation !== overlayEpoch.current) return;
         (resumed ? followUpRef : promptRef).current?.focus();
@@ -2171,6 +2361,7 @@ export function EditorWorkspace({
     }
     paintParagraphHighlight(activeIds, false);
   }, [ready, visible, popup, target?.nativeId, review, answer, scope, context]);
+  const hasResult = Boolean(review || answer);
   useLayoutEffect(() => {
     // Positive values move the page and its comment column right, negative values left.
     function shiftPage(px: number) {
@@ -2373,30 +2564,40 @@ export function EditorWorkspace({
           : { left, top, width, maxWidth, height, maxHeight, tailTop, side: aiPanelSide, fixedEdge },
       );
     }
+    if (!popup && !passive) {
+      setPillPosition(undefined);
+      shiftPage(0);
+      return;
+    }
     place();
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      place();
-      raf2 = requestAnimationFrame(place);
-    });
-    const stop = instance.ui.viewport.observe(place);
-    const resize = new ResizeObserver(place);
+    let scheduledRaf = 0;
+    const schedulePlace = () => {
+      if (!scheduledRaf) {
+        scheduledRaf = requestAnimationFrame(() => {
+          scheduledRaf = 0;
+          place();
+        });
+      }
+    };
+    const raf1 = requestAnimationFrame(place);
+    const stop = instance.ui.viewport.observe(schedulePlace);
+    const resize = new ResizeObserver(schedulePlace);
     if (popupRef.current) resize.observe(popupRef.current);
     if (scrollportRef.current) resize.observe(scrollportRef.current);
     const pageEl = document.querySelector<HTMLElement>(".production-editor .superdoc-page");
     if (pageEl) resize.observe(pageEl);
     const scrollport = scrollportRef.current;
-    scrollport?.addEventListener("scroll", place, { passive: true });
-    window.addEventListener("resize", place);
+    scrollport?.addEventListener("scroll", schedulePlace, { passive: true });
+    window.addEventListener("resize", schedulePlace);
     return () => {
       cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      if (scheduledRaf) cancelAnimationFrame(scheduledRaf);
       stop();
       resize.disconnect();
-      scrollport?.removeEventListener("scroll", place);
-      window.removeEventListener("resize", place);
+      scrollport?.removeEventListener("scroll", schedulePlace);
+      window.removeEventListener("resize", schedulePlace);
     };
-  }, [ready, visible, popup, passive, context, target, review, answer, aiPanelSide, bubbleSize]);
+  }, [ready, visible, popup, passive, scope, context, target, hasResult, aiPanelSide, bubbleSize]);
   useEffect(() => {
     if (!menu) return;
     const outside = (event: PointerEvent) => {
@@ -2469,8 +2670,10 @@ export function EditorWorkspace({
         : undefined,
     );
   }
-  function startInlineInstructionEdit() {
-    setInstructionDraft(prompt);
+  const promptValueRef = useRef(prompt);
+  promptValueRef.current = prompt;
+  const startInlineInstructionEdit = useCallback(() => {
+    setInstructionDraft(promptValueRef.current);
     setEditingInstruction(true);
     requestAnimationFrame(() => {
       const el = inlinePromptRef.current;
@@ -2478,7 +2681,7 @@ export function EditorWorkspace({
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     });
-  }
+  }, []);
   function submitInlineInstruction() {
     if (
       !ready ||
@@ -2548,6 +2751,10 @@ export function EditorWorkspace({
     </>
   );
   const answerTurns = answer ? [...answerHistory, answer] : [];
+  const effectiveHydratedFrom =
+    answerTurns.length > 4
+      ? Math.min(hydratedFrom, answerTurns.length - 4)
+      : 0;
   /** What keeps the selected provider from receiving a request, shown in the composer and above
    *  a resumed chat's follow-up box. */
   const readinessWarnings = (
@@ -2590,6 +2797,7 @@ export function EditorWorkspace({
     setEditingInstruction(false);
     setReview(undefined);
     setAnswer(undefined);
+    setHydratedFrom(0);
     setCoverage(undefined);
     requestAnimationFrame(() => promptRef.current?.focus());
   }
@@ -3047,7 +3255,7 @@ export function EditorWorkspace({
             document={file}
             stageKey={stageKey}
             documentMode="editing"
-            extensions={[continuationExtension]}
+            createExtensions={createContinuationExtensions}
             user={reviewer}
             ui={editorUI}
             zoom={editorZoom}
@@ -3061,6 +3269,12 @@ export function EditorWorkspace({
               readyRef.current = true;
               setReady(true);
               connectCompletion();
+              // Preload Markdown & protocol validators on the next task after ready paints so
+              // document load stays dedicated to SuperDoc while chat/AI chunks are warm early.
+              window.setTimeout(() => {
+                void loadMarkdownModule();
+                void loadProtocolModule();
+              }, 0);
             }}
             onEditorUpdate={() => {
               if (readyRef.current) {
@@ -3181,6 +3395,7 @@ export function EditorWorkspace({
             ref={setAnswerViewport}
             data-assistant-citation-viewport={answer ? "true" : undefined}
           >
+            <Suspense fallback={null}>
             {!skill.active ? (
               <div>
                 <h3>{t("editor.noSkillTitle")}</h3>
@@ -3414,68 +3629,32 @@ export function EditorWorkspace({
                 {!answer && errorFeedback}
                 {answer && (
                   <section className="answer chat-thread">
-                    {answerTurns.map((turn, index) => (
-                      <article key={turn.id} className="answer-turn">
-                        {turn.instruction ? (
-                          <UserBubble
-                            label={t("editor.yourInstruction")}
-                            actions={
-                              !editingInstruction && (
-                                <button
-                                  type="button"
-                                  className="chat-icon-button"
-                                  aria-label={t("editor.editInstruction")}
-                                  title={t("editor.editInstruction")}
-                                  onClick={startInlineInstructionEdit}
-                                  disabled={locked || task.busy}
-                                >
-                                  <IconEdit size={13} />
-                                </button>
-                              )
-                            }
-                          >
-                            {editingInstruction ? (
-                              instructionEditor
-                            ) : (
-                              <div className="instruction-quote-text">
-                                <Markdown text={prompt} />
-                              </div>
-                            )}
-                          </UserBubble>
-                        ) : (
-                          <UserBubble
-                            label={
-                              index === 0
-                                ? t("editor.yourInstruction")
-                                : t("editor.yourFollowUp")
-                            }
-                          >
-                            <div className="answer-question">
-                              <Markdown text={turn.question} />
-                            </div>
-                          </UserBubble>
-                        )}
-                        <div
-                          className="chat-answer"
-                          role="group"
-                          aria-label={t("editor.aiAnswer")}
-                        >
-                          <div data-assistant-citation-source={turn.id}>
-                            <Markdown text={turn.text} />
-                          </div>
-                          <Citations sources={turn.sources} />
-                          <AnswerMeta
-                            askedAt={turn.askedAt}
-                            answeredAt={turn.answeredAt}
-                          >
-                            <CopyButton
-                              text={turn.text}
-                              label={t("editor.copyResponse")}
-                            />
-                          </AnswerMeta>
-                        </div>
-                      </article>
-                    ))}
+                    {answerTurns.map((turn, index) =>
+                      index < effectiveHydratedFrom ? (
+                        <article
+                          key={turn.id}
+                          className="answer-turn answer-turn-deferred"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <AnswerTurnCard
+                          key={turn.id}
+                          turn={turn}
+                          isFirst={index === 0}
+                          prompt={turn.instruction ? prompt : undefined}
+                          editingInstruction={turn.instruction ? editingInstruction : false}
+                          instructionEditor={
+                            turn.instruction && editingInstruction
+                              ? instructionEditor
+                              : undefined
+                          }
+                          editDisabled={turn.instruction ? locked || task.busy : false}
+                          onStartEditInstruction={
+                            turn.instruction ? startInlineInstructionEdit : undefined
+                          }
+                        />
+                      ),
+                    )}
                     {pendingFollowUp && (
                       <article className="answer-turn pending">
                         <UserBubble label={t("editor.yourFollowUp")} pending>
@@ -3619,6 +3798,7 @@ export function EditorWorkspace({
                 )}
               </>
             )}
+            </Suspense>
           </div>
           {skill.active && (
             <footer
@@ -4013,7 +4193,79 @@ export function EditorWorkspace({
   );
 }
 
-function Citations({ sources }: { sources: AnswerSource[] }) {
+const AnswerTurnCard = memo(function AnswerTurnCard({
+  turn,
+  isFirst,
+  prompt,
+  editingInstruction,
+  instructionEditor,
+  editDisabled,
+  onStartEditInstruction,
+}: {
+  turn: AnswerTurn;
+  isFirst: boolean;
+  prompt?: string;
+  editingInstruction: boolean;
+  instructionEditor?: ReactNode;
+  editDisabled: boolean;
+  onStartEditInstruction?: () => void;
+}) {
+  const { t } = usePreferences();
+  return (
+    <article className="answer-turn">
+      {turn.instruction ? (
+        <UserBubble
+          label={t("editor.yourInstruction")}
+          actions={
+            !editingInstruction && (
+              <button
+                type="button"
+                className="chat-icon-button"
+                aria-label={t("editor.editInstruction")}
+                title={t("editor.editInstruction")}
+                onClick={onStartEditInstruction}
+                disabled={editDisabled}
+              >
+                <IconEdit size={13} />
+              </button>
+            )
+          }
+        >
+          {editingInstruction ? (
+            instructionEditor
+          ) : (
+            <div className="instruction-quote-text">
+              <Markdown text={prompt ?? turn.question} />
+            </div>
+          )}
+        </UserBubble>
+      ) : (
+        <UserBubble
+          label={isFirst ? t("editor.yourInstruction") : t("editor.yourFollowUp")}
+        >
+          <div className="answer-question">
+            <Markdown text={turn.question} />
+          </div>
+        </UserBubble>
+      )}
+      <div
+        className="chat-answer"
+        role="group"
+        aria-label={t("editor.aiAnswer")}
+      >
+        <div data-assistant-citation-source={turn.id}>
+          <Markdown text={turn.text} />
+        </div>
+        <Citations sources={turn.sources} />
+        <AnswerMeta askedAt={turn.askedAt} answeredAt={turn.answeredAt}>
+          <CopyButton text={turn.text} label={t("editor.copyResponse")} />
+        </AnswerMeta>
+      </div>
+    </article>
+  );
+});
+
+const Citations = memo(function Citations({ sources }: { sources: AnswerSource[] }) {
   const { t } = usePreferences();
   if (!sources.length) return null;
   return (
@@ -4029,7 +4281,7 @@ function Citations({ sources }: { sources: AnswerSource[] }) {
       ))}
     </details>
   );
-}
+});
 function OperationPreview({ op, before }: { op: EditOp; before: string }) {
   const { t } = usePreferences();
   switch (op.op) {

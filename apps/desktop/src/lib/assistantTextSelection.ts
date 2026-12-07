@@ -71,8 +71,64 @@ export function findAssistantCitationSourceAnchor(
 
 const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
 const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
-const BLOCK_SELECTOR =
-  "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
+const EXCLUDED_TAGS = new Set([
+  "BUTTON",
+  "INPUT",
+  "TEXTAREA",
+  "SELECT",
+  "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
+  "NOSCRIPT",
+  "SVG",
+]);
+const BLOCK_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HR",
+  "LI",
+  "MAIN",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "TD",
+  "TH",
+  "TR",
+  "UL",
+]);
+
+function isExcludedElement(element: Element): boolean {
+  const tag = element.tagName.toUpperCase();
+  if (EXCLUDED_TAGS.has(tag)) return true;
+  if (typeof element.hasAttribute === "function") {
+    return (
+      element.hasAttribute("hidden") ||
+      element.getAttribute("aria-hidden") === "true" ||
+      element.getAttribute("role") === "button" ||
+      element.hasAttribute("contenteditable")
+    );
+  }
+  return element.matches(EXCLUDED_SELECTOR);
+}
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ");
@@ -195,9 +251,10 @@ function readAssistantText(root: HTMLElement) {
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(EXCLUDED_SELECTOR)) return;
-    const block = element.matches(BLOCK_SELECTOR);
-    if (block || element.tagName === "BR") separator = true;
+    if (isExcludedElement(element)) return;
+    const tag = element.tagName.toUpperCase();
+    const block = BLOCK_TAGS.has(tag);
+    if (block || tag === "BR") separator = true;
     for (const child of element.childNodes) visit(child);
     if (block) separator = true;
   };

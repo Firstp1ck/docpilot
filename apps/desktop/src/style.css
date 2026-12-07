@@ -4574,6 +4574,9 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+.answer-turn-deferred {
+  min-height: 240px;
+}
 /* Message controls cost no line of their own: they sit in the free space beside or over their
    message and appear while the pointer or keyboard focus is on it. */
 .chat-user {
