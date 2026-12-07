@@ -185,7 +185,7 @@ Each CLI runs with:
 |:---|:---|
 | stdout | 2 MiB (Pi's copies of the prompt are dropped while reading and don't count) |
 | stderr | 8 KiB, never shown to the user |
-| One CLI turn | 90 s (continuation 4 s automatic, 15 s manual; probe 20 s) |
+| One CLI turn | 180 s (continuation 4 s automatic, 15 s manual; probe 20 s) |
 | Whole request with a document | 300 s |
 | `--version` and auth checks | 5 s |
 
@@ -204,7 +204,7 @@ AI output passes several checks before anything is shown:
 
 ### Context window and compaction
 
-The context window comes from, in order: what the CLI reported for the last request, the Codex model catalog, a built-in table and the window learned during the probe. For Codex's default model, DocPilot reads `~/.codex/models_cache.json` and picks the visible model with the lowest priority, which is the one Codex itself chooses. The built-in table is a fallback that was last checked on 2026-12-06. An unknown model gets no window, and the footer shows it as unknown. Pi's window stays unknown: the same model ID has different limits behind different Pi providers, and Pi's events don't report one. Pi requests are therefore not compacted ahead of time; a reported overflow still triggers the compaction retry below.
+The context window comes from, in order: what the CLI reported for the last request, the Codex model catalog, a built-in table and the window learned during the probe. For Codex's default model, DocPilot reads `~/.codex/models_cache.json` and picks the visible model with the lowest priority, which is the one Codex itself chooses. The built-in table is a fallback that was last checked on 2026-12-06. An unknown model gets no window, and the footer shows it as unknown. Pi's events don't report a window, so DocPilot reads the `contextWindow` that Pi's own `models.json` (in `PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`) declares for the selected `provider/id`, or for Pi's default model. The provider is part of the lookup because the same model ID can have different limits behind different Pi providers. Models from Pi's built-in catalogue, bare IDs and windows below 32,768 tokens stay unknown; those requests are not compacted ahead of time, and a reported overflow still triggers the compaction retry below.
 
 Pi's model choices in Settings come from its agent directory's `settings.json` (`PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`), read each time the settings open. Every `enabledModels` entry without glob characters is offered as is, minus any `:<thinking>` suffix, because `--model` accepts the same IDs and patterns. Glob entries such as `anthropic/*` cover several models and are skipped. The "Provider default" option names the model Pi starts with: the first `enabledModels` entry when that setting is present, otherwise `defaultProvider`/`defaultModel` (Pi 1.8.0 `findInitialModel`). The connection probe passes no model, so it tests that startup model. Project settings are ignored on purpose: DocPilot runs Pi in an empty job directory, where they never apply. When the file names no models, the built-in suggestions are shown instead.
 

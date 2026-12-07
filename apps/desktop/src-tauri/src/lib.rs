@@ -33,12 +33,7 @@ fn set_default_provider(state: State<'_, AppState>, provider: Provider) -> Resul
 /// restart.
 #[tauri::command]
 async fn get_pi_models() -> Result<providers::pi_settings::PiModels> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(std::path::PathBuf::from);
-    match providers::pi_settings::agent_dir(
-        std::env::var_os("PI_CODING_AGENT_DIR"),
-        home.as_deref(),
-    ) {
+    match providers::pi_settings::user_agent_dir() {
         Some(dir) => {
             tauri::async_runtime::spawn_blocking(move || providers::pi_settings::read(&dir))
                 .await

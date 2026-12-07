@@ -70,7 +70,10 @@ pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize
         }
     }
     let Some(model) = model else {
-        return ("Provider default".into(), None);
+        let window = (provider == Provider::Pi)
+            .then(|| pi_window(None))
+            .flatten();
+        return ("Provider default".into(), window);
     };
     let id = model;
     // CLI limits, checked 2026-12-06. Live catalog/response metadata takes precedence.
@@ -93,9 +96,9 @@ pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize
             "gemini-4-neon" | "gemini-4-carbon" | "gemini-4-hydrogen" => Some(512_000),
             _ => None,
         },
-        // Pi routes one model ID to different services with different limits, and its JSON events
-        // carry no window, so the limit stays unknown rather than guessed.
-        Provider::Pi => None,
+        // Pi's JSON events carry no window, but the user's models.json declares one per
+        // provider/model pair. Built-in Pi models stay unknown rather than guessed.
+        Provider::Pi => pi_window(Some(id)),
     };
     let id =
         if provider == Provider::Claude && matches!(id, "claude-opus-4-6" | "claude-sonnet-4-6") {
@@ -104,6 +107,16 @@ pub fn resolve(provider: Provider, model: Option<&str>) -> (String, Option<usize
             id.into()
         };
     (id, window)
+}
+
+/// The window Pi's own config declares for `model`, or for Pi's default model when `None`.
+fn pi_window(model: Option<&str>) -> Option<usize> {
+    let dir = super::pi_settings::user_agent_dir()?;
+    let model = match model {
+        Some(model) => model.to_owned(),
+        None => super::pi_settings::read(&dir).ok()?.default_model?,
+    };
+    valid_window(super::pi_settings::context_window(&dir, &model))
 }
 
 /// Normalize only recognized final CLI events. Codex cached input is already included.

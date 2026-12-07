@@ -34,6 +34,37 @@ pub fn agent_dir(override_dir: Option<OsString>, home: Option<&Path>) -> Option<
     }
 }
 
+/// The agent directory Pi itself uses for the current user.
+pub fn user_agent_dir() -> Option<PathBuf> {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    agent_dir(std::env::var_os("PI_CODING_AGENT_DIR"), home.as_deref())
+}
+
+/// The `contextWindow` that `<agent_dir>/models.json` declares for `model`.
+///
+/// `model` must be `provider/id`, the form DocPilot passes to `--model`; Pi can serve one bare ID
+/// from several providers with different limits. Only user-defined models appear in
+/// `models.json`, so Pi's built-in catalogue models stay unknown. A missing, oversized or
+/// malformed file yields `None` rather than an error, because the window only sizes compaction.
+pub fn context_window(agent_dir: &Path, model: &str) -> Option<u64> {
+    let (provider, id) = model.split_once('/')?;
+    let file = std::fs::File::open(agent_dir.join("models.json")).ok()?;
+    let mut bytes = vec![];
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+        return None;
+    }
+    let config: Value = serde_json::from_slice(&bytes).ok()?;
+    config["providers"][provider]["models"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["id"] == id)?["contextWindow"]
+        .as_u64()
+}
+
 /// Reads `<agent_dir>/settings.json`. A missing file means Pi uses its defaults and yields no
 /// configured models.
 pub fn read(agent_dir: &Path) -> Result<PiModels> {
@@ -210,6 +241,37 @@ mod tests {
                 default_model: Some("lmstudio/qwen4-35b-a3b".into()),
             }
         );
+    }
+
+    #[test]
+    fn context_window_comes_from_the_matching_provider_entry_in_models_json() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(context_window(dir.path(), "lmstudio/qwen4-35b-a3b"), None);
+        std::fs::write(
+            dir.path().join("models.json"),
+            r#"{"providers":{
+                "lmstudio":{"models":[{"id":"qwen4-35b-a3b","contextWindow":128000}]},
+                "gateway":{"models":[{"id":"qwen4-35b-a3b","contextWindow":32000}]},
+                "openrouter":{"models":[{"id":"~moonshotai/kimi-latest","contextWindow":262144}]}
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            context_window(dir.path(), "lmstudio/qwen4-35b-a3b"),
+            Some(128000)
+        );
+        assert_eq!(
+            context_window(dir.path(), "gateway/qwen4-35b-a3b"),
+            Some(32000)
+        );
+        assert_eq!(
+            context_window(dir.path(), "openrouter/~moonshotai/kimi-latest"),
+            Some(262144)
+        );
+        assert_eq!(context_window(dir.path(), "qwen4-35b-a3b"), None);
+        assert_eq!(context_window(dir.path(), "lmstudio/missing"), None);
+        std::fs::write(dir.path().join("models.json"), "{ not json").unwrap();
+        assert_eq!(context_window(dir.path(), "lmstudio/qwen4-35b-a3b"), None);
     }
 
     #[test]

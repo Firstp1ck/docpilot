@@ -951,7 +951,7 @@ impl AppState {
                 .execute(
                     &envelope,
                     &runner::neutral_root(&self.root),
-                    Duration::from_secs(90),
+                    Duration::from_secs(crate::providers::TURN_SECONDS),
                     options.token.clone(),
                 )
                 .await?;
@@ -1223,7 +1223,7 @@ impl AppState {
                 }
             }
             Action::Probe => 20,
-            _ => 90,
+            _ => crate::providers::TURN_SECONDS,
         };
         let work_seconds = if request.doc_id.is_some() {
             300

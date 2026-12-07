@@ -670,6 +670,7 @@ impl Adapter {
             vec![]
         };
         let s = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        let print_timeout = format!("{TURN_SECONDS}s");
         let mut args = match provider {
             Provider::Claude => s(&[
                 "-p",
@@ -753,7 +754,7 @@ impl Adapter {
                     .to_str()
                     .ok_or_else(|| Error::new("path", "Non-UTF-8 application path"))?,
                 "--print-timeout",
-                "90s",
+                &print_timeout,
             ]),
             // Explicit system prompts replace Pi's coding-agent prompt and stop it from loading the
             // user's SYSTEM.md and APPEND_SYSTEM.md, so no personal agent policy reaches the model.
@@ -1055,6 +1056,10 @@ impl Adapter {
 /// cannot switch off. Everything else (skill, the user's own system prompt, the document) travels
 /// in the user message. Pi takes it as two parts because each flag also stops Pi from loading the
 /// matching personal file.
+/// Deadline for one ordinary CLI turn, including compaction turns. Local models need the headroom:
+/// LM Studio's Qwen4 35B A3B took 11 s to load, 35 s to read a 30k-token prompt and was still
+/// reasoning when the earlier 90 s limit ended the turn.
+pub const TURN_SECONDS: u64 = 180;
 const SYSTEM_PROMPT_HEAD: &str = "You are the writing assistant inside DocPilot. You have no tools. Follow the instructions in the user message exactly.";
 const SYSTEM_PROMPT_TAIL: &str =
     "Reply with only the JSON value that the user message requests, without commentary.";
