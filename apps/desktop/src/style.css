@@ -4374,3 +4374,89 @@ body {
 :root[data-theme="dark"] .citation-comment-error {
   color: #f08a7e;
 }
+
+/* Agent activity: one pill for every provider run, wherever it started. It
+   ignores the pointer so it never blocks the editor or footer beneath it. */
+.agent-activity {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  z-index: 1200;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 6px 20px rgb(17 34 41 / 16%);
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: none;
+  animation: agent-activity-in 180ms ease-out;
+}
+.agent-activity-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+  animation: agent-activity-pulse 1.4s ease-in-out infinite;
+}
+.agent-activity-stage {
+  flex: 0 0 auto;
+  font-weight: 600;
+  background: linear-gradient(90deg, var(--ink) 0%, var(--ink) 40%, var(--accent) 50%, var(--ink) 60%, var(--ink) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: agent-activity-shimmer 2.2s linear infinite;
+}
+.agent-activity-task {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.agent-activity-meta,
+.agent-activity-more {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.agent-activity-more {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--wash);
+}
+@keyframes agent-activity-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+@keyframes agent-activity-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.88); } }
+@keyframes agent-activity-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@media (max-width: 560px) {
+  .agent-activity-meta { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity,
+  .agent-activity-icon,
+  .agent-activity-stage { animation: none; }
+  .agent-activity-stage { color: var(--ink); background: none; }
+}
+:root[data-theme="dark"] .agent-activity {
+  border-color: #304245;
+  background: #172426;
+  color: #e3ecee;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 40%);
+}
+:root[data-theme="dark"] .agent-activity-stage {
+  background-image: linear-gradient(90deg, #e3ecee 0%, #e3ecee 40%, #6fc3b4 50%, #e3ecee 60%, #e3ecee 100%);
+}
+:root[data-theme="dark"] .agent-activity-icon { color: #6fc3b4; }
+:root[data-theme="dark"] .agent-activity-task,
+:root[data-theme="dark"] .agent-activity-meta { color: #a9b9bd; }
+:root[data-theme="dark"] .agent-activity-more { background: #22363a; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="dark"] .agent-activity-stage { color: #e3ecee; background: none; }
+}

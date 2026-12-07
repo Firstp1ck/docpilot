@@ -14,6 +14,7 @@ import { scheduleSuperDocWarmup } from "./editor/SuperDocRuntime";
 import { InferenceSettings } from "./components/InferenceSettings";
 import { ProviderPanel } from "./components/ProviderPanel";
 import { SkillWizard } from "./components/SkillWizard";
+import { AgentActivityIndicator } from "./components/AgentActivityIndicator";
 import { SkillManager } from "./components/SkillManager";
 import { PromptTemplatesPanel } from "./components/PromptTemplatesPanel";
 import {
@@ -262,6 +263,7 @@ function AppShell() {
       <a href="#main-content" className="skip-link">
         {t("app.skipToContent")}
       </a>
+      <AgentActivityIndicator />
       <main id="main-content">
         {error ? (
           <div role="alert" className="page feedback error">

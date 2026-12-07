@@ -3976,3 +3976,35 @@ test("saved drafts show single-line middle-truncated filename buttons without re
   await fileButton.click();
   await expect(page.getByRole("textbox", { name: "SuperDoc body (v2)", exact: true })).toBeVisible();
 });
+test("agent activity pill shows what runs, its stage and elapsed time, and clears when runs settle", async ({ page }) => {
+  await activate(page, true);
+  await open(page);
+  await page.evaluate(async () => {
+    const path = "/src/lib/agentActivity.ts";
+    const { trackAgentRun } = await import(path);
+    const hold = window as unknown as { releaseRuns: () => void; stage: (s: string) => void };
+    let release!: () => void;
+    const settled = new Promise<void>((done) => { release = done; });
+    hold.releaseRuns = release;
+    const request = (action: string, intent: string) => ({ requestId: `r-${action}`, provider: "codex", model: "gpt-6.1-terra", action, snapshot: "s", context: {}, intent, manual: true });
+    void trackAgentRun(request("research", "Find every release rule"), () => settled);
+    void trackAgentRun(request("edit", "Tighten the introduction so it reads\nas one short paragraph"), (progress: (e: { stage: string; detail: string }) => void) => {
+      hold.stage = (stage) => progress({ stage, detail: "" });
+      return settled;
+    });
+  });
+  const pill = page.getByRole("status", { name: "AI activity" });
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText("Thinking");
+  await expect(pill).toContainText("Preparing edits: Tighten the introduction so it reads as one short paragraph");
+  await expect(pill).toContainText("+1 more");
+  await expect(pill).toContainText(/Codex · gpt-6\.1-terra · \d+s/);
+  await page.evaluate(() => (window as unknown as { stage: (s: string) => void }).stage("references"));
+  await expect(pill).toContainText("Reading references");
+  expect(await pill.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+  await shot(page, "agent-activity", false);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await pill.screenshot({ path: `${appEvidence}/agent-activity-pill-dark.png`, animations: "disabled" });
+  await page.evaluate(() => (window as unknown as { releaseRuns: () => void }).releaseRuns());
+  await expect(pill).toBeHidden();
+});

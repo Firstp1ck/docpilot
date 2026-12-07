@@ -357,6 +357,33 @@ export function IconUndo({ size = 16, className }: IconProps) {
   );
 }
 
+export function IconBrain({ size = 16, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M12 5a3 3 0 0 0-5.6-1.5A3 3 0 0 0 3.5 8a3 3 0 0 0 .6 5.4A3.5 3.5 0 0 0 8 19a3 3 0 0 0 4 1.2V5Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 5a3 3 0 0 1 5.6-1.5A3 3 0 0 1 20.5 8a3 3 0 0 1-.6 5.4A3.5 3.5 0 0 1 16 19a3 3 0 0 1-4 1.2"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path d="M8 9.5a2 2 0 0 1 2 2M16 9.5a2 2 0 0 0-2 2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function IconRedo({ size = 16, className }: IconProps) {
   return (
     <svg
