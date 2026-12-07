@@ -469,11 +469,13 @@ test("AI review: citations, reject without mutation, tracked accept preserves hu
     .boundingBox();
   const comments = await page.locator(".comment-placeholder:visible").all();
   expect(comments.length).toBeGreaterThan(0);
+  // The panel docks beside the comment column, never over a comment card.
   for (const comment of comments) {
     const bounds = await comment.boundingBox();
-    expect(reviewBounds!.x + reviewBounds!.width).toBeLessThanOrEqual(
-      bounds!.x - 8,
-    );
+    expect(
+      reviewBounds!.x + reviewBounds!.width <= bounds!.x - 8 ||
+        reviewBounds!.x >= bounds!.x + bounds!.width + 8,
+    ).toBe(true);
   }
   await shot(page, "07-review-proposal");
   await page.getByRole("button", { name: /^Reject all/ }).click();
@@ -1844,11 +1846,13 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
   await expect(answer.locator(".answer-turn")).toHaveCount(2);
   await followUp.fill("");
 
-  // Dragging the corner resizes the bubble, but never past the free strip beside the page.
+  // Dragging the corner resizes the bubble, but never over the page or its comments.
+  // At 1440 px the bubble already fills the space beside the comments, so resize wider.
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await expect.poll(async () => (await answer.boundingBox())!.width).toBeGreaterThan(400);
   const grip = answer.getByRole("button", {
     name: "Resize AI assistant (double-click to reset)",
   });
-  const sheet = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
   const drag = async (dx: number, dy: number) => {
     const handle = (await grip.boundingBox())!;
     const box = (await answer.boundingBox())!;
@@ -1867,8 +1871,15 @@ test("AI answers render Markdown and continue as a cited follow-up chat", async 
   const grown = await drag(3000, 3000);
   expect(grown.box.width).toBeGreaterThan(shrunk.box.width);
   expect(grown.box.height).toBeGreaterThan(shrunk.box.height);
+  const sheet = (await page.locator(".production-editor .superdoc-page").first().boundingBox())!;
+  const commentsRight = Math.max(
+    ...(await page.locator(".production-editor .comment-placeholder:visible").evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect().right),
+    )),
+  );
+  expect(sheet.x).toBeGreaterThanOrEqual(11);
   if (grown.outward > 0) {
-    expect(grown.box.x).toBeGreaterThanOrEqual(sheet.x + sheet.width);
+    expect(grown.box.x).toBeGreaterThanOrEqual(Math.max(sheet.x + sheet.width, commentsRight) + 8);
     expect(grown.box.x + grown.box.width).toBeLessThanOrEqual(page.viewportSize()!.width - 11);
   } else expect(grown.box.x).toBeGreaterThanOrEqual(11);
   expect(grown.box.y + grown.box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
@@ -3697,7 +3708,8 @@ test("Ctrl+mousewheel zooms the document in and out and updates the toolbar zoom
 });
 
 test("AI assistant docks on the side without overlapping document text and supports left/right preference in Settings", async ({ page }) => {
-  await page.setViewportSize({ width: 1680, height: 900 });
+  // Wide enough for page, comment column and bubble side by side, so nothing moves.
+  await page.setViewportSize({ width: 1920, height: 900 });
   await activate(page, true);
   await open(page);
   const docPage = page.locator(".production-editor .superdoc-page").first();
@@ -3715,11 +3727,38 @@ test("AI assistant docks on the side without overlapping document text and suppo
   expect(Math.round(rightDocPage.x)).toBe(Math.round(pageBeforeOpen.x));
   expect(Math.round(rightDocPage.width)).toBe(Math.round(pageBeforeOpen.width));
 
-  // Default: right side of the document frame, zero overlap with the document page.
+  // Default: right side, beside the comment column without covering page or comments.
+  const commentColumnRight = async () =>
+    Math.max(
+      ...(await page.locator(".production-editor .comment-placeholder:visible").evaluateAll((items) =>
+        items.map((item) => item.getBoundingClientRect().right),
+      )),
+    );
   const rightPanel = (await panel.boundingBox())!;
-  expect(rightPanel.x).toBeGreaterThanOrEqual(rightDocPage.x + rightDocPage.width - 1);
-  expect(rightPanel.x - (rightDocPage.x + rightDocPage.width)).toBeLessThanOrEqual(32);
+  const commentsEdge = await commentColumnRight();
+  expect(commentsEdge).toBeGreaterThan(rightDocPage.x + rightDocPage.width);
+  expect(rightPanel.x).toBeGreaterThanOrEqual(commentsEdge + 8);
+  expect(rightPanel.x - commentsEdge).toBeLessThanOrEqual(32);
   await shot(page, "ai-side-panel-right-light", false);
+
+  // Too narrow for all three: the page and its comments slide left just enough.
+  const editorOverflows = () =>
+    page.locator(".production-editor").evaluate((el) => el.scrollWidth > el.clientWidth);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await panel.boundingBox())!.x - (await commentColumnRight())).toBeGreaterThanOrEqual(8);
+  const narrowPanel = (await panel.boundingBox())!;
+  expect(narrowPanel.x + narrowPanel.width).toBeLessThanOrEqual(1440 - 12);
+  expect(narrowPanel.width).toBeGreaterThanOrEqual(280);
+  expect((await docPage.boundingBox())!.x).toBeGreaterThanOrEqual(12);
+  expect(await editorOverflows()).toBe(false);
+  await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  // Closing the bubble puts the page back where SuperDoc centered it.
+  await expect
+    .poll(() => page.locator(".production-editor").evaluate((el) => el.style.getPropertyValue("--ai-page-shift")))
+    .toBe("0px");
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await expect.poll(async () => Math.round((await docPage.boundingBox())!.x)).toBe(Math.round(pageBeforeOpen.x));
 
   // Switch to dark mode + German + Left side in Settings and confirm persistence across reload.
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
@@ -3739,9 +3778,20 @@ test("AI assistant docks on the side without overlapping document text and suppo
   expect(Math.round(leftDocPage.width)).toBe(Math.round(pageBeforeLeft.width));
   await expect.poll(async () => {
     const lp = (await panel.boundingBox())!;
-    return lp.x;
-  }).toBeLessThan(leftDocPage.x);
+    return lp.x + lp.width;
+  }).toBeLessThanOrEqual(leftDocPage.x - 8);
   await shot(page, "ai-side-panel-left-dark-de", false);
+
+  // On the left the page and comments slide right instead, staying inside the editor.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => {
+    const lp = (await panel.boundingBox())!;
+    return (await docPage.boundingBox())!.x - (lp.x + lp.width);
+  }).toBeGreaterThanOrEqual(8);
+  expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(12);
+  expect(await commentColumnRight()).toBeLessThanOrEqual(1440 - 12);
+  expect(await editorOverflows()).toBe(false);
+  await page.setViewportSize({ width: 1920, height: 900 });
 
   await page.reload();
   await page.getByRole("button", { name: ".docx öffnen", exact: true }).first().click();

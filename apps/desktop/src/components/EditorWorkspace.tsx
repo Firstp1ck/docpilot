@@ -308,6 +308,7 @@ export function EditorWorkspace({
     }>({ left: 12, top: 100, width: 360, maxWidth: 420, height: undefined, maxHeight: 560, tailTop: null, side: "right", fixedEdge: "right" });
   const workspaceRef = useRef<HTMLDivElement>(null),
     scrollportRef = useRef<HTMLElement>(null),
+    pageShift = useRef(0),
     savedScroll = useRef({ top: 0, left: 0 });
   const popupRef = useRef<HTMLElement>(null),
     promptRef = useRef<HTMLTextAreaElement>(null),
@@ -1951,8 +1952,15 @@ export function EditorWorkspace({
     paintParagraphHighlight(activeIds, false);
   }, [ready, visible, popup, target?.nativeId, review, answer, scope, context]);
   useLayoutEffect(() => {
+    // Positive values move the page and its comment column right, negative values left.
+    function shiftPage(px: number) {
+      if (pageShift.current === px) return;
+      pageShift.current = px;
+      scrollportRef.current?.style.setProperty("--ai-page-shift", `${px}px`);
+    }
     if (!ready || !visible) {
       setPillPosition(undefined);
+      shiftPage(0);
       return;
     }
     const instance = editor.current?.getInstance();
@@ -1990,7 +1998,10 @@ export function EditorWorkspace({
         setPillPosition(undefined);
       }
 
-      if (!popup) return;
+      if (!popup) {
+        shiftPage(0);
+        return;
+      }
       const bubble = popupRef.current;
       const scrollport = scrollportRef.current;
       if (!scrollport) return;
@@ -1998,6 +2009,19 @@ export function EditorWorkspace({
       const pageRect = document
         .querySelector<HTMLElement>(".production-editor .superdoc-page")
         ?.getBoundingClientRect();
+      // Measured as if the page were unshifted, so the decision does not feed back on itself.
+      const applied = pageShift.current;
+      const basePage = pageRect && pageRect.width > 0
+        ? { left: pageRect.left - applied, right: pageRect.right - applied }
+        : undefined;
+      const commentsRight = basePage
+        ? Math.max(
+            basePage.right,
+            ...commentRects
+              .filter((rect) => rect.left - applied >= basePage.right - 4)
+              .map((rect) => rect.right - applied),
+          )
+        : undefined;
       const toolbarRect = document
         .querySelector<HTMLElement>(".production-editor .superdoc-toolbar-container")
         ?.getBoundingClientRect();
@@ -2024,34 +2048,45 @@ export function EditorWorkspace({
         ? Math.max(edgePad, window.innerWidth - width - edgePad)
         : edgePad;
       let overlapsPage = false;
+      let shift = 0;
 
-      if (pageRect && pageRect.width > 0) {
+      // The bubble must not cover the page or its comment cards. It docks beside them,
+      // and the page slides away only when the free strip is narrower than the bubble.
+      if (basePage && commentsRight !== undefined) {
+        const wanted = chosen ? Math.max(bubbleMinWidth, chosen.width) : preferredMax;
         if (aiPanelSide === "right") {
-          const availableRight = Math.floor(window.innerWidth - pageRect.right - pageGap - edgePad);
-          if (availableRight >= bubbleMinWidth) {
-            maxWidth = availableRight;
+          const free = Math.floor(window.innerWidth - commentsRight - pageGap - edgePad);
+          const room = Math.max(0, Math.floor(basePage.left - edgePad));
+          const moved = Math.min(room, Math.max(0, wanted - free));
+          if (free + moved >= bubbleMinWidth) {
+            shift = -moved;
+            maxWidth = free + moved;
             width = sized(maxWidth);
-            left = Math.round(pageRect.right + pageGap);
+            left = Math.round(commentsRight - moved + pageGap);
             fixedEdge = "left";
           } else {
             width = sized(maxWidth);
             left = Math.max(edgePad, Math.round(window.innerWidth - width - edgePad));
-            overlapsPage = left < pageRect.right + 4;
+            overlapsPage = left < basePage.right + 4;
           }
         } else {
-          const availableLeft = Math.floor(pageRect.left - pageGap - edgePad);
-          if (availableLeft >= bubbleMinWidth) {
-            maxWidth = availableLeft;
+          const free = Math.floor(basePage.left - pageGap - edgePad);
+          const room = Math.max(0, Math.floor(window.innerWidth - edgePad - commentsRight));
+          const moved = Math.min(room, Math.max(0, wanted - free));
+          if (free + moved >= bubbleMinWidth) {
+            shift = moved;
+            maxWidth = free + moved;
             width = sized(maxWidth);
-            left = Math.round(pageRect.left - pageGap - width);
+            left = Math.round(basePage.left + moved - pageGap - width);
             fixedEdge = "right";
           } else {
             width = sized(maxWidth);
             left = edgePad;
-            overlapsPage = left + width > pageRect.left - 4;
+            overlapsPage = left + width > basePage.left - 4;
           }
         }
       }
+      shiftPage(shift);
 
       const minTop = Math.max(
         58,

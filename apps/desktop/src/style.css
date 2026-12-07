@@ -1796,6 +1796,12 @@ body {
   left: 12px;
   right: 12px;
 }
+/* The AI bubble shifts the page and its comment column together; see shiftPage(). */
+.production-editor .superdoc > .superdoc__layers,
+.production-editor .superdoc > .superdoc__right-sidebar {
+  position: relative;
+  left: var(--ai-page-shift, 0px);
+}
 .production-editor {
   flex: 1;
   min-height: 0;
