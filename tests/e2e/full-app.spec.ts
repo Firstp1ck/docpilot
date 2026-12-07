@@ -3675,7 +3675,7 @@ test("history jump-to reveals the changed paragraph, auto-save is on by default,
   await expect(page.getByRole("status", { name: "Document status" })).toContainText("Working checkpoint saved.");
   await expect(page.getByText("Changes since checkpoint", { exact: true })).toHaveCount(0);
 
-  // Jump-to icon inside the change bubble highlights the affected paragraph in the document.
+  // Clicking the before/after card inside the change bubble highlights the affected paragraph in the document.
   const footer = page.getByRole("contentinfo", { name: "Document session" });
   const historyBtn = footer.getByRole("button", { name: /^Document session/ });
   await historyBtn.click();
@@ -3683,8 +3683,11 @@ test("history jump-to reveals the changed paragraph, auto-save is on by default,
   await panel.locator(".session-history-row").click();
   const bubble = panel.locator(".session-history-bubble");
   const jumpBtn = bubble.getByRole("button", { name: "Show in document", exact: true });
+  await expect(jumpBtn).toHaveCount(1);
+  await expect(jumpBtn).toHaveClass(/session-history-diff/);
+  await expect(jumpBtn).toContainText("Before");
+  await expect(jumpBtn).toContainText("After");
   await expect(jumpBtn).toBeEnabled();
-  await expect(jumpBtn).toHaveText("");
   await jumpBtn.click();
   await expect(page.locator(".production-editor .docpilot-paragraph-highlight").first()).toBeVisible();
   // Added words are painted green; the spot where words were removed gets a red edge.

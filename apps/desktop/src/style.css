@@ -1401,14 +1401,36 @@ body {
   padding: 12px 14px;
   overflow-wrap: anywhere;
 }
-.session-history-diff {
+/* The diff card is the "show in document" button; undo the global .app button look. */
+.app .session-history-diff {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 400;
+  line-height: inherit;
+  text-align: left;
+  box-shadow: none;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.app .session-history-diff:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: transparent;
+  box-shadow: 0 1px 4px rgba(19, 45, 59, 0.08);
+}
+.app .session-history-diff:disabled {
+  opacity: 1;
 }
 .session-history-diff-band {
+  display: block;
   padding: 10px 12px;
 }
 .session-history-diff-band + .session-history-diff-band {
@@ -1442,7 +1464,8 @@ body {
   font-size: 11px;
   color: var(--muted);
 }
-.session-history-diff p {
+.session-history-diff-text {
+  display: block;
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
@@ -3295,8 +3318,15 @@ body {
   border-left-color: #2d3e47;
   border-bottom-color: #2d3e47;
 }
-:root[data-theme="dark"] .session-history-diff {
+:root[data-theme="dark"] .app .session-history-diff {
   border-color: #2b3a42;
+  background: transparent;
+  color: var(--ink);
+}
+:root[data-theme="dark"] .app .session-history-diff:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: transparent;
+  box-shadow: none;
 }
 :root[data-theme="dark"] .session-history-diff-band + .session-history-diff-band {
   border-top-color: #2b3a42;

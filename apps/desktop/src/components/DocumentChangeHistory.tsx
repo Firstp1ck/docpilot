@@ -3,7 +3,7 @@ import { message, providerNames, type BlockRemap, type HistoryBlock } from "../a
 import type { EditorCore } from "../editor/EditorCore";
 import { documentHistory, inspectHistoryRow, type HistoryRow, type RowAvailability } from "../editor/change-history";
 import { usePreferences, type TranslationKey } from "../preferences";
-import { IconCheck, IconChevronRight, IconClose, IconLocate, IconRedo, IconUndo } from "./icons";
+import { IconCheck, IconChevronRight, IconClose, IconRedo, IconUndo } from "./icons";
 import { textDiff } from "../editor/text-diff";
 
 function blockFormat(block?: HistoryBlock | null) {
@@ -27,7 +27,11 @@ function formatCompactTime(timestamp: number, locale: string) {
     : date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function HistoryDetails({ row }: { row: HistoryRow }) {
+/**
+ * The before/after card for one change. The whole card is the "show in document" control,
+ * so it renders as a button and its contents use only phrasing elements (spans).
+ */
+function HistoryDetails({ row, disabled, onJumpTo }: { row: HistoryRow; disabled: boolean; onJumpTo: () => void }) {
   const { t } = usePreferences();
   const after = row.edit.after.map((block) => block.text).join("\n");
   const before = row.edit.continuation
@@ -40,28 +44,36 @@ function HistoryDetails({ row }: { row: HistoryRow }) {
     return t("history.style", { style: format.style ?? t("history.defaultStyle") }) + (format.marker ? ` · ${t("history.marker", { marker: format.marker })}` : "");
   };
   return (
-    <div className="session-history-diff">
-      <div className="session-history-diff-band is-before">
-        <div className="session-history-diff-head">
+    <button
+      type="button"
+      className="session-history-diff"
+      aria-label={t("history.jumpTo")}
+      aria-describedby="history-diff-before history-diff-after"
+      title={t("history.jumpTo")}
+      disabled={disabled}
+      onClick={onJumpTo}
+    >
+      <span className="session-history-diff-band is-before" id="history-diff-before">
+        <span className="session-history-diff-head">
           <span className="session-history-diff-label">{t("history.before")}</span>
           {formatting && <span className="session-history-diff-format">{formatLabel(row.edit.before)}</span>}
-        </div>
-        <p>
+        </span>
+        <span className="session-history-diff-text">
           {before == null
             ? <span className="session-history-diff-empty">{t("history.inserted")}</span>
             : diff.before.map((part, i) => part.changed ? <del key={i}>{part.text}</del> : <span key={i}>{part.text}</span>)}
-        </p>
-      </div>
-      <div className="session-history-diff-band is-after">
-        <div className="session-history-diff-head">
+        </span>
+      </span>
+      <span className="session-history-diff-band is-after" id="history-diff-after">
+        <span className="session-history-diff-head">
           <span className="session-history-diff-label">{t("history.after")}</span>
           {formatting && <span className="session-history-diff-format">{formatLabel(row.edit.after[0])}</span>}
-        </div>
-        <p>
+        </span>
+        <span className="session-history-diff-text">
           {diff.after.map((part, i) => part.changed ? <ins key={i}>{part.text}</ins> : <span key={i}>{part.text}</span>)}
-        </p>
-      </div>
-    </div>
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -339,7 +351,11 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
             </div>
           )}
           <div className="session-history-bubble-content">
-            <HistoryDetails row={selected} />
+            <HistoryDetails
+              row={selected}
+              disabled={!core || locked || selectedReason === "history.missing" || selectedReason === "history.redoMissing"}
+              onJumpTo={() => void onJumpTo(selected, model.remaps)}
+            />
           </div>
           <div className="session-history-bubble-footer">
             <div className="session-history-bubble-status">
@@ -358,16 +374,6 @@ export function DocumentChangeHistory({ core, refresh, model, loading, loadError
               )}
             </div>
             <div className="session-history-bubble-actions">
-              <button
-                type="button"
-                className="session-history-action-btn icon-button"
-                aria-label={t("history.jumpTo")}
-                title={t("history.jumpTo")}
-                disabled={!core || locked || selectedReason === "history.missing" || selectedReason === "history.redoMissing"}
-                onClick={() => void onJumpTo(selected, model.remaps)}
-              >
-                <IconLocate size={15} />
-              </button>
               {selectedUndone ? (
                 <button
                   type="button"
