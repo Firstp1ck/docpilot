@@ -19,7 +19,8 @@
     "build:windows": "node scripts/windows/build.mjs",
     "check:installer": "node scripts/windows/check.mjs",
     "test:installer-template": "node tests/installer/compile.mjs",
-    "test:installer-results": "node tests/installer/nsis-results.mjs"
+    "test:installer-results": "node tests/installer/nsis-results.mjs",
+    "screenshots": "playwright test --config tests/screenshots/playwright.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

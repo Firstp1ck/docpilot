@@ -16,6 +16,7 @@
     "protocol/src",
     "apps/desktop/src",
     "tests/e2e",
+    "tests/screenshots",
     "apps/desktop/vite.config.ts",
     "tests/setup"
   ]

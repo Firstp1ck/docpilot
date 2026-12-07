@@ -1,132 +1,263 @@
 # DocPilot
 
-DocPilot is a desktop Word-document editor for company users. Open a `.docx`, edit it in the app, and ask an AI assistant to improve text or formatting. Every AI request uses your approved writing skill. Proposed edits appear beside the document for you to accept or reject.
+<p align="center">
+  <img src="images/docpilot-logo.png" alt="DocPilot logo" width="160" height="160" />
+</p>
 
-Your original file stays untouched. DocPilot keeps a separate working copy, saves checkpoints for recovery, and saves a reviewed copy under a new name. You can edit and save without connecting AI.
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![Made with Rust](https://img.shields.io/badge/Made%20with-Rust-orange.svg)](https://www.rust-lang.org/)
+[![Made with React](https://img.shields.io/badge/Made%20with-React-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri%202-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
+[![Target: Windows](https://img.shields.io/badge/Target-Windows-0078D4)](https://www.microsoft.com/windows)
 
-**Current status:** development build, verified with synthetic documents on Linux Chromium. NSIS installer source is available; no qualified Windows release package is available yet. Windows, native WebView and Microsoft Word qualification must pass before company deployment.
+[![x86_64](https://img.shields.io/badge/CPU-x86__64-blue.svg)](.)
 
-## Windows setup
+DocPilot is a desktop editor for Word documents with an AI assistant built in. Open a `.docx`, edit it like in any word processor and ask the AI to rewrite a paragraph, fix formatting or answer questions about the document. Every change the AI suggests appears beside the text, and nothing lands in the document until you accept it.
 
-Run the DocPilot NSIS setup executable. It installs DocPilot for the current user, checks WebView2 and installs the bundled runtime if missing. The embedded editor needs no Word, Office add-in, Python, Node.js or npm on the user's computer.
+Your original file never changes. DocPilot edits a separate working copy, saves checkpoints you can recover from and writes the result as a new reviewed copy. You can also use it without AI.
 
-The **Choose components** page offers **Codex CLI**, **Claude Code** and **Antigravity CLI** as optional, initially unchecked selections. Choose any tools you want to connect. Setup checks existing installations, installs missing selections without terminal windows, shows progress and output in its details view, and verifies each executable afterward. Claude Code uses WinGet; setup installs Microsoft's App Installer and its dependencies if WinGet is missing. Codex and Antigravity use their vendors' standalone Windows installers. Optional downloads require internet access; the core app and bundled WebView2 can be installed offline.
+> [!NOTE]
+> DocPilot is a prerelease. The builds on the [Releases page](https://github.com/Firstp1ck/docpilot/releases) are early test builds. They haven't been qualified on Windows, against Microsoft Word or with real company documents yet. See [Roadmap](#roadmap).
 
-A required runtime failure stops setup. For an optional tool failure, **Retry** tries again, **Ignore** skips that tool, and **Abort** stops setup. Skipped tools are reported before setup closes. Run setup again to add them later. Existing CLIs and shared runtimes remain installed when you uninstall DocPilot; application data is preserved by default. Managed Windows policies can prevent dependency installation; setup reports the failure rather than silently marking the component installed.
+## Community
 
-After setup, open DocPilot, sign in to your selected providers from **AI provider** settings and choose **Test connection**. Authentication remains a separate user action and may open the provider's sign-in terminal or browser. The installer never starts authentication. To use DocPilot without AI, choose **Open a document without AI**.
+Idea or bug? [Open an issue](https://github.com/Firstp1ck/docpilot/issues). Contributions are welcome; see [Contributing](#contributing).
 
-| Optional tool | Installation source | Authentication command |
-| --- | --- | --- |
+## Supported platforms
+
+| Platform | Package | Languages |
+|:---|:---|:---|
+| [![Windows 10/11](https://img.shields.io/badge/Windows%2010%2F11-0078D4)](https://www.microsoft.com/windows) | Setup `.exe` (NSIS) | [![English](https://img.shields.io/badge/English-1793D1)](#) |
+| [![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](https://kernel.org/) | `.AppImage` | [![German](https://img.shields.io/badge/German-1793D1)](#) |
+
+AI features work through a command-line tool you already have an account for:
+
+| AI tool | Command |
+|:---|:---|
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `claude` |
+| [OpenAI Codex](https://developers.openai.com/codex/cli) | `codex` |
+| [Antigravity](https://antigravity.google/) | `agy` |
+
+### Review an AI edit
+
+![Reviewing an AI edit (v0.1.1)](images/AI_Edit_Review_v0.1.1.png "Reviewing an AI edit (v0.1.1)")
+
+## Table of contents
+
+- [Quick start](#quick-start)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Usage](#usage)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [What the AI receives](#what-the-ai-receives)
+- [Windows setup in detail](#windows-setup-in-detail)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
+- [Credits](#credits)
+- [License](#license)
+- [Contributing](#contributing)
+
+## Quick start
+
+1. Download the latest build from the [Releases page](https://github.com/Firstp1ck/docpilot/releases):
+   - **Windows:** `DocPilot_<version>_x64-setup.exe`
+   - **Linux:** `DocPilot_<version>_amd64.AppImage`
+
+   `SHA256SUMS.txt` lists the checksum of each file.
+
+2. Install or run it.
+   - **Windows:** run the setup file. It installs DocPilot for your user and adds WebView2 if it's missing. On **Choose components** you can tick the AI tools you want it to install.
+   - **Linux:** make the AppImage executable and start it:
+
+     ```bash
+     chmod +x DocPilot_*_amd64.AppImage
+     ./DocPilot_*_amd64.AppImage
+     ```
+
+3. Follow the setup screen. Check your AI connections, then create your writing skill or write one yourself. To skip AI completely, choose **Open a document without AI**.
+
+4. Choose **Open .docx** and start editing.
+
+## Features
+
+- **Edits you review first.** The AI proposes changes in a review panel with **Before** and **Proposed** text. Accept or reject each change, or all of them at once.
+- **Your original stays untouched.** DocPilot works on a copy, saves checkpoints and writes a new reviewed copy. It never overwrites an existing file.
+- **A writing skill for your documents.** You create reusable writing and formatting rules once, approve them and every AI request follows them.
+- **Chat about the document.** Ask questions and get answers in a chat thread beside the text, with follow-ups and Markdown formatting.
+- **Change history with undo.** Every accepted AI edit is listed with its instruction, model and a before/after view. You can undo an older edit and keep the later ones.
+- **Continuation suggestions.** DocPilot can suggest how a sentence continues, shown in grey until you accept it.
+- **Reference folders.** Point DocPilot at sample documents so the AI can match their style. Nothing is shared until you approve it for the selected AI tool.
+- **Prompt templates.** Save instructions you use often and insert them from a dropdown.
+- **Sessions survive restarts.** Reopening the same document brings back its working copy, conversation and edit history.
+- **Light and dark mode, English and German.**
+
+## Screenshots
+
+### First-run setup
+
+Check which AI tools are installed and signed in before you start.
+
+![First-run setup (v0.1.1)](images/Setup_v0.1.1.png "First-run setup (v0.1.1)")
+
+### Editor
+
+![Editor with an open document (v0.1.1)](images/Editor_v0.1.1.png "Editor with an open document (v0.1.1)")
+
+### Change history
+
+Open **Document session** in the footer to see every accepted AI edit. Select one to compare before and after, jump to the paragraph or undo it.
+
+![Change history (v0.1.1)](images/Change_History_v0.1.1.png "Change history (v0.1.1)")
+
+### Chat
+
+![Chat about the document (v0.1.1)](images/AI_Chat_v0.1.1.png "Chat about the document (v0.1.1)")
+
+![Chat in dark mode (v0.1.1)](images/AI_Chat_Dark_v0.1.1.png "Chat in dark mode (v0.1.1)")
+
+### Settings
+
+Choose the AI tool, the model and the thinking effort, separately for edits and continuations.
+
+![AI provider settings (v0.1.1)](images/Settings_v0.1.1.png "AI provider settings (v0.1.1)")
+
+The document in these screenshots is a page from the [digital.gov Plain Language Guide Series](https://digital.gov/guides/plain-language/principles/organize). See [Credits](#credits).
+
+## Usage
+
+### Create your writing skill
+
+The writing skill is a set of rules about how your documents should read and look. It's general guidance, not a copy of a company document. The setup screen walks you through it:
+
+1. **Connect AI.** Install, sign in and test the AI tool you want to use. You can also write the skill by hand without a connection.
+2. **Reference folder.** Optionally select example `.docx`, `.md` or `.txt` files. The scan reports which files it read and which it skipped. Symlinks, lock files and unsupported files are skipped, and PDFs can't be read yet. Leaving the folder empty is fine.
+3. **Your preferences.** Enter the language, audience, tone and document types. Let the AI draft the skill with at least 12 general examples, or choose **Write Manually** to start from a template.
+4. **Review & approve.** Edit the Markdown and check the preview. Remove names, identifiers and copied passages. The size meter recommends staying under 12 KiB but never shortens the skill for you. You can try the draft on a test paragraph before you choose **Approve & Activate Skill**.
+
+Change the skill later under **Settings → Writing skill**. You can edit and reactivate it, roll back to the previous approved version or regenerate it from references. A new version is only used after you approve it. The check for personal data and copied text is a heuristic, so read the skill yourself.
+
+### Edit with AI
+
+1. Click into a paragraph or select text. A small **AI** button appears next to it. You can also use the **AI** button in the top bar or press `Ctrl+K`.
+2. Choose **Edit**, type what you want and choose **Preview changes**. The scope defaults to **This paragraph** or **Selected paragraphs (N)**. Choose **Document (bounded)** for broader edits within the first 128 blocks of the document.
+3. Review the proposal. Use **Previous**, **Next** or **All changes (N)** to move between changes, then **Accept**, **Reject**, **Accept all (N)** or **Reject all (N)**.
+
+Accepted AI edits are recorded as tracked changes by default (**Track AI Changes**). Existing human revisions and comments stay protected. If you edit the text yourself while a proposal is open, the proposal is cleared but your instruction stays.
+
+The **Templates** dropdown inserts saved instructions, including the built-in **Format headings & lists**, which only changes paragraph styles and lists. Manage your own under **Settings → Templates**.
+
+### Ask questions
+
+Open the AI composer and choose **Ask**. The answer opens in a chat panel beside the document. Type follow-up questions at the bottom of the panel. Ask never changes the document.
+
+### Continue writing
+
+Press `Ctrl+Space` at the cursor, or use the arrow icon next to the **AI** button. The suggestion appears in grey inside the paragraph. Press `Enter` to accept it. Typing, `Escape` or moving the cursor dismisses it. Grey text is never saved.
+
+### Undo an AI edit
+
+Choose **Document session** in the footer to list every accepted AI change. Select an edit to see it before and after. The locate icon jumps to the paragraph and the undo icon reverses that edit. You can undo an older edit and keep later edits elsewhere in the document. If the paragraph has changed since, undo is disabled and DocPilot explains why.
+
+### Save your work
+
+- **Auto-save** in the top bar saves a working checkpoint after each accepted AI change or AI undo. Turn it off if you prefer to save by hand.
+- **File → Save working checkpoint** saves the current state for recovery.
+- **Save Reviewed Copy** asks for a new `.docx` file name and saves the document there, including your last keystroke. Open AI proposals are left out.
+
+DocPilot never overwrites an existing file. If the name is taken, choose **Save Reviewed Copy** again and pick another one. When you close with unsaved changes, DocPilot asks whether to save or discard them.
+
+After a crash or restart, **File → Saved drafts** offers **Resume Draft** for verified checkpoints. Edits after the last checkpoint can't be recovered from it.
+
+### Settings
+
+**Settings** has four tabs: **AI provider**, **Writing skill**, **Reference sharing** and **Templates**. **Back to document** returns to the editor exactly as you left it, including unsaved edits.
+
+Under **AI provider → Models & thinking effort** you pick a model and thinking effort for **AI edits & questions** and for **Continuation**, separately for each AI tool. Leaving them on **Provider default** uses the tool's own default. Lower effort can make short continuations faster.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|:---|:---|
+| `Ctrl+K` | Open the AI composer for the current paragraph or selection |
+| `Ctrl+Enter` | Send the AI instruction (`Enter` adds a new line) |
+| `Ctrl+Space` | Suggest a continuation at the cursor |
+| `Enter` | Accept the grey continuation |
+| `Escape` | Close the AI composer or dismiss the continuation |
+| `Enter` / `Shift+Enter` | In the chat: send a follow-up / add a new line |
+
+## What the AI receives
+
+Each AI request sends these to the AI service through the selected command-line tool:
+
+- the complete current document text, including unsaved changes, tables, headers, footers, notes and comments
+- the document's conversation history
+- your approved writing skill
+- your instruction
+
+The AI gets a text version of the document. It doesn't see images. The selected scope only limits which paragraphs an edit may change; the rest of the document is still sent as context.
+
+The footer shows how much of the model's context the request uses. When a conversation gets too long, DocPilot summarizes older turns using [Pi's](https://github.com/earendil-works/pi) compaction prompts. The document itself is always sent in full, and the full history stays saved on your computer. Summaries can lose detail, so keep important rules in the writing skill or the document.
+
+Reference folders are only shared after you approve sharing for that AI tool. Switching to another tool asks again. The AI tools run in empty folders with their own tools turned off. They never get access to your reference folder directly; DocPilot hands them short read-only excerpts on request.
+
+## Windows setup in detail
+
+The setup file installs DocPilot for the current user and installs the bundled WebView2 runtime if it's missing. You don't need Word, Office, Python, Node.js or npm.
+
+**Choose components** lists **Codex CLI**, **Claude Code** and **Antigravity CLI**, all unticked by default. Setup checks what's already installed, installs the missing ones in the background and verifies each afterward. Optional downloads need internet access; DocPilot and WebView2 install offline.
+
+| AI tool | Installed from | Sign in with |
+|:---|:---|:---|
 | Claude Code (`claude`) | WinGet package `Anthropic.ClaudeCode` | `claude auth login` |
 | OpenAI Codex (`codex`) | `https://chatgpt.com/codex/install.ps1` | `codex login` |
 | Antigravity (`agy`) | `https://antigravity.google/cli/install.ps1` | `agy` |
 
-Setup stages vendor scripts locally and runs them with a process-only execution-policy bypass. It does not change the machine's persistent execution policy or ask users to supply hashes. Microsoft App Installer packages are registered through Windows package-signature validation. Provider compatibility and isolation requirements are still checked by the app; an installed CLI is not automatically a qualified connection.
+If WinGet is missing, setup installs Microsoft's App Installer first. If an optional tool fails, choose **Retry**, **Ignore** to skip it or **Abort** to stop. Setup lists skipped tools before it closes; run it again to add them later. Company policies can block these installs, and setup reports that instead of claiming success.
 
-### Build the Windows installer
+Setup never signs you in. After installing, open DocPilot, go to **Settings → AI provider**, sign in to your tool and choose **Check connections**.
 
-On **x64 Windows**, install the project's pinned Node/npm versions, a compatible Rust MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. These are build-machine tools. From the repository root:
+Uninstalling DocPilot keeps the AI tools and your application data. For silent installs and building the installer yourself, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#build-the-windows-installer).
 
-```powershell
-npm ci
-npm run check:installer
-npm run build:windows
-```
+## Troubleshooting
 
-The pinned Tauri CLI builds the frontend and native executable and bundles NSIS. The installer is written under `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The build downloads WebView2's offline installer. The NSIS template comes from `TEMPLATE-TauriDjangoReactTailwind`, matches Tauri CLI 2.12.4, and retains its in-place upgrade default. Its Django backend hooks are not used. Refresh the upstream template and reapply the marked DocPilot changes whenever updating the CLI.
+- **An AI tool shows as not ready.** Sign in from a terminal with the command in the table above, then choose **Check connections** again. An installed tool is not the same as a working connection.
+- **A document won't open.** DocPilot rejects macros, encrypted or signed files, corrupt packages and some unusual package parts. Its DOCX support is deliberately conservative and doesn't cover every Word document.
+- **Save Reviewed Copy fails because the file exists.** DocPilot doesn't overwrite files. Pick a new name.
+- **The working copy is damaged.** **Draft recovery** shows drafts that need attention. Open the original again with **Open .docx**; it is never modified.
+- **A reference PDF is skipped.** PDF text extraction isn't supported yet. Use `.docx`, `.md` or `.txt`.
+- **A request is too large.** Requests that don't fit the model's context even after summarizing fail with a message. Narrow the scope or pick a model with a larger context.
 
-For unattended deployment, `/S` installs only the required app/runtime components. Add `/CODEX`, `/CLAUDE` or `/ANTIGRAVITY` to request optional tools, for example `DocPilot_0.1.0_x64-setup.exe /S /CODEX /CLAUDE`. Requested component failures return a nonzero exit code without prompting. A failed optional component can leave DocPilot installed; rerunning setup verifies installed tools before retrying missing ones.
+## Roadmap
 
-Installer helper tests use the shipped PowerShell and C# process runner. On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/installer/dependencies.Tests.ps1 -Scratch <disposable-directory>`. On Linux, PowerShell 7 can run the portable tests; AppX registration, Windows Job Object cleanup, absence of visible consoles and native installer screens require Windows qualification. `NSIS_BIN=<makensis> npm run test:installer-template -- <disposable-directory>` compiles the actual template with inert fixture payloads and pinned upstream support files; it downloads those support files and requires NSIS to be installed. Set `NSISDIR` if using a portable NSIS installation. The generated fixture is not a DocPilot installer and must not be distributed. `NSIS_BIN=<makensis> npm run test:installer-results -- <disposable-directory>` executes the real required-runtime result gate against success, numeric failure, launch error and timeout. It runs on Windows, or under Wine with a disposable prefix and headless display on Linux.
+Before a stable release, DocPilot needs:
 
-## Create and maintain your writing skill
+- Windows qualification: installer, upgrade and uninstall, native dialogs and file paths
+- tests with real Claude Code, Codex and Antigravity versions
+- comparison of exported documents in Microsoft Word
+- testing with a representative set of real company documents
+- accessibility checks: keyboard, screen reader, IME input and zoom
+- resolving the `pdfjs-dist` advisory from the editor engine
 
-The writing skill is reusable guidance, not a copy of a company document.
+The full checklist is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#release-qualification).
 
-1. **Connect AI.** Install, sign in and test your chosen tool. You can also write the skill manually without a connection.
-2. **Reference folder.** Optionally select representative `.docx`, `.md` or `.txt` samples. The scan reports indexed paths, extracted chunks, skipped files and truncation. Symlinks, lock files and unsupported files are skipped. PDFs are reported as unextractable in this build. No references, or an empty folder, are valid choices.
-3. **Your preferences.** Enter the language, audience, tone and document types. Generate a draft with at least 12 generalized examples, or choose **Write Manually** to start with an editable template.
-4. **Review & approve.** Edit the Markdown and check its escaped preview. Remove names, identifiers and copied passages. The 12 KiB meter is a recommendation; an oversized skill is warned about and never silently shortened. You may test the draft on a scratch paragraph before choosing **Approve & Activate Skill**.
+## Credits
 
-The app stores the approved `skills/writing-formatting/SKILL.md` in its private application-data directory, with its SHA-256 hash and previous approved revision. It includes the full approved skill in every writing request: editing, formatting, research, chat and autocomplete. **Settings → Writing skill** lets you change and activate the guidance, roll back to the previous approved version, or regenerate it from references. Human approval is required for activation. Detection of personal data and copied text is heuristic; review the content yourself.
+- Editor: [SuperDoc](https://github.com/superdoc/docx-editor)
+- Desktop shell: [Tauri](https://tauri.app/) with [React](https://react.dev/)
+- Context compaction prompts: [Pi](https://github.com/earendil-works/pi), see [third-party/pi](third-party/pi/)
+- Windows installer template: adapted from Tauri's NSIS template, see [third-party/tauri](third-party/tauri/)
+- Screenshot document: "Organize the information" from the [digital.gov Plain Language Guide Series](https://digital.gov/guides/plain-language/principles/organize), U.S. General Services Administration, public domain
 
-Every document AI request sends the complete current document text, its conversation history, your writing skill and your instruction through the selected CLI to its AI service. This includes unsaved changes, tables, headers, footers, notes and comments, for both edits and continuations. The AI receives a text representation of the document; it does not analyze image pixels. The selected scope controls which paragraphs an edit can change. The footer shows estimated context use and the selected model’s context limit. It marks compaction while older conversation turns are summarized using Pi’s compaction prompts and policy. The current document stays complete; raw history and summary checkpoints remain saved locally. Requests that still cannot fit fail clearly. A 64 MiB transport safety limit also applies.
+## License
 
-References require explicit consent naming that provider before the app permits reference-enabled requests. Switching providers requires new consent. Reference excerpts are untrusted data. CLIs run in empty app-owned job directories with their tools disabled. They never receive the reference directory as a filesystem grant; the Rust broker issues only bounded read-only search/read excerpts. The selected reference directory and its provider-specific sharing consent survive restart (`reference-root.json` and `reference-consent.json`), and Settings shows the full path. Changing or clearing the directory, or finding it unavailable on restart, clears consent until re-approved. The browser demo retains its synthetic folder choice and consent.
+DocPilot is licensed under the GNU Affero General Public License v3.0 only. See [LICENSE](LICENSE).
 
-Each unchanged source document resumes the same working copy and agent conversation when reopened. Prompts, responses, proposals and accepted, rejected or undone edits survive application restarts and provider changes. The current document takes precedence over historical proposals. Provider metadata supplies context limits where available; known explicit models have documented fallbacks. For Codex's provider default, the app selects the highest-priority visible model from its local catalog and requests that model's maximum context window, matching the footer's limit. Without usable catalog metadata, the CLI chooses its default. An unknown default or custom limit is shown as unknown, and an explicit context-overflow response triggers one compaction and retry. Earlier stateless requests cannot be recovered. Summaries can lose detail, so keep critical writing rules in the document or approved skill.
+The editor uses `superdoc@2.38.0` and `@superdoc/react@2.33.0`, which are dual-licensed under AGPL-3.0 or a commercial license. SuperDoc depends on `@superdoc/docx-engine`, a proprietary component with its own license (`node_modules/@superdoc/docx-engine/DOCX-ENGINE-LICENSE.md`).
 
-## Edit, review and save
+The SuperDoc maintainers confirmed in [superdoc/docx-editor#3927](https://github.com/superdoc/docx-editor/issues/3927) that an AGPL-3.0 application may deploy the engine and its runtime assets as a dependency of SuperDoc without a commercial license. That's how DocPilot ships it: the app stays AGPL-3.0 and uses the engine only through SuperDoc, unmodified. Redistributing the engine on its own, modifying it or using it outside SuperDoc is not allowed. A closed-source fork of DocPilot needs a commercial SuperDoc license. This repository grants no rights to the engine.
 
-- Choose **Open .docx** from the landing card or **File**. A 48 px document bar and compact session footer leave the rest of the window to the editor. **File** also holds saved drafts, draft recovery and **Save working checkpoint**. At smaller widths, checkpoint saving moves into this menu.
-- Click **Document session** in the footer to open a narrow list of applied AI changes. Select an edit to open its details in a bubble anchored to the right, or below the list on smaller screens. Before/after bands highlight additions in green and removals in red. Each edit shows its model and thinking setting, and the detail bubble includes a locate icon to jump to the paragraph in the document plus an undo icon to reverse that edit. Older entries show when inference settings were not recorded. You can undo an older independent edit while keeping later edits elsewhere. If its content or review annotations have changed, undo is disabled with an explanation. Only confirmed document changes appear; explanations, unapplied proposals and older records without edit data are excluded. Accepted AI changes and AI undos automatically save a working checkpoint by default; use the **Auto-save** switch in the header to turn automatic checkpoints off. When closing with unsaved changes, DocPilot prompts to save or discard and reverts unsaved edits and session history if discarded. Undo data stays local and is excluded from AI prompts.
-- Click ordinary body text or finish a selection to reveal the small **AI** button. It leaves typing focus in the document. Use that button, the bar's **AI** button or `Ctrl+K` in the document body to open inline instructions.
-- Choose **Edit** or **Ask**. The default action scope is **This paragraph** or **Selected paragraphs (N)**. Partial selections guide an edit of the full affected paragraphs. Choose **Document (bounded)** explicitly for broader edits within the first 128 document blocks. The complete document text remains available as read-only context in every scope, including text beyond those 128 blocks. The disclosure names the scope, destination provider, approved skill and reference-sharing state. `Enter` adds a newline; `Ctrl+Enter` sends.
-- Use the **Templates** dropdown beside **Instruction** to insert reusable prompts directly into the input field, including the built-in **Format headings & lists** template (which limits edits to paragraph styles and lists). Manage custom templates under **Settings → Templates**. **Ask** uses consented references automatically through the same reference broker as other document actions. Neither action inserts text without review.
-- Review **Before** and **Proposed**, styles, lists, tables and **Sources for this proposal**. Navigate with **Previous**, **Next** or **All changes (N)**. Selecting a list row reveals that paragraph. **Accept**, **Reject**, **Accept all (N)** and **Reject all (N)** operate only on DocPilot's proposal. **Track AI Changes** defaults on. Existing human revisions and comments remain protected.
-- `Escape` collapses inline AI and returns focus to the document. The bar keeps **Review (N)** until you resolve or replace the preview. Any human content edit clears stale previews, answers and undo eligibility while retaining the instruction. **Undo DocPilot edit** is available only while its recorded revision is current.
-- Use the **Suggest continuation** arrow icon beside the text's **AI** button, or `Ctrl+Space` at a body caret. A loading indicator offers **Cancel** while the suggestion is generated. The continuation appears in grey directly in the paragraph and reflows the following text. `Enter` accepts it once; `Escape`, typing or moving the caret dismisses it. Unaccepted grey text is excluded from saves and undo history. AI edit proposals keep their Before/Proposed review cards. Table navigation keeps its native keys. Opening inline AI cancels completion. Repeated slow automatic responses expose **Retry automatic suggestions**.
-- **Settings → AI provider → Models & thinking effort** has separate profiles for **AI edits & questions** and **Continuation**, saved independently for each provider. Enter a model name or ID and choose the thinking effort. Blank fields keep the provider’s default model; lower effort can help short continuations respond faster. Supported effort levels depend on the selected model and CLI.
-- **Settings** opens four tabs in the same window: **AI provider**, **Writing skill**, **Reference sharing**, and **Templates**. **Back to document** returns to the same live editor, including unsaved edits, history and scroll. The default provider, custom prompt templates, and folder-scoped reference-sharing consent survive restart. Model dropdowns offer provider-specific suggestions, a provider default and custom model IDs for AI edits and continuation. Switching providers still requires fresh consent for the newly selected provider.
-- **Save checkpoint** stores validated bytes for recovery. **Save Reviewed Copy** asks for a new `.docx` filename and includes the last live keystroke. Saving a reviewed copy leaves **Changes since checkpoint** visible until a checkpoint is saved. Pending AI proposals are excluded from both outputs.
+The Windows installer script is adapted from the Tauri NSIS template (MIT or Apache-2.0, see [third-party/tauri](third-party/tauri/)). The Pi prompt texts in [third-party/pi](third-party/pi/) are MIT-licensed. React is MIT-licensed and Tauri is MIT/Apache-2.0. Keep upstream notices when you package the app.
 
-If a destination already exists, choose **Save Reviewed Copy** again and provide another name. DocPilot never overwrites it. A failed save leaves your edits open. A partially applied AI edit that cannot be safely restored blocks saving and offers recovery from the last verified checkpoint. On restart, **Saved drafts** offers **Resume Draft** for verified checkpoints. **Draft recovery** shows drafts that need attention; a damaged working copy directs you to **Open .docx** to reopen the untouched original. Edits after the most recent successful checkpoint are not recoverable from that checkpoint.
+## Contributing
 
-The supported DOCX profile is conservative. Macros, encrypted or signed files, corrupt packages and unsupported package changes are rejected. The validator checks original review content, headers/footers, used numbering, sections and opaque package parts. This is not a claim of general compatibility with every Word document or full ECMA-376 XSD validation.
-
-## Linux development and tests
-
-Use the pinned Node `26.13.1`, npm `12.2.3` and a Rust toolchain compatible with the committed Cargo lockfile. Native development needs Tauri v2's Linux dependencies, including WebKitGTK 4.1, GTK 3, OpenSSL and a C compiler. The browser suites use headless `/usr/bin/chromium` and Python 3. They never open a foreground window or run real provider inference.
-
-```bash
-npm ci
-npm run dev:editor
-```
-
-Open the local development URL shown by Vite. Outside Tauri, the app clearly identifies itself as a **browser demo**: synthetic reference files, simulated provider responses and an actual synthetic DOCX in the real SuperDoc editor. Demo state lives in browser local storage. Clear that site's storage to reset first-run setup. Demo publication downloads a file and simulates destination collisions. It does not exercise native pickers, native filesystem security, installation, authentication, process isolation or crash-safe disk publication. The Tauri window always uses the typed native IPC adapter; no URL or demo setting selects an alternative adapter there.
-
-The diagnostic editor harness at `/?mode=qualification` is available only in browser development (`npm run dev:editor`) or browser builds explicitly opted in with `VITE_ENABLE_QUALIFICATION=1`. It is disabled in Tauri and ordinary production builds. The default `/` route renders the full app.
-
-```bash
-npm run test:protocol  # JSON schemas and proposal validation
-npm run test:oracle    # independent Python OOXML oracle counterexamples
-npm run test:setup     # bridge/skill tests plus native fake-CLI, reference and recovery tests
-npm run build:desktop  # production frontend bundle
-npm run check         # typecheck, protocol, setup, build, Cargo tests, strict Clippy
-npm run test:editor   # real-editor DOCX qualification and independent OOXML checks
-npm run test:e2e      # full app workflows, responsive checks and screenshots
-```
-
-Both browser suites build the Rust `docx-validate` oracle before running their downloaded DOCX checks.
-
-For native development, run the pinned local Tauri CLI with `npx tauri dev` from `apps/desktop/` while the Vite server runs. A production frontend build alone does not create a desktop executable or an installer; use `npm run build:windows` on x64 Windows for NSIS packaging.
-
-The browser suites start their own server on port 1421, leaving the development server on port 1420 available. Evidence is written under the system temporary directory, in `docpilot-e2e/` for full-app tests and `docpilot-superdoc-qual/` for editor qualification. Both suites use one Chromium worker and no retries. Full-app tests stub the SDK telemetry endpoint so an external telemetry timeout cannot fail a local UI check. They assert zero console/page errors and inspect downloaded DOCX bytes with the native validator and an independent Python ZIP/XML oracle. Native backend tests separately exercise skill activation/rollback across restart, hash injection across Claude/Codex/agy fake adapters, A+B reference research excluding C, symlink/escape and broker-scope rejection, cancellation, recovery and publication collisions.
-
-## Dependencies and licensing
-
-DocPilot is licensed under the GNU Affero General Public License v3.0 only; see [LICENSE](LICENSE).
-
-The editor is pinned to `superdoc@2.38.0` and `@superdoc/react@2.33.0`, which are dual-licensed under AGPL-3.0 or a commercial license. SuperDoc depends on `@superdoc/docx-engine`, a proprietary component with its own license (`node_modules/@superdoc/docx-engine/DOCX-ENGINE-LICENSE.md`). That license allows development and evaluation, but it forbids making the engine available to third parties without a written agreement with SuperDoc. The packaged installers contain the engine, so publishing or handing them out requires a commercial SuperDoc agreement that covers it. This repository grants no rights to the engine.
-
-The Windows installer script is adapted from the Tauri NSIS template (MIT or Apache-2.0; see [third-party/tauri](third-party/tauri/)). The Pi prompt texts in [third-party/pi](third-party/pi/) are MIT-licensed. React is MIT-licensed; Tauri is MIT/Apache-2.0 licensed. Preserve upstream dependency notices when packaging the app.
-
-The pinned engine brings `pdfjs-dist@5.7.284` with the high-severity advisory **GHSA-hq66-cqwq-w95j** reported during dependency installation. DocPilot's native opening path is DOCX-only and PDF reference extraction is unavailable, but the dependency remains in the upstream bundle. Review or resolve the advisory before distribution. No unqualified engine upgrade or forced dependency override has been applied. Vite also reports the expected large engine bundle warning.
-
-## Release qualification
-
-Linux verification covers the TypeScript bridge and UI, native backend tests and strict Clippy, full-app browser workflows at 1440×900 and 1024×768, and real SuperDoc round-trips on the synthetic corpus. The corpus includes duplicates, numbering, merged tables, headers/footers, human revisions/comments and corrupt/encrypted rejection cases. This does not establish fidelity on a company's real documents.
-
-Before a Windows release, complete and record each of these gates:
-
-- [ ] Build and package on supported Windows 10/11 x64 versions; test WebView2, application-data permissions, CSP, native open/save dialogs and paths containing spaces or non-ASCII characters.
-- [ ] Qualify NSIS fresh install/upgrade/uninstall, missing WebView2 and WinGet, each optional CLI, background progress with no consoles, retry/skip/abort, silent exit codes, policy denial, and neutral-directory authentication.
-- [ ] Qualify actual supported Claude, Codex and Antigravity versions: required restriction flags, no tools/hooks/plugins/MCP access, independent auth/health errors, Unicode wire formats, timeouts and Windows Job Object process-tree cleanup.
-- [ ] Exercise no-replace publication, collisions, interruption at every publication stage, checkpoint recovery, external file changes and blocked-publication recovery on Windows filesystems.
-- [ ] Open original and exported copies in Microsoft Word. Compare layout, styles, numbering, tables/merges, headers/footers, sections, fields, images, human revisions and comments, including tracked AI edits. Check final unsaved keystrokes and unchanged source hashes independently.
-- [ ] Repeat with a representative, approved company corpus, large accumulated documents and the supported hardware limits. Record unsupported structures rather than weakening validation.
-- [ ] Verify keyboard navigation, screen-reader feedback, IME input, zoom and the supported screen sizes in the native Windows app.
-- [ ] Sign a commercial SuperDoc agreement that covers distributing the DOCX engine in the installers, and resolve the dependency advisory and packaging notices before distribution.
-
-No Windows installer execution, native WebView GUI launch, real CLI inference, Microsoft Word comparison or real-company corpus qualification has been performed in this Linux workstream.
+Contributions are welcome. Open an issue first for larger changes. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to run the browser demo, run the checks, build the installer and regenerate these screenshots. Run `npm run check` before you open a pull request.
