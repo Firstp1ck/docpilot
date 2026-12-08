@@ -14,9 +14,9 @@ pub fn private_dir(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn sync_parent(path: &Path) -> Result<()> {
+pub fn sync_parent(_path: &Path) -> Result<()> {
     #[cfg(unix)]
-    fs::File::open(path)?.sync_all()?;
+    fs::File::open(_path)?.sync_all()?;
     Ok(())
 }
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {

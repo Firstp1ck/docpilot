@@ -8,7 +8,6 @@ use docpilot_lib::{
         self, Adapter, AuthState, Provider,
         cache::{CacheKey, CompletionCache},
         install::{InstallRoute, plan},
-        runner,
     },
     references::{Broker, References},
     skill::{self, Skills},
@@ -720,7 +719,7 @@ async fn providers_cancellation_terminates_child_and_grandchild_processes() {
     let args = vec!["--test-tree".into(), pidfile.to_string_lossy().into_owned()];
     let jobs = temp.path().join("jobs");
     let task = tokio::spawn(async move {
-        runner::run(
+        providers::runner::run(
             &program,
             &args,
             vec![],

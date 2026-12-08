@@ -202,20 +202,20 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
                 "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
             ),
         ] {
-            if let Ok(key) = RegKey::predef(hive).open_subkey(key) {
-                if let Ok(path) = key.get_value::<String, _>("Path") {
-                    let mut path = path;
-                    for (key, value) in std::env::vars() {
-                        path = path.replace(&format!("%{key}%"), &value);
-                    }
-                    paths.extend(candidates(
-                        provider,
-                        Some(std::ffi::OsStr::new(&path)),
-                        None,
-                        None,
-                    ));
-                    search_dirs.extend(std::env::split_paths(&path));
+            if let Ok(key) = RegKey::predef(hive).open_subkey(key)
+                && let Ok(path) = key.get_value::<String, _>("Path")
+            {
+                let mut path = path;
+                for (key, value) in std::env::vars() {
+                    path = path.replace(&format!("%{key}%"), &value);
                 }
+                paths.extend(candidates(
+                    provider,
+                    Some(std::ffi::OsStr::new(&path)),
+                    None,
+                    None,
+                ));
+                search_dirs.extend(std::env::split_paths(&path));
             }
         }
         // These CLIs are installed as .cmd shims; run their JavaScript entry point through Node instead.
@@ -234,19 +234,17 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
     paths
         .into_iter()
         .find(|p| {
-            if !p.is_file() {
-                return false;
-            }
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                if p.metadata()
-                    .is_ok_and(|m| m.permissions().mode() & 0o111 == 0)
-                {
+                if !p.is_file() {
                     return false;
                 }
+                use std::os::unix::fs::PermissionsExt;
+                !p.metadata()
+                    .is_ok_and(|m| m.permissions().mode() & 0o111 == 0)
             }
-            true
+            #[cfg(not(unix))]
+            p.is_file()
         })
         .and_then(|p| p.canonicalize().ok())
 }
