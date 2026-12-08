@@ -7,7 +7,8 @@ rust-version = "1.100"
 
 [lib]
 name = "docpilot_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop binaries use the Rust library; unused C ABI outputs exceed MinGW's DLL export limit.
+crate-type = ["rlib"]
 
 [[bin]]
 name = "docpilot"
