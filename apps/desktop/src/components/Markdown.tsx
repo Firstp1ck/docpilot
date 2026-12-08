@@ -8,7 +8,8 @@ const gfmRemarkPlugins = [remarkGfm, remarkBreaks];
 const basicRemarkPlugins = [remarkBreaks];
 // GFM adds tables, strikethrough, autolink literals, task lists and footnotes; skip its
 // extra parser passes when the text contains none of those tokens.
-const gfmSyntaxPattern = /[|~]|https?:\/\/|www\.|@|\[[ xX]\]|\[\^/;
+// Case-insensitive because GFM autolink literals such as `Https://` and `WWW.` are.
+const gfmSyntaxPattern = /[|~]|https?:\/\/|www\.|@|\[[ xX]\]|\[\^/i;
 // Single-line plain text without Markdown/GFM/HTML metacharacters always parses to <p>{text}</p>;
 // bypassing unified/remark avoids constructing a fresh processor for plain user prompts.
 const markdownMetaPattern =

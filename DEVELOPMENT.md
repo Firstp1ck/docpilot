@@ -81,16 +81,29 @@ Set `PERF_OUT_DIR` to point the browser benchmark at an alternate production `di
 
 ### Measured bottlenecks and changes
 
-- **Cold start and bundle splitting:** `EditorWorkspace` previously imported `superdoc`, `superdoc/style.css`, `Markdown`, and `protocol` validators statically, and `App` eagerly imported and mounted `SkillWizard` and every settings panel. Moving `superdoc` and its CSS behind `loadSuperDocModule()`, lazy-loading settings/history/setup views and protocol validators, and adding a 400 ms idle grace period to `scheduleSuperDocWarmup()` cut initial landing JS from 2,249 KB to 483 KB (~4.7×) and CSS from 232 KB to 84 KB (~2.8×), reducing cold landing time from ~111 ms to ~64 ms without regressing total cold-start-to-loaded-document time.
-- **Chat resume and long-thread responsiveness:** Memoizing `AnswerTurnCard`, `Citations`, `UserBubble`, `AnswerMeta`, `Markdown` (with an LRU render cache, plain-text fast path, and conditional `remark-gfm`), pre-sizing the docked bubble width before mount, switching `scrollToLatest` to `useLayoutEffect`, and hydrating older turns progressively behind the newest visible tail reduced 36-turn warm resume (~142 ms → ~71 ms), cold resume (~233 ms → ~154 ms), and typing latency with 36 turns open (~153 ms → ~23 ms).
-- **Selection-to-cite:** Prefetching `documentQuoteContext` as soon as a valid editor selection settles, stabilizing `DocumentSelectionCite` listeners across citation edits, replacing CSS `.matches()` calls in `readAssistantText` with tag-set lookups, and deferring `DocumentSessionFooter`'s background full-document projection until post-open idle cut cite-click-to-preview median from ~68 ms to ~39 ms and eliminated the ~520 ms p90 first-interaction stall.
-- **Local AI request preparation:** Caching snapshots and coverage by document revision in `EditorCore`, parallelizing block/style/node reads and `DocumentContext` projections (with in-flight coalescing), running snapshot and document context capture concurrently, caching compiled `jsonschema` validators with `OnceLock` in Rust (`prompt.rs`), and using zero-allocation byte/UTF-16 counters in `prompt.rs` and `agent_session.rs` cut local frontend pre-CLI prep on a 110-page document from ~474 ms cold / ~25 ms warm to ~21 ms cold / ~1 ms warm, and Rust output schema validation from ~0.12 ms to ~0.008 ms.
+Medians below come from one session on the same machine, 5 samples per case, comparing a build of `546f97b` with the optimised build. Absolute times vary by machine; the ratios are the useful part.
+
+| Workflow | Before | After |
+| --- | ---: | ---: |
+| Local AI preparation before the CLI starts, 110-page document, first request | 460 ms | 18 ms |
+| Local AI preparation, repeated request | 25 ms | 1 ms |
+| Typing 5 keys in the follow-up box with 36 turns open | 136 ms | 23 ms |
+| Reopening a 36-turn chat until the newest turns are visible and pinned (cold / warm) | 226 / 142 ms | 163 / 73 ms |
+| Reopening a 36-turn chat until every turn has rendered (cold / warm) | 234 / 142 ms | 372 / 267 ms |
+| Cite click to preview, document selection (median / p90) | 68 / 509 ms | 39 / 43 ms |
+| App start to the first screen (cold) | 100 ms | 61 ms |
+| Opening the 110-page document right after start (cold) | 1,455 ms | 1,568 ms |
+
+- **AI preparation:** every request rebuilt the full snapshot block by block and projected the whole document to Markdown. `EditorCore` now caches the snapshot per document revision and reads blocks, styles and nodes in parallel; `DocumentContext` runs its projections in parallel and shares an in-flight capture; the composer starts that capture 50 ms after it opens, so the first request usually finds it ready. In Rust, compiled `jsonschema` validators are cached and size checks count bytes without building strings.
+- **Chat:** answers re-parsed their Markdown on every render, including each keystroke. `Markdown` caches rendered trees and skips the parser for plain single-line text; turn cards are memoised. A resumed chat paints the newest 4 turns first and fills in older turns in slices behind them, so the visible chat appears sooner but the full thread finishes later.
+- **Citations:** the cite button prefetches the quote's surrounding text when the selection settles, and the footer's full-document projection, which stalled the first interaction after opening, now waits for idle time. The footer's context figure therefore appears 1.2–2 s after opening instead of 0.5 s.
+- **Start-up:** SuperDoc, its CSS, Markdown, the protocol validators, the settings panels and the setup wizard load on demand. The landing screen loads 483 KB of JavaScript instead of 2,249 KB.
 
 ### Remaining limits
 
-- **Cold document load floor (~1.1–1.6 s):** `@superdoc/docx-engine` ships as a 19.1 MB chunk containing the proprietary engine and embedded fonts. Because DocPilot uses the engine strictly unmodified through SuperDoc, cold fetch/parse/compile on first open in a fresh process remains the dominant cost; warm reopens take ~93 ms (small) and ~429 ms (110-page).
-- **Transcript persistence floor (~10 ms):** `Transcript::save` calls `fsync` inside `atomic_write` for crash safety; that durability guarantee is intentionally preserved.
-- **Native WebKitGTK / WebView2 gap:** The browser benchmark measures production builds in headless Chromium via the browser demo bridge, not a live Tauri WebKitGTK or Windows WebView2 window.
+- **Cold document load:** about 1.1 s of the first open is the browser loading SuperDoc's 19 MB `docx-engine` chunk, which this pass did not change. Because SuperDoc now loads after start-up, an open in the first 400 ms after launch takes about 100 ms longer than before (start-to-document 1,587 → 1,641 ms in the benchmark, which clicks Open immediately). With a normal pause before opening, the warm-up has already loaded it.
+- **Transcript persistence (~10 ms):** `Transcript::save` keeps its `fsync` for crash safety.
+- **Native webviews:** the browser benchmark runs production builds in headless Chromium through the demo bridge. Tauri's WebKitGTK and WebView2 windows have not been measured.
 
 ## Native development
 

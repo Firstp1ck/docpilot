@@ -514,7 +514,28 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
   // 3. Chat resume (36 saved turns with long Markdown answers on 110-page DOCX): Cold & Warm
   const chatResumeColdSamples: number[] = [];
   const chatResumeWarmSamples: number[] = [];
+  const chatResumeColdAllRenderedSamples: number[] = [];
+  const chatResumeWarmAllRenderedSamples: number[] = [];
   const chatTurnCount = 36;
+
+  // Progressive hydration paints the newest turns first and leaves older ones as placeholders,
+  // which already satisfy the turn count; this waits until every turn has real content.
+  const waitForChatFullyRendered = async (page: Page) => {
+    await page.waitForFunction(
+      () => {
+        const dialog = document.querySelector<HTMLElement>(
+          '[role="dialog"][aria-label="AI response"]',
+        );
+        const vp = dialog?.querySelector<HTMLElement>(
+          '[data-assistant-citation-viewport="true"]',
+        );
+        if (!dialog || !vp || dialog.querySelector(".answer-turn-deferred")) return false;
+        return vp.scrollHeight - vp.scrollTop - vp.clientHeight <= 24;
+      },
+      undefined,
+      { polling: "raf", timeout: 30_000 },
+    );
+  };
 
   const waitForChatPinned = async (page: Page) => {
     await page.waitForFunction(
@@ -555,6 +576,8 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
     await aiBtn.click();
     await waitForChatPinned(page);
     chatResumeColdSamples.push(performance.now() - t0);
+    await waitForChatFullyRendered(page);
+    chatResumeColdAllRenderedSamples.push(performance.now() - t0);
     expect(errors).toEqual([]);
     await context.close();
   }
@@ -575,6 +598,7 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
     // First open to warm
     await aiBtn.click();
     await waitForChatPinned(page);
+    await waitForChatFullyRendered(page);
     for (let i = 0; i < samplesCount; i++) {
       await page.getByRole("button", { name: "Change instruction", exact: true }).click();
       await page.getByRole("button", { name: "Collapse AI", exact: true }).click();
@@ -583,6 +607,8 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
       await aiBtn.click();
       await waitForChatPinned(page);
       chatResumeWarmSamples.push(performance.now() - t0);
+      await waitForChatFullyRendered(page);
+      chatResumeWarmAllRenderedSamples.push(performance.now() - t0);
     }
     expect(errors).toEqual([]);
     await context.close();
@@ -609,6 +635,7 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
     await waitForEditorReady(page);
     await page.getByRole("button", { name: "AI", exact: true }).click();
     await waitForChatPinned(page);
+    await waitForChatFullyRendered(page);
 
     const chat = page.getByRole("dialog", { name: "AI response" });
     const body = page.getByRole("textbox", {
@@ -823,7 +850,8 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
     await page.getByRole("button", { name: "Open .docx", exact: true }).first().click();
     await waitForEditorReady(page);
 
-    // Open composer immediately (before footer's 500ms captureDocumentContext fires) so cache is cold
+    // The composer starts the document projection 50 ms after it opens, so this measures a
+    // realistic open-type-send on a fresh document, not a cold projection cache.
     await page.getByRole("button", { name: "AI", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Inline AI composer" });
     await expect(dialog).toBeVisible();
@@ -896,6 +924,8 @@ test("DocPilot headless performance benchmark (4 workflows)", async ({ browser }
     totalColdStartToSmallDoc: summarize(totalColdStartToSmallDocSamples),
     chatResumeCold36Turns: summarize(chatResumeColdSamples),
     chatResumeWarm36Turns: summarize(chatResumeWarmSamples),
+    chatResumeCold36TurnsAllRendered: summarize(chatResumeColdAllRenderedSamples),
+    chatResumeWarm36TurnsAllRendered: summarize(chatResumeWarmAllRenderedSamples),
     docSelectionToCiteBtn: summarize(docSelectToCiteBtnSamples),
     docCiteClickToPreview: summarize(docCiteClickToPreviewSamples),
     answerSelectionToCiteBtn: summarize(answerSelectToCiteBtnSamples),

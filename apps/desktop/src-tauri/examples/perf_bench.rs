@@ -275,9 +275,6 @@ fn main() {
         save_transcript_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
 
-    // Simulate a full local Rust pre+post pipeline pass (equivalent to request_with_progress local work without CLI):
-    // Pre: load transcript + context + build + compact_session load+build+tokens + work loop build+tokens
-    // Post: validate_output + load transcript + append/save + context_status
     let mut docs_reopen_ms = Vec::with_capacity(iterations);
     let docs = Documents::load(tmp.path().join("sessions")).expect("Documents::load");
     for _ in 0..iterations {

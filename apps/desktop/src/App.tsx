@@ -19,6 +19,24 @@ import {
   type ReferenceState,
 } from "./components/shared";
 
+import {
+  IconArrowLeft,
+  IconClose,
+  IconDocBrand,
+  IconEdit,
+  IconFolder,
+  IconSliders,
+  IconSparkles,
+  IconTemplate,
+} from "./components/icons";
+import {
+  PreferencesProvider,
+  usePreferences,
+  type AiPanelSide,
+  type Locale,
+  type ThemeMode,
+} from "./preferences";
+
 const InferenceSettings = lazy(() =>
   import("./components/InferenceSettings").then((m) => ({
     default: m.InferenceSettings,
@@ -44,23 +62,6 @@ const PromptTemplatesPanel = lazy(() =>
     default: m.PromptTemplatesPanel,
   })),
 );
-import {
-  IconArrowLeft,
-  IconClose,
-  IconDocBrand,
-  IconEdit,
-  IconFolder,
-  IconSliders,
-  IconSparkles,
-  IconTemplate,
-} from "./components/icons";
-import {
-  PreferencesProvider,
-  usePreferences,
-  type AiPanelSide,
-  type Locale,
-  type ThemeMode,
-} from "./preferences";
 type View =
   | "documents"
   | "general"
@@ -121,6 +122,10 @@ function AppShell() {
     consentedProvider: null,
   });
   const [wizardKey, setWizardKey] = useState(0);
+  // The wizard loads lazily but stays mounted once shown, so leaving setup for Settings keeps
+  // its step, notes and draft.
+  const [setupVisited, setSetupVisited] = useState(false);
+  if (view === "setup" && !setupVisited) setSetupVisited(true);
   useEffect(() => {
     scheduleSuperDocWarmup();
   }, []);
@@ -672,8 +677,8 @@ function AppShell() {
                 </div>
               </div>
             )}
-            {view === "setup" && (
-              <div>
+            {setupVisited && (
+              <div hidden={view !== "setup"}>
                 <Suspense fallback={null}>
                   <SkillWizard
                     key={wizardKey}

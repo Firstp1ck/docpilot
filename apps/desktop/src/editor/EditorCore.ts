@@ -6,7 +6,10 @@ import { readHistoryBlock, validateHistorySize, captureReviewState, isDocumentCh
 
 let protocolModule: Promise<typeof import('../../../../protocol/src/index')> | undefined;
 function loadProtocol() {
-  return (protocolModule ??= import('../../../../protocol/src/index'));
+  return (protocolModule ??= import('../../../../protocol/src/index').catch((error: unknown) => {
+    protocolModule = undefined;
+    throw error;
+  }));
 }
 
 type ParagraphType = 'paragraph' | 'heading' | 'listItem';
@@ -58,11 +61,6 @@ export class EditorCore {
     const doc = this.instance.activeEditor?.doc;
     if (!doc) throw new Error('The document is not ready.');
     return doc;
-  }
-  getCachedCoverage(): { covered: number; total: number } | undefined {
-    return this.cachedCoverage
-      ? { covered: this.cachedCoverage.covered, total: this.cachedCoverage.total }
-      : undefined;
   }
   async getCoverage(): Promise<{ covered: number; total: number }> {
     if (this.cachedCoverage) {

@@ -504,14 +504,17 @@ impl AppState {
         Ok(status)
     }
     pub async fn inspect_providers(&self) -> Result<Vec<ProviderStatus>> {
-        let (claude, codex, agy, pi) = tokio::join!(
-            crate::providers::inspect(Provider::Claude, &self.root),
-            crate::providers::inspect(Provider::Codex, &self.root),
-            crate::providers::inspect(Provider::Agy, &self.root),
-            crate::providers::inspect(Provider::Pi, &self.root),
+        // Destructuring `Provider::ALL` makes adding a provider a compile error here instead of a
+        // provider that is silently never inspected.
+        let [first, second, third, fourth] = Provider::ALL;
+        let inspected = tokio::join!(
+            crate::providers::inspect(first, &self.root),
+            crate::providers::inspect(second, &self.root),
+            crate::providers::inspect(third, &self.root),
+            crate::providers::inspect(fourth, &self.root),
         );
-        let mut statuses = Vec::with_capacity(4);
-        for status in [claude, codex, agy, pi] {
+        let mut statuses = Vec::with_capacity(Provider::ALL.len());
+        for status in <[ProviderStatus; 4]>::from(inspected) {
             statuses.push(self.reconcile_status(status)?);
         }
         Ok(statuses)

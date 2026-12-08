@@ -86,10 +86,17 @@ type MarkdownModule = typeof import("./Markdown");
 let markdownModulePromise: Promise<MarkdownModule> | undefined;
 let loadedMarkdown: MarkdownModule | undefined;
 function loadMarkdownModule() {
-  return (markdownModulePromise ??= import("./Markdown").then((mod) => {
-    loadedMarkdown = mod;
-    return mod;
-  }));
+  // A failed chunk load is not cached, so the next open retries instead of failing until restart.
+  return (markdownModulePromise ??= import("./Markdown").then(
+    (mod) => {
+      loadedMarkdown = mod;
+      return mod;
+    },
+    (error: unknown) => {
+      markdownModulePromise = undefined;
+      throw error;
+    },
+  ));
 }
 const LazyMarkdown = lazy(() =>
   loadMarkdownModule().then((m) => ({ default: m.Markdown })),
@@ -121,7 +128,12 @@ function MarkdownInput(
 
 let protocolModulePromise: Promise<typeof import("../../../../protocol/src/index")> | undefined;
 function loadProtocolModule() {
-  return (protocolModulePromise ??= import("../../../../protocol/src/index"));
+  return (protocolModulePromise ??= import("../../../../protocol/src/index").catch(
+    (error: unknown) => {
+      protocolModulePromise = undefined;
+      throw error;
+    },
+  ));
 }
 
 function coalesceCards(proposal: EditProposal) {
@@ -1898,6 +1910,9 @@ export function EditorWorkspace({
         const resumable = documentScope && opened && skill.active;
         const activeCore = core.current;
         if (resumable) {
+          // The caret paragraph anchors the bubble's tail; capture it without making the resumed
+          // chat wait for the paragraph projection.
+          const captured = capture("explicit", documentScope);
           // Load Markdown in parallel with savedChat so <Suspense> never suspends during chat resume.
           const [earlier] = await Promise.all([
             savedChat(opened.session.id),
@@ -1906,10 +1921,7 @@ export function EditorWorkspace({
           if (generation !== overlayEpoch.current) return;
           const latest = earlier.at(-1);
           if (latest) {
-            const cachedCov = activeCore?.getCachedCoverage();
-            if (cachedCov) {
-              setCoverage(cachedCov);
-            } else if (activeCore) {
+            if (activeCore) {
               // Refresh coverage asynchronously so opening a resumed chat never waits on blocks.list.
               void activeCore.getCoverage().then((cov) => {
                 if (generation === overlayEpoch.current) setCoverage(cov);
@@ -1924,7 +1936,7 @@ export function EditorWorkspace({
             resumedAnswerId.current = latest.id;
             resumed = true;
           } else {
-            await capture("explicit", documentScope);
+            await captured;
             if (generation !== overlayEpoch.current) return;
             if (activeCore && !contextRef.current?.coverage) {
               const cov = await activeCore.getCoverage();
@@ -3393,6 +3405,9 @@ export function EditorWorkspace({
           <div
             className="popover-body"
             ref={setAnswerViewport}
+            // Hydration keeps the reading position itself; the browser's own scroll anchoring
+            // would add the same offset a second time.
+            style={hydratedFrom > 0 ? { overflowAnchor: "none" } : undefined}
             data-assistant-citation-viewport={answer ? "true" : undefined}
           >
             <Suspense fallback={null}>
