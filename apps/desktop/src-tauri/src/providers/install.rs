@@ -197,7 +197,9 @@ pub async fn install(
     Ok(())
 }
 pub fn open_auth_terminal(provider: Provider, app_data: &Path) -> Result<()> {
-    use std::process::{Command, Stdio};
+    use std::process::Command;
+    #[cfg(not(windows))]
+    use std::process::Stdio;
     let root = app_data.join("auth-terminal");
     private_dir(&root)?;
     let exe = crate::providers::detect(provider).ok_or_else(|| {
@@ -230,6 +232,11 @@ pub fn open_auth_terminal(provider: Provider, app_data: &Path) -> Result<()> {
         command
             .args(["-NoLogo", "-NoProfile", "-NoExit", "-File"])
             .arg(path);
+        // Sign-in is interactive, so it gets its own visible console. Leaving the standard handles
+        // unset lets that console supply them; redirecting stdin would end PowerShell at once.
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        command.creation_flags(CREATE_NEW_CONSOLE);
     }
     #[cfg(not(windows))]
     {
@@ -257,12 +264,11 @@ pub fn open_auth_terminal(provider: Provider, app_data: &Path) -> Result<()> {
             }
             Provider::Agy | Provider::Pi => (),
         }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
     }
-    command
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    command.current_dir(root).spawn()?;
     Ok(())
 }

@@ -160,6 +160,18 @@ async fn bounded_read<R: AsyncRead + Unpin>(
     }
     Ok(bytes)
 }
+/// Adds the platform's process-tree containment, plus on Windows `CREATE_NO_WINDOW`: the app has
+/// no console of its own, so each console CLI would otherwise open a visible terminal window.
+fn contain(command: &mut CommandWrap) {
+    #[cfg(unix)]
+    command.wrap(ProcessGroup::leader());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.wrap(JobObject).wrap(CreationFlags(CREATE_NO_WINDOW));
+    }
+    command.wrap(KillOnDrop);
+}
 async fn terminate(child: &mut dyn ChildWrapper) {
     #[cfg(unix)]
     {
@@ -200,11 +212,7 @@ pub async fn run_help(
         }
         cmd.env("LANG", "C.UTF-8").env("NO_COLOR", "1");
     });
-    #[cfg(unix)]
-    command.wrap(ProcessGroup::leader());
-    #[cfg(windows)]
-    command.wrap(JobObject);
-    command.wrap(KillOnDrop);
+    contain(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| Error::new("spawn", format!("Cannot start provider executable: {e}")))?;
@@ -389,11 +397,7 @@ pub async fn run_with_context(
         }
         cmd.envs(env);
     });
-    #[cfg(unix)]
-    command.wrap(ProcessGroup::leader());
-    #[cfg(windows)]
-    command.wrap(JobObject);
-    command.wrap(KillOnDrop);
+    contain(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| Error::new("spawn", format!("Cannot start provider executable: {e}")))?;
