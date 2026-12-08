@@ -4450,3 +4450,76 @@ test("with the chat open, selected document text can be cited into the follow-up
   await expect(followUp).toContainText("Please be specific.");
   await expect(chat.locator(".citation-chip")).toHaveCount(0);
 });
+
+test("startup: a centered card shows each step's progress, then opens the app", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const hold = globalThis as unknown as {
+      docpilotDemoStartupHold?: Promise<void>;
+      releaseStartup?: () => void;
+    };
+    hold.docpilotDemoStartupHold = new Promise((release) => {
+      hold.releaseStartup = release;
+    });
+  });
+  await page.goto("/");
+  const progress = page.getByRole("progressbar", { name: "Starting DocPilot" });
+  await expect(progress).toHaveAttribute("aria-valuenow", "3");
+  await expect(progress).toHaveAttribute("aria-valuemax", "4");
+  await expect(progress).toHaveAttribute(
+    "aria-valuetext",
+    "3 of 4 steps done: Checking installed AI providers",
+  );
+  const steps = page.locator(".startup-steps li");
+  await expect(steps).toHaveText([
+    /Loading the interface/,
+    /Loading settings and the reference folder/,
+    /Reading your writing skill/,
+    /Checking installed AI providers/,
+  ]);
+  expect(
+    await steps.evaluateAll((items) => items.map((item) => item.getAttribute("data-state"))),
+  ).toEqual(["done", "done", "done", "pending"]);
+  await expect(page.getByRole("status")).toHaveText(/Checking installed AI providers…/);
+  await expect(page.getByText(/This can take a few seconds/)).toBeVisible({ timeout: 5000 });
+
+  const card = await page.locator(".startup-card").boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(card).not.toBeNull();
+  expect(Math.abs(card!.x + card!.width / 2 - viewport.width / 2)).toBeLessThan(2);
+  expect(Math.abs(card!.y + card!.height / 2 - viewport.height / 2)).toBeLessThan(2);
+  await shot(page, "startup-progress", false);
+
+  await page.evaluate(() =>
+    (globalThis as unknown as { releaseStartup: () => void }).releaseStartup(),
+  );
+  await expect(progress).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Create your writing and formatting skill" }),
+  ).toBeVisible();
+});
+
+test("startup: a failed step stops the progress and offers a retry", async ({ page }) => {
+  await page.addInitScript(() => {
+    // A thenable rejects only when awaited, so the test does not leave an unhandled rejection.
+    (globalThis as unknown as { docpilotDemoStartupHold: PromiseLike<void> })
+      .docpilotDemoStartupHold = {
+      then: (_resolve, reject) => {
+        reject?.(new Error("Claude CLI did not answer within 20 s"));
+        return Promise.resolve() as never;
+      },
+    };
+  });
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toHaveText(
+    /Could not load DocPilot\. Claude CLI did not answer within 20 s/,
+  );
+  await expect(page.getByRole("status")).toHaveText(/Startup stopped/);
+  await expect(page.locator(".startup-steps li").last()).toHaveAttribute(
+    "data-state",
+    "failed",
+  );
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await shot(page, "startup-failed", false);
+});

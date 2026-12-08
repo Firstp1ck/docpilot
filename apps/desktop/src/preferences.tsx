@@ -116,7 +116,18 @@ const en = {
   "app.skipToContent": "Skip to content",
   "app.loadError": "Could not load DocPilot.",
   "app.retry": "Retry",
-  "app.opening": "Opening DocPilot…",
+  "startup.title": "Starting DocPilot",
+  "startup.step.interface": "Loading the interface",
+  "startup.step.settings": "Loading settings and the reference folder",
+  "startup.step.skill": "Reading your writing skill",
+  "startup.step.providers": "Checking installed AI providers",
+  "startup.progress": "{done} of {total} steps done",
+  "startup.stopped": "Startup stopped",
+  "startup.state.pending": "in progress",
+  "startup.state.done": "done",
+  "startup.state.failed": "failed",
+  "startup.slowProviders":
+    "This can take a few seconds: DocPilot asks each installed AI provider for its version and sign-in state.",
   "app.backToDocument": "Back to document",
   "app.settings": "Settings",
   "app.setup": "Setup",
@@ -670,7 +681,18 @@ const de: Record<TranslationKey, string> = {
   "app.skipToContent": "Zum Inhalt springen",
   "app.loadError": "DocPilot konnte nicht geladen werden.",
   "app.retry": "Erneut versuchen",
-  "app.opening": "DocPilot wird geöffnet…",
+  "startup.title": "DocPilot wird gestartet",
+  "startup.step.interface": "Oberfläche wird geladen",
+  "startup.step.settings": "Einstellungen und Referenzordner werden geladen",
+  "startup.step.skill": "Schreib-Skill wird gelesen",
+  "startup.step.providers": "Installierte KI-Anbieter werden geprüft",
+  "startup.progress": "{done} von {total} Schritten erledigt",
+  "startup.stopped": "Start angehalten",
+  "startup.state.pending": "läuft",
+  "startup.state.done": "erledigt",
+  "startup.state.failed": "fehlgeschlagen",
+  "startup.slowProviders":
+    "Das kann einige Sekunden dauern: DocPilot fragt jeden installierten KI-Anbieter nach Version und Anmeldestatus.",
   "app.backToDocument": "Zurück zum Dokument",
   "app.settings": "Einstellungen",
   "app.setup": "Einrichtung",
@@ -1299,6 +1321,14 @@ export function resolveTheme(theme: ThemeMode): "light" | "dark" {
     return "dark";
   }
   return "light";
+}
+
+/** Applies the stored theme and language to the document before the first render, so the
+ *  startup screen does not flash the default theme. */
+export function applyStoredAppearance() {
+  const { theme, locale } = loadPrefs();
+  document.documentElement.dataset.theme = resolveTheme(theme);
+  document.documentElement.lang = locale;
 }
 
 interface PreferencesValue {

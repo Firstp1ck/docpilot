@@ -1,0 +1,33 @@
+/* Core theme tokens. The startup screen loads this file before the app's own stylesheet, so
+   every colour the first frame needs is defined here once. */
+:root {
+  font-family: Aptos, "Segoe UI", Arial, sans-serif;
+  color: #21343e;
+  background: #eef2f4;
+  font-synthesis: none;
+  font-size: 14px;
+  line-height: 1.5;
+  --ink: #21343e;
+  --muted: #596b74;
+  --line: #d7e0e3;
+  --accent: #24685e;
+  --paper: #fff;
+  --wash: #f6f9fa;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e6eef2;
+  background: #12181c;
+  --ink: #e6eef2;
+  --muted: #98aab4;
+  --line: #2b3941;
+  --accent: #329486;
+  --paper: #1a2329;
+  --wash: #161f24;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}

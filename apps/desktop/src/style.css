@@ -1,23 +1,4 @@
-:root {
-  font-family: Aptos, "Segoe UI", Arial, sans-serif;
-  color: #21343e;
-  background: #eef2f4;
-  font-synthesis: none;
-  font-size: 14px;
-  line-height: 1.5;
-  --ink: #21343e;
-  --muted: #596b74;
-  --line: #d7e0e3;
-  --accent: #24685e;
-  --paper: #fff;
-  --wash: #f6f9fa;
-}
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-}
+@import "./tokens.css";
 button,
 input,
 textarea,
@@ -2802,16 +2783,8 @@ body {
 
 /* Dark theme */
 :root[data-theme="dark"] {
-  color-scheme: dark;
-  color: #e6eef2;
-  background: #12181c;
-  --ink: #e6eef2;
-  --muted: #98aab4;
-  --line: #2b3941;
-  --accent: #329486;
-  --paper: #1a2329;
-  --wash: #161f24;
-  /* SuperDoc menus are portaled to body, so UI tokens belong at the root. */
+  /* Core theme colours live in tokens.css, which the startup screen loads before this file.
+     SuperDoc menus are portaled to body, so UI tokens belong at the root. */
   --sd-ui-border: #34454f;
   --sd-ui-hover-bg: #27353e;
   --sd-ui-active-bg: #30434e;

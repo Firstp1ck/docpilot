@@ -322,6 +322,8 @@ DocPilot looks for `claude`, `codex`, `agy` and `pi` on `PATH`, in common user i
 
 A connection is `Ready` only after a successful probe. A new executable or version drops the earlier probe result.
 
+At launch, a centered startup card shows four steps with a progress bar: loading the interface, settings and the reference folder, the writing skill, and this provider check (`inspect_providers`). The provider check usually finishes last because it runs each tool's version and sign-in commands, so after 3 s the card says so. If a step fails, the card marks it, shows the error and offers **Retry**. The theme and language come from the stored preferences before the first frame, so the card does not flash the default theme.
+
 The in-app installer in **Settings** works on Windows only. It downloads the vendor's install script without redirects, with a 30 s timeout and a 2 MiB limit, and refuses to run it unless its SHA-256 matches an approved digest.
 
 ## Windows installer

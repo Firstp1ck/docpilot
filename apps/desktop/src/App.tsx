@@ -11,6 +11,11 @@ import {
   type ScanReport,
 } from "./api";
 import { EditorWorkspace } from "./components/EditorWorkspace";
+import {
+  StartupScreen,
+  type StartupProgress,
+  type StartupStep,
+} from "./components/StartupScreen";
 import { scheduleSuperDocWarmup } from "./editor/SuperDocRuntime";
 import { AgentActivityIndicator } from "./components/AgentActivityIndicator";
 import {
@@ -122,6 +127,12 @@ function AppShell() {
     consentedProvider: null,
   });
   const [wizardKey, setWizardKey] = useState(0);
+  const [startup, setStartup] = useState<StartupProgress>({
+    interface: "done",
+    settings: "pending",
+    skill: "pending",
+    providers: "pending",
+  });
   // The wizard loads lazily but stays mounted once shown, so leaving setup for Settings keeps
   // its step, notes and draft.
   const [setupVisited, setSetupVisited] = useState(false);
@@ -131,13 +142,26 @@ function AppShell() {
   }, []);
   useEffect(() => {
     let live = true;
+    const track = <T,>(step: StartupStep, request: Promise<T>) =>
+      request.then(
+        (value) => {
+          if (live) setStartup((old) => ({ ...old, [step]: "done" }));
+          return value;
+        },
+        (error: unknown) => {
+          if (live) setStartup((old) => ({ ...old, [step]: "failed" }));
+          throw error;
+        },
+      );
     Promise.all([
-      api.call("get_skill_state"),
-      api.call("inspect_providers"),
-      api.call("get_diagnostics"),
-      api.call("get_default_provider"),
+      track("skill", api.call("get_skill_state")),
+      track("providers", api.call("inspect_providers")),
+      track(
+        "settings",
+        Promise.all([api.call("get_diagnostics"), api.call("get_default_provider")]),
+      ),
     ])
-      .then(([skill, statuses, diagnostics, preference]) => {
+      .then(([skill, statuses, [diagnostics, preference]]) => {
         if (!live) return;
         setSkill(skill);
         setStatuses(statuses);
@@ -293,15 +317,12 @@ function AppShell() {
       </a>
       <AgentActivityIndicator />
       <main id="main-content">
-        {error ? (
-          <div role="alert" className="page feedback error">
-            {t("app.loadError")} {error}
-            <button onClick={() => location.reload()}>{t("app.retry")}</button>
-          </div>
-        ) : !props ? (
-          <p className="page" role="status">
-            {t("app.opening")}
-          </p>
+        {error || !props ? (
+          <StartupScreen
+            progress={startup}
+            error={error || undefined}
+            onRetry={() => location.reload()}
+          />
         ) : (
           <>
             <div

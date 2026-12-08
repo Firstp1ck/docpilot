@@ -9,6 +9,13 @@ if (qualificationEnabled(location.search, isTauri(), import.meta.env.DEV, import
   ]);
   root.render(<SuperDocHost />);
 } else {
-  const [{ App }] = await Promise.all([import("./App"), import("./style.css")]);
-  root.render(<App />);
+  const app = Promise.all([import("./App"), import("./style.css")]);
+  const { renderBootScreen } = await import("./boot");
+  renderBootScreen(root);
+  try {
+    const [{ App }] = await app;
+    root.render(<App />);
+  } catch (error) {
+    renderBootScreen(root, error instanceof Error ? error.message : String(error));
+  }
 }

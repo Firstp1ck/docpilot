@@ -751,6 +751,10 @@ export function createDemoBridge(
   return {
     demo: true,
     call: async (command, ...args) => {
+      // Browser tests set this promise to hold the startup screen on its provider check.
+      if (command === "inspect_providers")
+        await (globalThis as { docpilotDemoStartupHold?: Promise<void> })
+          .docpilotDemoStartupHold;
       // The map is exhaustive; indexing a correlated generic loses its argument relationship in TS.
       const handler = handlers[command] as (
         arg: (typeof args)[0],

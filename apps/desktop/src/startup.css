@@ -1,0 +1,225 @@
+/* Loaded with tokens.css before the app's own stylesheet, so the startup screen looks the same
+   before and after the app chunk arrives. */
+.startup {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  overflow: auto;
+  background:
+    radial-gradient(circle at 50% 38%, rgb(52 145 127 / 0.1), transparent 46%),
+    var(--wash);
+}
+.startup-card {
+  width: min(420px, 100%);
+  padding: 28px 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow:
+    0 1px 2px rgb(23 70 63 / 0.06),
+    0 18px 48px -20px rgb(23 70 63 / 0.28);
+}
+.startup-card[data-enter] {
+  animation: startup-card-in 280ms ease-out both;
+}
+.startup-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.startup-header svg {
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.startup-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: Cambria, Georgia, serif;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+  line-height: 1.15;
+}
+.startup-subtitle {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.startup-progress {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.startup-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  min-width: 6px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #34917f, var(--accent));
+  transition: width 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* A moving sheen shows the app is still working while one long step keeps the bar still. */
+.startup-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.45),
+    transparent
+  );
+  background-size: 60px 100%;
+  background-repeat: no-repeat;
+  animation: startup-sheen 1.4s ease-in-out infinite;
+}
+.startup[data-state="failed"] .startup-progress-fill {
+  background: #b3412e;
+}
+.startup[data-state="failed"] .startup-progress-fill::after {
+  display: none;
+}
+.startup-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 18px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.startup-count {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.startup-steps {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  font-size: 13px;
+}
+.startup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+.startup-steps li[data-state="done"] {
+  color: var(--muted);
+}
+.startup-step-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.startup-steps li[data-state="done"] .startup-step-icon {
+  background: var(--accent);
+  color: #fff;
+}
+.startup-steps li[data-state="failed"] .startup-step-icon {
+  background: #b3412e;
+  color: #fff;
+}
+.startup-steps li[data-state="pending"] .startup-step-icon {
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: startup-spin 0.8s linear infinite;
+}
+.startup-hint {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.startup-error {
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  border: 1px solid #e5b9ae;
+  border-radius: 8px;
+  background: #fbefec;
+  color: #7a2a1c;
+  font-size: 13px;
+}
+.startup-error p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.startup-error button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.startup-error button:focus-visible {
+  outline: 3px solid #b87014;
+  outline-offset: 3px;
+}
+.startup-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .startup {
+  background:
+    radial-gradient(circle at 50% 38%, rgb(50 148 134 / 0.16), transparent 48%),
+    var(--wash);
+}
+:root[data-theme="dark"] .startup-card {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.3),
+    0 18px 48px -18px rgb(0 0 0 / 0.6);
+}
+:root[data-theme="dark"] .startup-error {
+  border-color: #6b3328;
+  background: #2a1a17;
+  color: #f1b8aa;
+}
+@keyframes startup-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes startup-sheen {
+  from {
+    background-position: -60px 0;
+  }
+  to {
+    background-position: calc(100% + 60px) 0;
+  }
+}
+@keyframes startup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .startup-card,
+  .startup-progress-fill::after,
+  .startup-steps li[data-state="pending"] .startup-step-icon {
+    animation: none;
+  }
+  .startup-progress-fill {
+    transition: none;
+  }
+}
