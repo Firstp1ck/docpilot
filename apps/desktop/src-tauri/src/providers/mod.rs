@@ -563,10 +563,13 @@ impl Adapter {
             .path()
             .to_str()
             .ok_or_else(|| Error::new("path", "Non-UTF-8 controls path"))?;
+        // Codex's TOML override escapes Windows separators and quotes in the temporary path.
+        let quoted_root = toml_string(root);
+        let escaped_root = &quoted_root[1..quoted_root.len() - 1];
         let args: Vec<_> = self
             .args
             .iter()
-            .map(|arg| arg.replace(root, "<controls>"))
+            .map(|arg| arg.replace(escaped_root, "<controls>").replace(root, "<controls>"))
             .collect();
         Ok(crate::storage::hash(&serde_json::to_vec(&(
             args,

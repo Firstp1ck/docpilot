@@ -49,10 +49,13 @@ DOCPILOT_PROMPT = 'You are the writing assistant inside DocPilot.'
 CODEX_PROMPT_SWITCHES = ['include_permissions_instructions=false', 'include_apps_instructions=false', 'include_collaboration_mode_instructions=false', 'include_environment_context=false', 'skills.bundled.enabled=false', 'agents.enabled=false']
 
 def assert_private_codex_home():
-    """Codex must run in DocPilot's own home, whose auth.json links to the user's sign-in."""
+    """Require the linked sign-in, or the inert private sign-in used by Windows tests."""
     home = Path(os.environ['CODEX_HOME'])
     assert home.name == 'codex-home' and os.environ['HOME'] == str(home), (home, os.environ['HOME'])
-    assert (home / 'auth.json').is_symlink()
+    auth = home / 'auth.json'
+    assert auth.is_symlink() or (
+        sys.platform == 'win32' and auth.is_file() and auth.read_text() == '{"fixture":true}'
+    )
     assert not (home / 'AGENTS.md').exists() and not (home / 'AGENTS.override.md').exists()
 
 def assert_codex_prompt_only(argv):

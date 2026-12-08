@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+mod support;
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -164,7 +165,7 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
     let tmp = tempfile::tempdir().unwrap();
     let old_path = std::env::var_os("PATH");
     let old_home = std::env::var_os("CODEX_HOME");
-    let mut paths = vec![root().join("tests/fixtures/fake-clis")];
+    let mut paths = vec![support::fake(Provider::Codex).parent().unwrap().to_path_buf()];
     paths.extend(std::env::split_paths(&old_path.clone().unwrap_or_default()));
     unsafe {
         std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
@@ -188,6 +189,7 @@ async fn restricted_cli_replays_history_compacts_and_never_commits_failed_or_can
     let _restore = Restore(old_path, old_home);
     std::fs::write(tmp.path().join("models_cache.json"),r#"{"models":[{"slug":"fixture-model","context_window":32768,"max_context_window":65536}]}"#).unwrap();
     let data = tmp.path().join("data");
+    support::prepare_codex_home(&data);
     let state = Arc::new(AppState::new(data.clone()).unwrap());
     state
         .skills

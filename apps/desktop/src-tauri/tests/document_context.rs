@@ -4,8 +4,9 @@ use docpilot_lib::{
     skill::ApprovedSkill,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 use tokio_util::sync::CancellationToken;
+mod support;
 
 fn skill() -> ApprovedSkill {
     ApprovedSkill {
@@ -20,6 +21,7 @@ fn skill() -> ApprovedSkill {
 #[tokio::test]
 async fn every_document_action_delivers_complete_context_to_each_provider() {
     let temp = tempfile::tempdir().unwrap();
+    support::prepare_codex_home(temp.path());
     let skill = skill();
     let content = (0..250)
         .map(|i| format!("Paragraph {i}: preserve units µL 😀\n"))
@@ -59,9 +61,7 @@ async fn every_document_action_delivers_complete_context_to_each_provider() {
             .unwrap();
             let mut adapter = Adapter::qualify(
                 provider,
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../tests/fixtures/fake-clis")
-                    .join(provider.name()),
+                support::fake(provider),
                 temp.path(),
                 &envelope["outputSchema"],
             )

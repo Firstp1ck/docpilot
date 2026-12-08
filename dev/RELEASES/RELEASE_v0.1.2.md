@@ -16,6 +16,7 @@
 - Add personal instructions under **Settings > Writing skill > System prompt**. They apply alongside your approved writing skill to every AI action.
 - Codex requests run with a separate configuration home so your personal agent instructions stay out of document requests. DocPilot reuses your sign-in where the operating system permits it.
 - Windows detects npm-installed Codex outside the default npm folder and Codex installed by its standalone installer.
+- Codex requests on Windows stay qualified after a successful connection check. Escaped temporary paths no longer make an unchanged restriction policy appear different on every request.
 - A missing AI tool shows its installation command followed by its sign-in command.
 - AI requests have more time to finish. Pi context limits use the selected provider and model's configured window.
 

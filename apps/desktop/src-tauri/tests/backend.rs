@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+mod support;
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -28,7 +29,7 @@ fn fixture(name: &str) -> Vec<u8> {
     fs::read(root().join(format!("tests/fixtures/docx/{name}.docx"))).unwrap()
 }
 fn fake(p: Provider) -> PathBuf {
-    root().join("tests/fixtures/fake-clis").join(p.name())
+    support::fake(p)
 }
 fn skill_text(rule: &str) -> String {
     format!(
@@ -471,22 +472,27 @@ fn references_broker_scopes_ids_rounds_and_root_revision() {
 }
 #[test]
 fn providers_detection_excludes_relative_paths_and_includes_windows_locations() {
+    let temp = tempfile::tempdir().unwrap();
+    let approved = temp.path().join("approved/bin");
+    let home = temp.path().join("user");
+    let local = temp.path().join("local");
     let paths = std::env::join_paths([
         Path::new("."),
         Path::new("relative"),
-        Path::new("/approved/bin"),
+        approved.as_path(),
     ])
     .unwrap();
     for provider in Provider::ALL {
         let paths = providers::candidates(
             provider,
             Some(&paths),
-            Some(Path::new("/user")),
-            Some(Path::new("/local")),
+            Some(&home),
+            Some(&local),
         );
         assert!(paths.iter().all(|p| p.is_absolute()));
-        assert!(paths.iter().any(|p| p.starts_with("/local/agy/bin")));
-        assert!(paths.iter().any(|p| p.starts_with("/user/.local/bin")));
+        assert!(paths.iter().any(|p| p.starts_with(&approved)));
+        assert!(paths.iter().any(|p| p.starts_with(local.join("agy/bin"))));
+        assert!(paths.iter().any(|p| p.starts_with(home.join(".local/bin"))));
     }
     assert_eq!(
         providers::parse_auth(Provider::Claude, "{\"loggedIn\":true}", true),
@@ -547,6 +553,7 @@ fn providers_install_command_uses_the_vendor_script_for_this_platform() {
 #[tokio::test]
 async fn providers_all_three_deliver_full_skill_utf8_and_validate_final_wire() {
     let temp = tempfile::tempdir().unwrap();
+    support::prepare_codex_home(temp.path());
     let approved = skill::validate(
         &skill_text("Unique rule: preserve UK spelling and 😀."),
         &[],
@@ -597,8 +604,34 @@ async fn providers_all_three_deliver_full_skill_utf8_and_validate_final_wire() {
     }
 }
 #[tokio::test]
+async fn codex_qualification_ignores_control_paths_but_checks_restrictions() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join(if cfg!(windows) { "test data" } else { "test \"data\"" });
+    support::prepare_codex_home(&data);
+    let schema = prompt::schema(Action::Probe.schema()).unwrap();
+    let first = Adapter::qualify(Provider::Codex, fake(Provider::Codex), &data, &schema)
+        .await
+        .unwrap();
+    let mut second = Adapter::qualify(Provider::Codex, fake(Provider::Codex), &data, &schema)
+        .await
+        .unwrap();
+    assert_ne!(first.args, second.args);
+    let fingerprint = first.policy_fingerprint().unwrap();
+    assert_eq!(fingerprint, second.policy_fingerprint().unwrap());
+
+    *second.args.iter_mut().find(|arg| *arg == "read-only").unwrap() = "danger-full-access".into();
+    assert_ne!(fingerprint, second.policy_fingerprint().unwrap());
+
+    let schema_arg = first.args.iter().position(|arg| arg == "--output-schema").unwrap() + 1;
+    let policy = Path::new(&first.args[schema_arg]).parent().unwrap().join("deny-policy.json");
+    fs::write(policy, b"{}").unwrap();
+    assert_ne!(fingerprint, first.policy_fingerprint().unwrap());
+}
+
+#[tokio::test]
 async fn providers_all_three_broker_multi_file_research_a_plus_b_not_c() {
     let temp = tempfile::tempdir().unwrap();
+    support::prepare_codex_home(temp.path());
     let approved = skill::validate(&skill_text("Use concise prose."), &[]).unwrap();
     for provider in Provider::ALL {
         let mut refs = References::select(&root().join("tests/fixtures/references")).unwrap();
@@ -2235,7 +2268,7 @@ async fn pi_logins_list_each_provider_with_its_checked_state() {
     use providers::pi_logins::{LoginState, PiLogin, check};
     let temp = tempfile::tempdir().unwrap();
     let logins = check(
-        &root().join("tests/fixtures/fake-clis/pi"),
+        &fake(Provider::Pi),
         &temp.path().join("jobs"),
     )
     .await
@@ -2263,6 +2296,7 @@ async fn pi_logins_list_each_provider_with_its_checked_state() {
 async fn inference_options_reach_each_cli_and_validate_request_contract() {
     use providers::ThinkingEffort;
     let temp = tempfile::tempdir().unwrap();
+    support::prepare_codex_home(temp.path());
     let approved = skill::validate(&skill_text("Write clearly."), &[]).unwrap();
     for provider in Provider::ALL {
         let envelope = prompt::build(
@@ -2569,7 +2603,12 @@ fn reference_sharing_consent_persists_per_folder_and_provider_across_restarts() 
     after_uncheck
         .set_reference_consent(Some(Provider::Claude))
         .unwrap();
-    drop(folder_b);
+    let removed_folder = folder_b.path().to_path_buf();
+    drop(state);
+    drop(restarted);
+    drop(after_uncheck);
+    folder_b.close().unwrap();
+    assert!(!removed_folder.exists());
     let unavailable = AppState::new(app_dir.path().to_path_buf()).unwrap();
     assert_eq!(unavailable.consented_reference_provider().unwrap(), None);
 }
