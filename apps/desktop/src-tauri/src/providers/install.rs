@@ -32,13 +32,28 @@ pub struct InstallProgress {
     pub detail: String,
     pub digest: Option<String>,
 }
+/// The vendor's install script location without its extension; each vendor serves `.ps1` for
+/// Windows and `.sh` for Linux and macOS.
+fn vendor_script(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "https://claude.ai/install",
+        Provider::Codex => "https://chatgpt.com/codex/install",
+        Provider::Agy => "https://antigravity.google/cli/install",
+        Provider::Pi => "https://pi.dev/install",
+    }
+}
+/// The vendor's one-line install command for this platform's usual shell: PowerShell on Windows,
+/// otherwise a POSIX shell. Shown for the user to run, never run by DocPilot.
+pub fn install_command(provider: Provider) -> String {
+    let script = vendor_script(provider);
+    if cfg!(windows) {
+        format!("irm {script}.ps1 | iex")
+    } else {
+        format!("curl -fsSL {script}.sh | bash")
+    }
+}
 pub fn plan(provider: Provider, route: InstallRoute) -> Result<InstallPlan> {
-    let url = match provider {
-        Provider::Claude => "https://claude.ai/install.ps1",
-        Provider::Codex => "https://chatgpt.com/codex/install.ps1",
-        Provider::Agy => "https://antigravity.google/cli/install.ps1",
-        Provider::Pi => "https://pi.dev/install.ps1",
-    };
+    let url = format!("{}.ps1", vendor_script(provider));
     let command = match (&route, provider) {
         (InstallRoute::Native, Provider::Claude) => [
             "winget",
@@ -66,7 +81,7 @@ pub fn plan(provider: Provider, route: InstallRoute) -> Result<InstallPlan> {
         provider,
         route,
         command,
-        script_url: script.then(|| url.into()),
+        script_url: script.then_some(url),
         requires_digest_approval: script,
     })
 }

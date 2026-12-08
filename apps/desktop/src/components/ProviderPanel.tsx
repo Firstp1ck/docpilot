@@ -171,10 +171,26 @@ function ProviderCard({
   const needsUpdate =
     !absent &&
     (!!status.updateAvailable || status.healthState === "incompatible");
-  const showInstallUi = absent || needsUpdate;
+  // A missing CLI has no sign-in or service state yet; the card shows how to get one instead.
+  const installCommand = status.executable ? null : status.installCommand;
+  const showInstallUi = (absent && !installCommand) || needsUpdate;
   const provider = status.provider;
   const authKey = `providers.auth.${status.authState}` as TranslationKey;
   const healthKey = `providers.health.${status.healthState}` as TranslationKey;
+  const showAuthCommand =
+    !checking &&
+    status.authState !== "signed_in" &&
+    status.healthState !== "ready";
+  const lastChecked = (
+    <p className="timestamp">
+      {t("providers.lastChecked")}{" "}
+      {status.lastChecked
+        ? new Date(status.lastChecked * 1000).toLocaleString(
+            locale === "de" ? "de-DE" : undefined,
+          )
+        : t("providers.never")}
+    </p>
+  );
   return (
     <article className="provider-card" aria-label={providerNames[provider]}>
       <div className="provider-title">
@@ -190,80 +206,91 @@ function ProviderCard({
           </span>
         </div>
       </div>
-      <dl className="status-grid">
-        <div>
-          <dt>{t("providers.signIn")}</dt>
-          <dd>
-            {checking && status.authState === "unknown"
-              ? t("providers.checkingShort")
-              : t(authKey)}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("providers.service")}</dt>
-          <dd>
-            <span
-              className={
-                !checking && status.healthState === "ready"
-                  ? "badge good"
-                  : "badge"
-              }
-            >
-              {checking ? t("providers.checkingShort") : t(healthKey)}
-            </span>
-          </dd>
-        </div>
-      </dl>
-      <p className="muted status-detail">
-        {checking
-          ? t("providers.checkingDetail")
-          : (status.detail ??
-            (status.healthState === "ready"
-              ? t("providers.readyDetail")
-              : t("providers.untestedDetail")))}
-      </p>
-      {!checking && status.logins && <PiLogins logins={status.logins} />}
-      <p className="timestamp">
-        {t("providers.lastChecked")}{" "}
-        {status.lastChecked
-          ? new Date(status.lastChecked * 1000).toLocaleString(
-              locale === "de" ? "de-DE" : undefined,
-            )
-          : t("providers.never")}
-      </p>
-      {!checking &&
-        status.authState !== "signed_in" &&
-        status.healthState !== "ready" && (
+      {installCommand ? (
+        <>
+          <p className="muted status-detail">{t("providers.missingGuide")}</p>
+          <h4 className="setup-step">{t("providers.installStep")}</h4>
           <div className="command">
-            <code>{status.authCommand}</code>
+            <code>{installCommand}</code>
             <div className="command-actions">
               <CopyButton
-                text={status.authCommand}
-                label={t("providers.copyAuth")}
+                text={installCommand}
+                label={t("providers.copyInstall")}
               />
-              <button
-                type="button"
-                className="secondary small icon-button"
-                aria-label={t("providers.openTerminal")}
-                title={t("providers.openTerminal")}
-                disabled={task.busy || !status.installedVersion}
-                onClick={() =>
-                  void task.run(async (_, valid) => {
-                    await api.call("open_auth_terminal", { provider });
-                    if (valid())
-                      task.setNotice(
-                        api.demo
-                          ? t("providers.demoTerminalNotice")
-                          : t("providers.terminalNotice"),
-                      );
-                  })
-                }
-              >
-                <IconTerminal />
-              </button>
             </div>
           </div>
-        )}
+          <h4 className="setup-step">{t("providers.signInStep")}</h4>
+        </>
+      ) : (
+        <>
+          <dl className="status-grid">
+            <div>
+              <dt>{t("providers.signIn")}</dt>
+              <dd>
+                {checking && status.authState === "unknown"
+                  ? t("providers.checkingShort")
+                  : t(authKey)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("providers.service")}</dt>
+              <dd>
+                <span
+                  className={
+                    !checking && status.healthState === "ready"
+                      ? "badge good"
+                      : "badge"
+                  }
+                >
+                  {checking ? t("providers.checkingShort") : t(healthKey)}
+                </span>
+              </dd>
+            </div>
+          </dl>
+          <p className="muted status-detail">
+            {checking
+              ? t("providers.checkingDetail")
+              : (status.detail ??
+                (status.healthState === "ready"
+                  ? t("providers.readyDetail")
+                  : t("providers.untestedDetail")))}
+          </p>
+          {!checking && status.logins && <PiLogins logins={status.logins} />}
+          {lastChecked}
+        </>
+      )}
+      {(showAuthCommand || installCommand) && (
+        <div className="command">
+          <code>{status.authCommand}</code>
+          <div className="command-actions">
+            <CopyButton
+              text={status.authCommand}
+              label={t("providers.copyAuth")}
+            />
+            <button
+              type="button"
+              className="secondary small icon-button"
+              aria-label={t("providers.openTerminal")}
+              title={t("providers.openTerminal")}
+              disabled={task.busy || !status.installedVersion}
+              onClick={() =>
+                void task.run(async (_, valid) => {
+                  await api.call("open_auth_terminal", { provider });
+                  if (valid())
+                    task.setNotice(
+                      api.demo
+                        ? t("providers.demoTerminalNotice")
+                        : t("providers.terminalNotice"),
+                    );
+                })
+              }
+            >
+              <IconTerminal />
+            </button>
+          </div>
+        </div>
+      )}
+      {installCommand && lastChecked}
       {needsUpdate && (
         <div className="actions">
           <button

@@ -531,6 +531,20 @@ fn providers_detection_resolves_npm_shims_outside_the_default_npm_prefix() {
     assert!(providers::npm_shim_entries(Provider::Claude, dirs()).is_empty());
     assert!(providers::npm_shim_entries(Provider::Pi, dirs()).is_empty());
 }
+#[test]
+fn providers_install_command_uses_the_vendor_script_for_this_platform() {
+    let command = providers::install::install_command(Provider::Codex);
+    if cfg!(windows) {
+        assert_eq!(command, "irm https://chatgpt.com/codex/install.ps1 | iex");
+    } else {
+        assert_eq!(command, "curl -fsSL https://chatgpt.com/codex/install.sh | bash");
+    }
+    let plan = providers::install::plan(Provider::Codex, InstallRoute::Script).unwrap();
+    assert_eq!(
+        plan.script_url.as_deref(),
+        Some("https://chatgpt.com/codex/install.ps1")
+    );
+}
 #[tokio::test]
 async fn providers_all_three_deliver_full_skill_utf8_and_validate_final_wire() {
     let temp = tempfile::tempdir().unwrap();

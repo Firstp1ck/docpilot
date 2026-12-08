@@ -667,6 +667,13 @@ td {
 .command code {
   font-size: 11px;
   min-width: 0;
+  /* Install commands carry a full URL, which must wrap inside a narrow card. */
+  overflow-wrap: anywhere;
+}
+.setup-step {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
 }
 .command-actions {
   display: inline-flex;

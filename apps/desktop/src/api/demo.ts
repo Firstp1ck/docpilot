@@ -54,6 +54,13 @@ const auth: Record<Provider, string> = {
   agy: "agy",
   pi: "pi",
 };
+/** The Windows commands the desktop app reports for a missing CLI. */
+const demoInstallCommands: Record<Provider, string> = {
+  claude: "irm https://claude.ai/install.ps1 | iex",
+  codex: "irm https://chatgpt.com/codex/install.ps1 | iex",
+  agy: "irm https://antigravity.google/cli/install.ps1 | iex",
+  pi: "irm https://pi.dev/install.ps1 | iex",
+};
 const samples = [
   "# Release approval\nRelease approval requires review by the quality lead before publication.",
   "Release approval exception: urgent safety corrections require two independent reviewers.",
@@ -417,7 +424,13 @@ export function createDemoBridge(
       if (!providers.includes(provider)) failure("provider", "Unknown provider");
       invalidate(); data.defaultProvider = provider; persist();
     },
-    inspect_providers: () => structuredClone(data.providers),
+    inspect_providers: () =>
+      structuredClone(data.providers).map((status) => ({
+        ...status,
+        installCommand: status.installedVersion
+          ? null
+          : demoInstallCommands[status.provider],
+      })),
     update_provider: async ({ provider, requestId }) => {
       const job = begin(requestId, `update:${provider}`);
       try {

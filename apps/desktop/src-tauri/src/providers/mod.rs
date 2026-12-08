@@ -95,6 +95,8 @@ pub struct ProviderStatus {
     pub health_state: HealthState,
     pub last_checked: u64,
     pub auth_command: String,
+    /// The vendor's install command; `None` once the CLI is found.
+    pub install_command: Option<String>,
     pub detail: Option<String>,
     pub update_available: bool,
     /// Pi's per-provider logins; `None` for other tools and when Pi's logins could not be read.
@@ -276,9 +278,13 @@ pub fn parse_auth(provider: Provider, output: &str, success: bool) -> AuthState 
 }
 pub async fn inspect(provider: Provider, app_data: &Path) -> ProviderStatus {
     let jobs = &runner::neutral_root(app_data);
+    let executable = detect(provider);
     let mut status = ProviderStatus {
         provider,
-        executable: detect(provider),
+        install_command: executable
+            .is_none()
+            .then(|| install::install_command(provider)),
+        executable,
         installed_version: None,
         auth_state: AuthState::Unknown,
         health_state: HealthState::Untested,

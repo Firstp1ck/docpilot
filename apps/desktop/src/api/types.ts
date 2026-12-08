@@ -34,6 +34,8 @@ export interface ProviderStatus {
     | "incompatible";
   lastChecked: number;
   authCommand: string;
+  /** The vendor's install command; null or absent once the CLI is found. */
+  installCommand?: string | null;
   detail: string | null;
   updateAvailable?: boolean;
   /** Pi only; absent or null when the logins could not be read. */

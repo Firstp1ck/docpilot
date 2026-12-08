@@ -347,7 +347,16 @@ test("providers: setup guidance, copy authentication commands, updates and every
     name: "OpenAI Codex",
     exact: true,
   });
-  await expect(codex).toContainText("Run DocPilot Setup again");
+  await expect(codex).toContainText("run DocPilot Setup again");
+  // A missing CLI shows install and sign-in steps instead of sign-in and service states.
+  await expect(codex).toContainText("Not installed");
+  await expect(codex.locator(".status-grid")).toHaveCount(0);
+  await codex.getByRole("button", { name: "Copy install command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "irm https://chatgpt.com/codex/install.ps1 | iex",
+  );
+  await expect(codex.getByRole("button", { name: "Copy auth command" })).toBeVisible();
+  await expect(codex.getByRole("button", { name: "Open Terminal" })).toBeDisabled();
   await expect(codex.getByRole("button", { name: "Install CLI", exact: true })).toHaveCount(0);
   await expect(codex.getByRole("textbox", { name: "IT-approved SHA-256 digest" })).toHaveCount(0);
   await shot(page, "05-providers");

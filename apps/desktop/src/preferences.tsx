@@ -180,6 +180,11 @@ const en = {
   "providers.checking": "Checking connections…",
   "providers.version": "Version {version}",
   "providers.notInstalled": "Not installed",
+  "providers.missingGuide":
+    "Install it with this command in PowerShell on Windows or in a terminal on Linux, then sign in and click Check connections. You can also run DocPilot Setup again and select this tool.",
+  "providers.installStep": "1. Install",
+  "providers.signInStep": "2. Sign in",
+  "providers.copyInstall": "Copy install command",
   "providers.signIn": "Sign-in",
   "providers.service": "Service",
   "providers.checkingShort": "checking…",
@@ -746,6 +751,11 @@ const de: Record<TranslationKey, string> = {
   "providers.checking": "Verbindungen werden geprüft…",
   "providers.version": "Version {version}",
   "providers.notInstalled": "Nicht installiert",
+  "providers.missingGuide":
+    "Installieren Sie es mit diesem Befehl in PowerShell unter Windows oder in einem Terminal unter Linux. Melden Sie sich danach an und klicken Sie auf „Verbindungen prüfen“. Alternativ können Sie DocPilot Setup erneut ausführen und dieses Tool auswählen.",
+  "providers.installStep": "1. Installieren",
+  "providers.signInStep": "2. Anmelden",
+  "providers.copyInstall": "Installationsbefehl kopieren",
   "providers.signIn": "Anmeldung",
   "providers.service": "Dienst",
   "providers.checkingShort": "prüfe…",
