@@ -23,7 +23,7 @@ This page is for people who build, test or package DocPilot. The [README](README
 - Node `26.13.1` and npm `12.2.3` (pinned).
 - A Rust toolchain compatible with the committed `Cargo.lock`.
 - For native Linux builds: Tauri v2's Linux dependencies, including WebKitGTK 4.1, GTK 3, OpenSSL and a C compiler.
-- For the browser test suites: headless `/usr/bin/chromium` and Python 3. The suites never open a foreground window and never run real provider inference.
+- For the browser test suites: Python 3 and Chromium at `/usr/bin/chromium` on Linux, or installed Microsoft Edge on Windows. The suites run headlessly and never run real provider inference.
 
 ## Run the browser demo
 
@@ -63,6 +63,12 @@ Native backend tests separately cover:
 - reference research that includes folders A and B but excludes C
 - symlink, path escape and broker-scope rejection
 - cancellation, recovery and publication collisions
+
+On Windows, native checks use the installed Rust toolchain, including GNU/MinGW. The desktop crate produces a Rust library for its executables, without unused C ABI libraries that can exceed MinGW's DLL export limit. The hosted Windows installer build still uses MSVC.
+
+Windows fake-provider tests compile small native launchers under `apps/desktop/src-tauri/target/test-fixtures/`. They run the same deterministic Python fixtures through the production process runner. The Codex fixture uses an inert private sign-in file, so tests need no Windows symlink privileges or real account.
+
+Vite excludes `src-tauri/` from its file watcher, as [Tauri recommends](https://v2.tauri.app/start/frontend/vite/). During Windows release checks, watcher inspection found 2,093 Rust directories among 2,102 watched directories. The exclusion left 9 directories and kept Rust build output out of frontend reloads. Check this setting before retrying browser tests that stall on their first page load after a native build.
 
 ## Performance
 

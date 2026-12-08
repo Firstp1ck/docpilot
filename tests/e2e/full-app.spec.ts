@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { appEvidence } from "./app.config";
 const root = resolve(import.meta.dirname, "../..");
 // Vite serves files outside the app root through /@fs with their absolute path.
-const fixtureImports = `/@fs${root}/tests/fixtures/docx`;
+const fixtureImports = `/@fs/${root.replaceAll("\\", "/").replace(/^\//, "")}/tests/fixtures/docx`;
 const errors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   // Local UI checks must not depend on the SDK's external telemetry service.
@@ -86,7 +86,8 @@ async function open(page: Page) {
     name: "SuperDoc body (v2)",
     exact: true,
   });
-  await expect(body).toBeVisible();
+  // Cold editor chunks and initialization can outlast the default five-second assertion budget.
+  await expect(body).toBeVisible({ timeout: 30000 });
   // Wait for SuperDoc's asynchronous accessible document mirror to populate so body.innerText() is stable.
   await expect(body.getByRole("document")).not.toBeEmpty();
   await expect(
@@ -256,7 +257,7 @@ test("first-run: connect, copy auth, scan skips, consent, generate, edit warning
   await shot(page, "02-wizard-references");
   await page.getByRole("button", { name: "Generate Skill Draft" }).click();
   const editor = page.getByRole("textbox", { name: "Writing skill content" });
-  await expect(editor).toContainText("### Example 12");
+  await expect(editor).toContainText("### Example 12", { timeout: 30000 });
   const draft = await editor.inputValue();
   await editor.fill(
     draft + "\ncontact@example.invalid AB-1234\n" + "x".repeat(13000),
@@ -3134,7 +3135,9 @@ test("document session footer persists decisions and shows compaction at bottom 
   await activate(page, true);
   await open(page);
   const footer = page.getByRole("contentinfo", { name: "Document session" });
-  await expect(footer).toContainText(/Context ~[\d,]+ \/ 1,000,000 tokens/);
+  const formattedWindow = await page.evaluate(() => (1_000_000).toLocaleString());
+  await expect(footer).toContainText(/Context ~[\d,.'\u2019\s]+ \//);
+  await expect(footer).toContainText(`/ ${formattedWindow} tokens`);
   await page.evaluate(async () => {
     const path = "/src/api/index.ts";
     const { api } = await import(path);
@@ -4463,6 +4466,7 @@ test("with the chat open, selected document text can be cited into the follow-up
 test("startup: a centered card shows each step's progress, then opens the app", async ({
   page,
 }) => {
+  await page.clock.install();
   await page.addInitScript(() => {
     const hold = globalThis as unknown as {
       docpilotDemoStartupHold?: Promise<void>;
@@ -4491,6 +4495,7 @@ test("startup: a centered card shows each step's progress, then opens the app", 
     await steps.evaluateAll((items) => items.map((item) => item.getAttribute("data-state"))),
   ).toEqual(["done", "done", "done", "pending"]);
   await expect(page.getByRole("status")).toHaveText(/Checking installed AI providers…/);
+  await page.clock.fastForward(3000);
   await expect(page.getByText(/This can take a few seconds/)).toBeVisible({ timeout: 5000 });
 
   const card = await page.locator(".startup-card").boundingBox();
