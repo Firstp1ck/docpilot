@@ -17,6 +17,8 @@ DocPilot is a desktop editor for Word documents with an AI assistant built in. O
 Your original file never changes. DocPilot edits a separate working copy, saves checkpoints you can recover from and writes the result as a new reviewed copy. You can also use it without AI.
 
 > [!NOTE]
+> Current prerelease: **v0.1.2**. See the [release notes](dev/RELEASES/RELEASE_v0.1.2.md).
+>
 > DocPilot is a prerelease. The builds on the [Releases page](https://github.com/Firstp1ck/docpilot/releases) are early test builds. They haven't been qualified on Windows, against Microsoft Word or with real company documents yet. See [Roadmap](#roadmap).
 
 ## Community

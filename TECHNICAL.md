@@ -1,5 +1,7 @@
 # Technical reference
 
+Current prerelease: **v0.1.2**. See the [release notes](dev/RELEASES/RELEASE_v0.1.2.md).
+
 This page describes how DocPilot works inside: its components, the data it stores, how documents are validated and saved, and how AI requests are built, run and checked. The [README](README.md) covers using the app and [DEVELOPMENT.md](DEVELOPMENT.md) covers building and testing it.
 
 Paths below are relative to the repository root. `src-tauri/` means `apps/desktop/src-tauri/` and `src/` means `apps/desktop/src/`.

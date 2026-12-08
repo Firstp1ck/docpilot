@@ -1,5 +1,7 @@
 # Development
 
+Current prerelease: **v0.1.2**. See the [release notes](dev/RELEASES/RELEASE_v0.1.2.md).
+
 This page is for people who build, test or package DocPilot. The [README](README.md) covers using the app, and [TECHNICAL.md](TECHNICAL.md) explains how it works inside.
 
 ## Contents
@@ -128,7 +130,7 @@ The NSIS template comes from `TEMPLATE-TauriDjangoReactTailwind`, matches Tauri 
 `/S` installs only the required app and runtime components. Add `/CODEX`, `/CLAUDE`, `/ANTIGRAVITY` or `/INSTALLPI` to request optional tools. Pi's switch is not `/PI` because NSIS option matching would also read it as `/P` (passive mode):
 
 ```powershell
-DocPilot_0.1.1_x64-setup.exe /S /CODEX /CLAUDE
+DocPilot_0.1.2_x64-setup.exe /S /CODEX /CLAUDE
 ```
 
 A failed requested component returns a nonzero exit code without prompting. DocPilot can stay installed after an optional component fails. Running setup again verifies the installed tools before it retries the missing ones.
