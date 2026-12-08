@@ -506,6 +506,31 @@ fn providers_detection_excludes_relative_paths_and_includes_windows_locations() 
         AuthState::Unknown
     );
 }
+#[test]
+fn providers_detection_resolves_npm_shims_outside_the_default_npm_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    // A portable Node keeps global npm packages in its own folder, not in %APPDATA%\npm.
+    let node = temp.path().join("node-v24-win-x64");
+    let entry = node.join("node_modules/@openai/codex/bin/codex.js");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, "").unwrap();
+    std::fs::write(node.join("codex.cmd"), "").unwrap();
+    let no_shim = temp.path().join("leftover-prefix");
+    std::fs::create_dir_all(no_shim.join("node_modules/@openai/codex/bin")).unwrap();
+    let dirs = || {
+        vec![
+            PathBuf::from("relative"),
+            no_shim.clone(),
+            node.clone(),
+        ]
+    };
+    assert_eq!(
+        providers::npm_shim_entries(Provider::Codex, dirs()),
+        vec![entry]
+    );
+    assert!(providers::npm_shim_entries(Provider::Claude, dirs()).is_empty());
+    assert!(providers::npm_shim_entries(Provider::Pi, dirs()).is_empty());
+}
 #[tokio::test]
 async fn providers_all_three_deliver_full_skill_utf8_and_validate_final_wire() {
     let temp = tempfile::tempdir().unwrap();

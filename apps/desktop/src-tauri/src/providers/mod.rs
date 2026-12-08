@@ -130,6 +130,8 @@ pub fn candidates(
             local.join("agy/bin"),
             local.join("Microsoft/WinGet/Links"),
             local.join("Programs/ClaudeCode"),
+            // Codex's standalone installer default.
+            local.join("Programs/OpenAI/Codex/bin"),
         ]);
     }
     #[cfg(unix)]
@@ -144,6 +146,30 @@ pub fn candidates(
                 provider.name().into()
             })
         })
+        .collect()
+}
+/// The JavaScript entry point inside `node_modules` for CLIs distributed through npm.
+fn npm_entry(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Codex => Some("@openai/codex/bin/codex.js"),
+        Provider::Pi => Some("@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
+        Provider::Claude | Provider::Agy => None,
+    }
+}
+/// Resolves npm's Windows shims in `dirs` to the package's JavaScript entry point.
+///
+/// A global npm install puts `<name>.cmd` in its prefix directory and the package under that
+/// directory's `node_modules`. The prefix need not be `%APPDATA%\npm`: with a portable Node it is
+/// Node's own folder. DocPilot runs the entry through Node because a `.cmd` needs `cmd.exe`.
+/// Returns the entries whose shim exists; the caller still checks that the entry is a file.
+pub fn npm_shim_entries(provider: Provider, dirs: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let Some(entry) = npm_entry(provider) else {
+        return vec![];
+    };
+    let shim = format!("{}.cmd", provider.name());
+    dirs.into_iter()
+        .filter(|dir| dir.is_absolute() && dir.join(&shim).is_file())
+        .map(|dir| dir.join("node_modules").join(entry))
         .collect()
 }
 pub fn detect(provider: Provider) -> Option<PathBuf> {
@@ -164,6 +190,9 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
             RegKey,
             enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
         };
+        let mut search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
         for (hive, key) in [
             (HKEY_CURRENT_USER, "Environment"),
             (
@@ -183,6 +212,7 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
                         None,
                         None,
                     ));
+                    search_dirs.extend(std::env::split_paths(&path));
                 }
             }
         }
@@ -192,18 +222,12 @@ pub fn detect(provider: Provider) -> Option<PathBuf> {
         {
             paths.push(home.join(".pi/agent/bin/pi-launcher.js"));
         }
-        let npm_entry = match provider {
-            Provider::Codex => Some("npm/node_modules/@openai/codex/bin/codex.js"),
-            Provider::Pi => {
-                Some("npm/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
-            }
-            Provider::Claude | Provider::Agy => None,
-        };
-        if let Some(entry) = npm_entry
+        if let Some(entry) = npm_entry(provider)
             && let Some(appdata) = std::env::var_os("APPDATA")
         {
-            paths.push(PathBuf::from(appdata).join(entry));
+            paths.push(PathBuf::from(appdata).join("npm/node_modules").join(entry));
         }
+        paths.extend(npm_shim_entries(provider, search_dirs));
     }
     paths
         .into_iter()

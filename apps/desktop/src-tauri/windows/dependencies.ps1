@@ -41,12 +41,16 @@ function Find-SetupExecutable([string] $Name) {
         (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$Name.exe"),
         (Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$Name.exe"),
         (Join-Path $env:LOCALAPPDATA "Programs\ClaudeCode\$Name.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex\bin\$Name.exe"),
         # Pi ships .cmd launchers: a managed one by default, or npm's shim.
         (Join-Path $env:USERPROFILE ".pi\agent\bin\$Name.cmd"),
         (Join-Path $env:APPDATA "npm\$Name.cmd")
     )
-    $command = Get-Command "$Name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($command) { $paths += $command.Source }
+    # npm's shim sits in whatever prefix npm uses, such as a portable Node folder on PATH.
+    foreach ($candidate in @("$Name.exe", "$Name.cmd")) {
+        $command = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($command) { $paths += $command.Source }
+    }
     # NSIS and this helper are x86 processes. Use registry API redirection-aware
     # AppX discovery rather than assuming WinGet's versioned package directory.
     if ($Name -eq 'winget') {

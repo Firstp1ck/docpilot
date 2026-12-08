@@ -30,6 +30,20 @@ Case 'Existing CLI is verified without downloading or installing anything' {
     Invoke-SetupComponent 'claude' $Scratch ''
 }
 
+Case 'An npm shim outside the default npm prefix counts as installed' {
+    $prefix = Join-Path $Scratch 'portable-node'
+    New-Item -ItemType Directory -Path $prefix -Force | Out-Null
+    $shim = Join-Path $prefix 'docpilot-fixture-cli.cmd'
+    Set-Content -LiteralPath $shim -Value '@echo off'
+    $savedPath = $env:Path
+    try {
+        $env:Path = "$prefix;$env:Path"
+        Assert ((Find-SetupExecutable 'docpilot-fixture-cli') -eq $shim) 'npm shim on PATH was not found'
+    } finally {
+        $env:Path = $savedPath
+    }
+}
+
 Case 'Codex uses standalone installer, then verifies the installed binary' {
     $script:lookups = 0
     $script:calls = @()
