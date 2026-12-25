@@ -7,7 +7,6 @@ export const providerNames: Record<Provider, string> = {
 };
 /** Every supported provider, in display order. */
 export const providers = Object.keys(providerNames) as Provider[];
-export type InstallRoute = "native" | "script";
 /** Models from Pi's own `settings.json`: single-model `enabledModels` entries and the startup default. */
 export interface PiModels {
   models: string[];
@@ -40,18 +39,6 @@ export interface ProviderStatus {
   updateAvailable?: boolean;
   /** Pi only; absent or null when the logins could not be read. */
   logins?: PiLogin[] | null;
-}
-export interface InstallPlan {
-  provider: Provider;
-  route: InstallRoute;
-  command: string[];
-  scriptUrl: string | null;
-  requiresDigestApproval: boolean;
-}
-export interface InstallProgress {
-  stage: string;
-  detail: string;
-  digest: string | null;
 }
 export interface AiProgress {
   stage: string;
@@ -258,7 +245,6 @@ export interface Commands {
   set_default_provider: [{ provider: Provider }, void];
   inspect_providers: [undefined, ProviderStatus[]];
   update_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
-  get_install_plan: [{ provider: Provider; route: InstallRoute }, InstallPlan];
   probe_provider: [{ provider: Provider; requestId: string }, ProviderStatus];
   open_auth_terminal: [{ provider: Provider }, void];
   select_reference_root: [undefined, string | null];
@@ -311,13 +297,6 @@ export interface Bridge {
     command: K,
     ...args: Commands[K][0] extends undefined ? [] : [Commands[K][0]]
   ): Promise<Commands[K][1]>;
-  install(
-    provider: Provider,
-    route: InstallRoute,
-    requestId: string,
-    approvedDigest: string | null,
-    progress: (event: InstallProgress) => void,
-  ): Promise<ProviderStatus>;
   generateSkillDraft(
     request: AiRequest,
     progress: (event: AiProgress) => void,

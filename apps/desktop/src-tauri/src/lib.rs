@@ -49,37 +49,6 @@ async fn inspect_providers(state: State<'_, AppState>) -> Result<Vec<ProviderSta
     state.inspect_providers().await
 }
 #[tauri::command]
-async fn install_provider(
-    state: State<'_, AppState>,
-    provider: Provider,
-    route: providers::install::InstallRoute,
-    request_id: String,
-    approved_digest: Option<String>,
-    progress: Channel<providers::install::InstallProgress>,
-) -> Result<ProviderStatus> {
-    let (generation, token) = state.begin(&request_id, format!("install:{}", provider.name()))?;
-    let _guard = state.guard(&request_id, generation, token.clone());
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(300),
-        providers::install::install(
-            provider,
-            route,
-            approved_digest,
-            &state.root,
-            token,
-            |event| {
-                let _ = progress.send(event);
-            },
-        ),
-    )
-    .await
-    .map_err(|_| Error::new("timeout", "CLI installation exceeded five minutes"))?;
-    result?;
-    let status = providers::inspect(provider, &state.root).await;
-    lock(&state.statuses)?.insert(provider, status.clone());
-    Ok(status)
-}
-#[tauri::command]
 async fn update_provider(
     state: State<'_, AppState>,
     provider: Provider,
@@ -114,13 +83,6 @@ async fn update_provider(
     let status = providers::inspect(provider, &state.root).await;
     lock(&state.statuses)?.insert(provider, status.clone());
     Ok(status)
-}
-#[tauri::command]
-fn get_install_plan(
-    provider: Provider,
-    route: providers::install::InstallRoute,
-) -> Result<providers::install::InstallPlan> {
-    providers::install::plan(provider, route)
 }
 #[tauri::command]
 async fn probe_provider(
@@ -336,16 +298,10 @@ fn extract_session_bytes(request: tauri::ipc::Request<'_>) -> Result<(String, Ve
                 .to_string();
             Ok((session_id, bytes.clone()))
         }
-        tauri::ipc::InvokeBody::Json(value) => {
-            #[derive(serde::Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct LegacyPayload {
-                session_id: String,
-                bytes: Vec<u8>,
-            }
-            let payload: LegacyPayload = serde_json::from_value(value.clone())?;
-            Ok((payload.session_id, payload.bytes))
-        }
+        tauri::ipc::InvokeBody::Json(_) => Err(Error::new(
+            "session",
+            "Document bytes must be sent as a raw request body",
+        )),
     }
 }
 #[tauri::command]
@@ -591,9 +547,7 @@ pub fn run() {
             set_default_provider,
             get_pi_models,
             inspect_providers,
-            install_provider,
             update_provider,
-            get_install_plan,
             probe_provider,
             open_auth_terminal,
             select_reference_root,

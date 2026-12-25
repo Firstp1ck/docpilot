@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   createDemoBridge,
-  demoInstallPlan,
 } from "../../apps/desktop/src/api/demo";
 import {
   assertResponse,
@@ -186,15 +185,6 @@ describe("browser demo contracts, separately backed by the native backend suite"
       authState: "signed_in",
       healthState: "ready",
     });
-    expect(demoInstallPlan("codex", "native").scriptUrl).toBe("https://chatgpt.com/codex/install.ps1");
-    expect(() => demoInstallPlan("codex", "npm" as never)).toThrow();
-    const progress = vi.fn();
-    await expect(
-      bridge.install("codex", "script", crypto.randomUUID(), null, progress),
-    ).rejects.toMatchObject({ code: "installer_integrity" });
-    expect(progress).toHaveBeenCalledWith(
-      expect.objectContaining({ stage: "integrity" }),
-    );
   });
   it("retains exact opened bytes, checkpoints and recovered sessions across restart; reports collisions", async () => {
     const { bridge, restart } = setup();

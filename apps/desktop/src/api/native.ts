@@ -6,7 +6,6 @@ import type {
   Commands,
   DocumentBytes,
   FileDropEvent,
-  InstallProgress,
   OpenedDocument,
   ProviderStatus,
   Session,
@@ -93,17 +92,6 @@ export const nativeBridge: Bridge = {
       command,
       args[0] as Record<string, unknown> | undefined,
     );
-  },
-  install(provider, route, requestId, approvedDigest, onProgress) {
-    const progress = new Channel<InstallProgress>();
-    progress.onmessage = onProgress;
-    return invoke<ProviderStatus>("install_provider", {
-      provider,
-      route,
-      requestId,
-      approvedDigest,
-      progress,
-    });
   },
   generateSkillDraft(request, onProgress) {
     const progress = new Channel<AiProgress>();
