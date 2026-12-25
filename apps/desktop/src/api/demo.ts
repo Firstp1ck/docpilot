@@ -22,8 +22,6 @@ import type {
   Bridge,
   Chunk,
   Commands,
-  InstallPlan,
-  InstallRoute,
   OpenedDocument,
   Provider,
   ProviderStatus,
@@ -76,45 +74,6 @@ const sources: Chunk[] = samples.map((text, i) => ({
 const failure = (code: string, message: string): never => {
   throw { code, message };
 };
-export function demoInstallPlan(
-  provider: Provider,
-  route: InstallRoute,
-): InstallPlan {
-  if (route !== "native" && route !== "script")
-    failure("installer_route", "Unsupported installer route");
-  const script =
-    route === "script" || (route === "native" && provider !== "claude");
-  return {
-    provider,
-    route,
-    command: script
-      ? [
-          "powershell.exe",
-          "-NoLogo",
-          "-NoProfile",
-          "-File",
-          "<private-staging>/installer.ps1",
-        ]
-      : [
-            "winget",
-            "install",
-            "--exact",
-            "--id",
-            "Anthropic.ClaudeCode",
-            "--source",
-            "winget",
-          ],
-    scriptUrl: script
-      ? {
-          claude: "https://claude.ai/install.ps1",
-          codex: "https://chatgpt.com/codex/install.ps1",
-          agy: "https://antigravity.google/cli/install.ps1",
-          pi: "https://pi.dev/install.ps1",
-        }[provider]
-      : null,
-    requiresDigestApproval: script,
-  };
-}
 /** Deterministic browser-only demonstration. It never invokes a CLI or writes user files. */
 export function createDemoBridge(
   storage: Storage = localStorage,
@@ -450,7 +409,6 @@ export function createDemoBridge(
         jobs.delete(requestId);
       }
     },
-    get_install_plan: ({ provider, route }) => demoInstallPlan(provider, route),
     probe_provider: async ({ provider, requestId }) => {
       const job = begin(requestId, `probe:${provider}`);
       try {
@@ -773,38 +731,6 @@ export function createDemoBridge(
         arg: (typeof args)[0],
       ) => Promise<Commands[typeof command][1]>;
       return handler(args[0]);
-    },
-    install: async (provider, route, requestId, approvedDigest, progress) => {
-      const plan = demoInstallPlan(provider, route);
-      const job = begin(requestId, `install:${provider}`);
-      try {
-        progress({
-          stage: "preparing",
-          detail: "Preparing the demo installer",
-          digest: null,
-        });
-        await wait(1000);
-        if (job.cancelled) failure("cancelled", "Installation cancelled");
-        if (plan.requiresDigestApproval && approvedDigest !== "a".repeat(64)) {
-          progress({
-            stage: "integrity",
-            detail: "Demo digest only; no script executed",
-            digest: "a".repeat(64),
-          });
-          failure(
-            "installer_integrity",
-            "No matching IT-approved digest; no script was executed",
-          );
-        }
-        progress({
-          stage: "complete",
-          detail: "Demo installation complete. No CLI was installed.",
-          digest: null,
-        });
-        return structuredClone(status(provider));
-      } finally {
-        jobs.delete(requestId);
-      }
     },
     watchFileDrops: (handler: (event: FileDropEvent) => void) => {
       if (typeof window === "undefined") return () => {};

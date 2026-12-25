@@ -212,23 +212,8 @@ const en = {
   "providers.updateFinished":
     "Update finished. Click Check connections to verify the updated CLI.",
   "providers.setupGuide": "Run DocPilot Setup again and select this optional AI tool. Setup installs it in the background. On Linux, use your package manager. Return here to sign in and test the connection.",
-  "providers.installCli": "Install CLI",
-  "providers.manualInstall": "Manual install or update route",
-  "providers.windowsInstallNote":
-    "Windows installation. On managed computers, ask IT to approve the route.",
-  "providers.installRoute": "Install route",
-  "providers.installRouteAria": "{provider} install route",
-  "providers.route.native": "Native installer",
-  "providers.route.script": "Verified script",
-  "providers.digestLabel": "IT-approved SHA-256 digest",
-  "providers.digestPlaceholder": "Paste the approved digest",
-  "providers.digestHelp":
-    "The script will run only when its digest matches. No execution-policy changes.",
-  "providers.installFinished":
-    "Installation finished. Sign in, then click Check connections to qualify this CLI before sending company data.",
   "providers.cancelNotice":
     "Cancellation requested. Refresh status before trying again.",
-  "providers.cancelInstall": "Cancel installation",
   "providers.cancelAction": "Cancel connection action",
   "providers.selectLabel": "AI provider",
   "providers.selectAria": "Active AI provider",
@@ -367,9 +352,6 @@ const en = {
 
   // RecoveryBanner
   "recovery.savedDrafts": "Saved drafts",
-  "recovery.savedDraftsDesc":
-    "Resume a verified working checkpoint. Edits after that checkpoint are not saved.",
-  "recovery.savedCheckpoint": "saved checkpoint",
   "recovery.resumeDraft": "Resume Draft",
   "recovery.draftRecovery": "Draft recovery",
   "recovery.originalsUntouched": "Your original files are untouched.",
@@ -387,7 +369,6 @@ const en = {
   "editor.saveWorkingCheckpoint": "Save working checkpoint",
   "editor.undoEdit": "Undo DocPilot edit",
   "editor.noSavedDrafts": "No saved drafts yet.",
-  "editor.yourDocument": "Your document",
   "editor.workingCopy": "Working copy",
   "editor.changesSinceCheckpoint": "Changes since checkpoint",
   "editor.documentStatusAria": "Document status",
@@ -411,7 +392,6 @@ const en = {
   "editor.demoText":
     "Synthetic documents and simulated AI. Native file validation, CLI execution and disk recovery are available only in the desktop app.",
   "editor.close": "Close",
-  "editor.aiOptions": "AI options",
   "editor.blockedAlert":
     "An AI edit could not be safely restored. Saving is blocked. Resume the last verified checkpoint to recover.",
   "editor.blockedConfirm":
@@ -431,7 +411,6 @@ const en = {
   "editor.answerDialogAria": "AI response",
   "editor.composerDialogAria": "Inline AI composer",
   "editor.changeOf": "Change {current} of {total}",
-  "editor.response": "Response",
   "editor.writeWithAi": "Write with AI",
   "editor.collapseAi": "Collapse AI",
   "editor.noSkillTitle": "Your words, your rules",
@@ -443,11 +422,7 @@ const en = {
   "editor.formatHeadingsLists": "Format headings & lists",
   "editor.formatPrompt":
     "Format headings and lists consistently using the approved skill.",
-  "editor.researchWithRefs": "Research with references",
-  "editor.chooseRefFolder": "Choose a reference folder",
   "editor.textToSend": "Action scope",
-  "editor.fullDocumentContext":
-    "The complete current document text is always sent as context, including unsaved changes. Scope controls which paragraphs the AI may edit.",
   "editor.scope.thisParagraph": "This paragraph",
   "editor.scope.selectedParagraphs": "Selected paragraphs ({count})",
   "editor.scope.chooseBody": "Choose body text",
@@ -473,8 +448,6 @@ const en = {
   "templates.restoreDefault": "Restore default template",
   "templates.empty": "No prompt templates yet.",
   "templates.validation": "Enter both a template name and an instruction.",
-  "editor.selectedExcerptHint":
-    "Edit previews include the full affected paragraphs.",
   "editor.instruction": "Instruction",
   "editor.instructionAria": "AI instruction",
   "editor.instructionPlaceholder": "Describe the change or ask a question…",
@@ -783,23 +756,8 @@ const de: Record<TranslationKey, string> = {
   "providers.updateFinished":
     "Aktualisierung abgeschlossen. Klicken Sie auf „Verbindungen prüfen“, um die aktualisierte CLI zu prüfen.",
   "providers.setupGuide": "Starte DocPilot Setup erneut und wähle dieses optionale KI-Tool aus. Setup installiert es im Hintergrund. Unter Linux verwende deinen Paketmanager. Melde dich danach hier an und teste die Verbindung.",
-  "providers.installCli": "CLI installieren",
-  "providers.manualInstall": "Manuelle Installation oder Aktualisierung",
-  "providers.windowsInstallNote":
-    "Windows-Installation. Auf verwalteten Computern lassen Sie den Installationsweg bitte von der IT freigeben.",
-  "providers.installRoute": "Installationsweg",
-  "providers.installRouteAria": "{provider} Installationsweg",
-  "providers.route.native": "Nativer Installer",
-  "providers.route.script": "Geprüftes Skript",
-  "providers.digestLabel": "Von der IT freigegebener SHA-256-Prüfwert",
-  "providers.digestPlaceholder": "Freigegebenen Prüfwert einfügen",
-  "providers.digestHelp":
-    "Das Skript wird nur ausgeführt, wenn der Prüfwert übereinstimmt. Keine Änderung der Ausführungsrichtlinie.",
-  "providers.installFinished":
-    "Installation abgeschlossen. Melden Sie sich an und klicken Sie auf „Verbindungen prüfen“, um diese CLI zu prüfen.",
   "providers.cancelNotice":
     "Abbruch angefordert. Aktualisieren Sie den Status, bevor Sie es erneut versuchen.",
-  "providers.cancelInstall": "Installation abbrechen",
   "providers.cancelAction": "Verbindungsaktion abbrechen",
   "providers.selectLabel": "KI-Anbieter",
   "providers.selectAria": "Aktiver KI-Anbieter",
@@ -940,9 +898,6 @@ const de: Record<TranslationKey, string> = {
 
   // RecoveryBanner
   "recovery.savedDrafts": "Gespeicherte Entwürfe",
-  "recovery.savedDraftsDesc":
-    "Setzen Sie einen geprüften Zwischenstand fort. Änderungen nach diesem Zwischenstand sind nicht gespeichert.",
-  "recovery.savedCheckpoint": "gespeicherter Zwischenstand",
   "recovery.resumeDraft": "Entwurf fortsetzen",
   "recovery.draftRecovery": "Entwurfswiederherstellung",
   "recovery.originalsUntouched": "Ihre Originaldateien bleiben unverändert.",
@@ -961,7 +916,6 @@ const de: Record<TranslationKey, string> = {
   "editor.saveWorkingCheckpoint": "Zwischenstand speichern",
   "editor.undoEdit": "DocPilot-Änderung rückgängig",
   "editor.noSavedDrafts": "Noch keine gespeicherten Entwürfe.",
-  "editor.yourDocument": "Ihr Dokument",
   "editor.workingCopy": "Arbeitskopie",
   "editor.changesSinceCheckpoint": "Änderungen seit Zwischenstand",
   "editor.documentStatusAria": "Dokumentstatus",
@@ -985,7 +939,6 @@ const de: Record<TranslationKey, string> = {
   "editor.demoText":
     "Synthetische Dokumente und simulierte KI. Native Dateiprüfung, CLI-Ausführung und Wiederherstellung stehen nur in der Desktop-App zur Verfügung.",
   "editor.close": "Schließen",
-  "editor.aiOptions": "KI-Optionen",
   "editor.blockedAlert":
     "Eine KI-Änderung konnte nicht sicher wiederhergestellt werden. Das Speichern ist gesperrt. Setzen Sie den letzten geprüften Zwischenstand fort.",
   "editor.blockedConfirm":
@@ -1006,7 +959,6 @@ const de: Record<TranslationKey, string> = {
   "editor.answerDialogAria": "KI-Antwort",
   "editor.composerDialogAria": "Inline-KI-Eingabe",
   "editor.changeOf": "Änderung {current} von {total}",
-  "editor.response": "Antwort",
   "editor.writeWithAi": "Mit KI schreiben",
   "editor.collapseAi": "KI schließen",
   "editor.noSkillTitle": "Ihre Worte, Ihre Regeln",
@@ -1018,11 +970,7 @@ const de: Record<TranslationKey, string> = {
   "editor.formatHeadingsLists": "Überschriften & Listen formatieren",
   "editor.formatPrompt":
     "Formatiere Überschriften und Listen konsistent gemäß dem freigegebenen Skill.",
-  "editor.researchWithRefs": "Mit Referenzen recherchieren",
-  "editor.chooseRefFolder": "Referenzordner wählen",
   "editor.textToSend": "Aktionsbereich",
-  "editor.fullDocumentContext":
-    "Der vollständige aktuelle Dokumenttext wird immer als Kontext gesendet, einschließlich ungespeicherter Änderungen. Der Bereich bestimmt, welche Absätze die KI bearbeiten darf.",
   "editor.scope.thisParagraph": "Dieser Absatz",
   "editor.scope.selectedParagraphs": "Markierte Absätze ({count})",
   "editor.scope.chooseBody": "Textabsatz wählen",
@@ -1048,8 +996,6 @@ const de: Record<TranslationKey, string> = {
   "templates.restoreDefault": "Standardvorlage wiederherstellen",
   "templates.empty": "Noch keine Prompt-Vorlagen vorhanden.",
   "templates.validation": "Bitte geben Sie einen Namen und eine Anweisung ein.",
-  "editor.selectedExcerptHint":
-    "Änderungsvorschauen umfassen die vollständigen betroffenen Absätze.",
   "editor.instruction": "Anweisung",
   "editor.instructionAria": "KI-Anweisung",
   "editor.instructionPlaceholder":

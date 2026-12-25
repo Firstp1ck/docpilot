@@ -690,19 +690,6 @@ impl AppState {
         );
         Ok((generation, token))
     }
-    pub(crate) fn guard(
-        &self,
-        request_id: &str,
-        generation: u64,
-        token: CancellationToken,
-    ) -> JobGuard<'_> {
-        JobGuard {
-            state: self,
-            id: request_id.into(),
-            generation,
-            token,
-        }
-    }
     pub async fn request(
         &self,
         request: AiRequest,
@@ -1642,7 +1629,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(dir.path().into()).unwrap();
         let (first, token) = state.begin("request_1", "d1:completion".into()).unwrap();
-        let old = state.guard("request_1", first, token.clone());
+        let old = JobGuard {
+            state: &state,
+            id: "request_1".into(),
+            generation: first,
+            token: token.clone(),
+        };
         state.cancel("request_1").unwrap();
         let (second, next) = state.begin("request_1", "d1:completion".into()).unwrap();
         drop(old);

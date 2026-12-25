@@ -7,7 +7,6 @@ use docpilot_lib::{
     providers::{
         self, Adapter, AuthState, Provider,
         cache::{CacheKey, CompletionCache},
-        install::{InstallRoute, plan},
     },
     references::{Broker, References},
     skill::{self, Skills},
@@ -544,11 +543,6 @@ fn providers_install_command_uses_the_vendor_script_for_this_platform() {
     } else {
         assert_eq!(command, "curl -fsSL https://chatgpt.com/codex/install.sh | bash");
     }
-    let plan = providers::install::plan(Provider::Codex, InstallRoute::Script).unwrap();
-    assert_eq!(
-        plan.script_url.as_deref(),
-        Some("https://chatgpt.com/codex/install.ps1")
-    );
 }
 #[tokio::test]
 async fn providers_all_three_deliver_full_skill_utf8_and_validate_final_wire() {
@@ -784,27 +778,6 @@ async fn providers_cancellation_terminates_child_and_grandchild_processes() {
         }
         assert!(gone, "descendant {pid} survived cancellation");
     }
-}
-#[test]
-fn providers_installer_plans_only_cli_and_no_shell_eval() {
-    assert_eq!(
-        plan(Provider::Claude, InstallRoute::Native)
-            .unwrap()
-            .command[4],
-        "Anthropic.ClaudeCode"
-    );
-    for provider in Provider::ALL {
-        let plan = plan(provider, InstallRoute::Script).unwrap();
-        assert_eq!(plan.command[3], "-File");
-        assert!(
-            !plan
-                .command
-                .iter()
-                .any(|s| s.contains("iex") || s.contains("ExecutionPolicy"))
-        );
-        assert!(plan.requires_digest_approval);
-    }
-    assert!(serde_json::from_str::<InstallRoute>("\"npm\"").is_err());
 }
 #[test]
 fn providers_cache_is_document_scoped_bounded_and_invalidated() {
