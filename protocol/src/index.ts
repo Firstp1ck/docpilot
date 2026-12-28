@@ -2,11 +2,9 @@ import * as compiled from './validators.generated';
 import answer from '../schemas/answer.json';
 import edit from '../schemas/edit-proposal.json';
 import completion from '../schemas/completion.json';
-import research from '../schemas/research-request.json';
 import search from '../schemas/search.json';
 import read from '../schemas/read.json';
 import skill from '../schemas/skill-draft.json';
-import ws from '../schemas/ws-messages.json';
 export type EditOp =
  | {op:'replaceText';target:string;text:string}
  | {op:'setParagraphStyle';target:string;style:string}
@@ -15,14 +13,13 @@ export type EditOp =
  | {op:'replaceWithTable';target:string;rows:string[][]};
 export interface EditProposal {v:1;snapshot:string;sources:string[];ops:EditOp[]}
 export interface Completion {v:1;snapshot:string;suffix:string}
-export type ResearchRequest={v:1;kind:'search';query:string;limit:number}|{v:1;kind:'read';chunkIds:string[]};
 export interface SkillDraft {v:1;kind:'skill-draft';content:string}
 export interface Answer {v:1;snapshot:string;text:string;sources:string[]}
-export const schemas={answer,'edit-proposal':edit,completion,'research-request':research,search,read,'skill-draft':skill,'ws-messages':ws};
+export const schemas={answer,'edit-proposal':edit,completion,search,read,'skill-draft':skill};
 // Precompiled by protocol/generate-validators.mjs: the app's CSP forbids the eval that Ajv's runtime compile() needs.
 interface SchemaError {instancePath:string;message?:string}
 type Validator=((value:unknown)=>boolean)&{errors?:SchemaError[]|null};
-const validators:Record<keyof typeof schemas,Validator>={answer:compiled.answer,'edit-proposal':compiled.editProposal,completion:compiled.completion,'research-request':compiled.researchRequest,search:compiled.search,read:compiled.read,'skill-draft':compiled.skillDraft,'ws-messages':compiled.wsMessages};
+const validators:Record<keyof typeof schemas,Validator>={answer:compiled.answer,'edit-proposal':compiled.editProposal,completion:compiled.completion,search:compiled.search,read:compiled.read,'skill-draft':compiled.skillDraft};
 const errorsText=(errors:SchemaError[]|null|undefined)=>(errors||[]).map(error=>`data${error.instancePath} ${error.message}`).join(', ')||'No errors';
 export function validate(kind:keyof typeof schemas,value:unknown):void {
  const bytes=JSON.stringify(value);
@@ -54,8 +51,4 @@ export function validateProposal(value:unknown,context:ProposalContext):EditProp
  }
  for(const target of targets){const ops=proposal.ops.filter(op=>op.target===target);if(ops.some(op=>op.op==='replaceWithTable')&&ops.length>1)throw new Error('Structural replacement conflicts');if(ops.some(op=>op.op==='insertParagraphAfter')&&ops.length>1)throw new Error('Order-dependent insertion');}
  return proposal;
-}
-export function coalesceCards(proposal:EditProposal):{id:string;target:string;ops:EditOp[];sources:string[]}[]{
- const groups=new Map<string,EditOp[]>();for(const op of proposal.ops)groups.set(op.target,[...(groups.get(op.target)||[]),op]);
- return [...groups].map(([target,ops],index)=>({id:`${proposal.snapshot}-card-${index}`,target,ops,sources:proposal.sources}));
 }

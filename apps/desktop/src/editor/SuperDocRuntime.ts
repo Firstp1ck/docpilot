@@ -84,14 +84,6 @@ export function getSuperDocSync(): SuperDocCtor | null {
   return cachedCtor;
 }
 
-export function getDefineSuperDocExtensionSync(): DefineSuperDocExtension | null {
-  return cachedDefineExtension;
-}
-
-export function isSuperDocWarmed(): boolean {
-  return engineWarmed;
-}
-
 export function noteRealMountStarted() {
   activeRealMounts++;
   abortSuperDocWarmup();

@@ -1,6 +1,6 @@
 import { describe,it,expect } from 'vitest';
 import {readFileSync,readdirSync} from 'node:fs';
-import {validate,validateProposal,coalesceCards,schemas,type ProposalContext} from './index';
+import {validate,validateProposal,schemas,type ProposalContext} from './index';
 describe('golden protocol v1',()=>{
  for(const name of readdirSync(new URL('../fixtures/',import.meta.url))){
   const [kind,validity]=name.split('.');const value=JSON.parse(readFileSync(new URL('../fixtures/'+name,import.meta.url),'utf8'));
@@ -20,15 +20,6 @@ it('rejects stale snapshots, unknown targets and unissued citations',()=>{
 it('rejects duplicate operations and overlapping handles',()=>{
  expect(()=>validateProposal({...base,ops:[...base.ops,...base.ops]},context)).toThrow('Duplicate operation');
  expect(()=>validateProposal({...base,ops:[...base.ops,{op:'replaceText',target:'p3',text:'x'}]},context)).toThrow('Overlapping targets');
-});
-it('coalesces text and native list on one target',()=>{
- const p=validateProposal({...base,sources:['c1'],ops:[...base.ops,{op:'setList',target:'p2',kind:'number'}]},context);
- expect(coalesceCards(p)).toEqual([{
-  id:expect.any(String),target:'p2',sources:['c1'],ops:[
-   {op:'replaceText',target:'p2',text:'Review the record.'},
-   {op:'setList',target:'p2',kind:'number'},
-  ],
- }]);
 });
 it('rejects nonrectangular tables, huge payloads and lone surrogates',()=>{
  expect(()=>validate('edit-proposal',{...base,ops:[{op:'replaceWithTable',target:'p2',rows:[['a'],['b','c']]}]})).toThrow('Table rows must have equal widths');

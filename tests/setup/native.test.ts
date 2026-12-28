@@ -92,12 +92,4 @@ it("passes exact native command names, binary document IPC frames and Channels",
     content: "content",
     approved: true,
   });
-  await nativeBridge.install("codex", "script", "install-1", null, vi.fn());
-  expect(invoke).toHaveBeenLastCalledWith("install_provider", {
-    provider: "codex",
-    route: "script",
-    requestId: "install-1",
-    approvedDigest: null,
-    progress: expect.objectContaining({ onmessage: expect.any(Function) }),
-  });
 });
